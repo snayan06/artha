@@ -135,10 +135,15 @@ export function isDemoExperience(localDemo: boolean, profile: UserProfile): bool
   return localDemo || profile.isDemo
 }
 
-export function showMoneyWorkspace(path: string, signedIn: boolean, localDemo: boolean, homeFlag?: string): boolean {
-  if (!signedIn || localDemo) return false
-  if (path === '/money' || path === '/money/dashboard') return true
-  return path === '/' && (homeFlag === undefined || homeFlag === 'true')
+export function moneyWorkspaceDestination(path: string, signedIn: boolean, localDemo: boolean, homeFlag?: string): '/money' | '/money/dashboard' | null {
+  if (!signedIn || localDemo) return null
+  if (path === '/money' || path === '/money/dashboard') return path
+  // Render bookmarks in place: keep browser history, query strings and handoffs,
+  // without redirecting on mount or adding a duplicate Back entry.
+  if (homeFlag !== undefined && homeFlag !== 'true') return null
+  if (path === '/dashboard') return '/money/dashboard'
+  if (path === '/' || path === '/assistant') return '/money'
+  return null
 }
 
 function persistSetup(profile: UserProfile, profileKey: string, setupKey: string) {
@@ -283,10 +288,13 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
   if (ledgerIssue) return <LedgerLoadError issue={ledgerIssue} onRetry={refreshLedger} onSignOut={onSignOut} />
 
   const demoMode = isDemoExperience(localDemo, profile)
-  const moneyWorkspace = showMoneyWorkspace(path, Boolean(userKey), localDemo, import.meta.env.VITE_MONEY_CHAT_ENABLED)
+  const homeFlag = import.meta.env.VITE_MONEY_CHAT_ENABLED
+  const moneyDestination = moneyWorkspaceDestination(path, Boolean(userKey), localDemo, homeFlag)
+  const privateNavigation = Boolean(moneyDestination || moneyWorkspaceDestination('/', Boolean(userKey), localDemo, homeFlag))
+  const handoffQuestion = path === '/assistant' ? (state as { initialQuestion?: unknown } | null)?.initialQuestion : null
   let page = <HomePage dashboard={dashboard} demoMode={demoMode} profile={profile} />
-  if (moneyWorkspace) page = <Suspense fallback={<p role="status">Opening your money workspace…</p>}><MoneyChat
-    ownerId={userKey} dashboard={path === '/money/dashboard'} members={profile.members} context={{ accounts: accounts.flatMap(a => a.id == null ? [] : [{...a, id:a.id}]), categories }}
+  if (moneyDestination) page = <Suspense fallback={<p role="status">Opening your money workspace…</p>}><MoneyChat
+    ownerId={userKey} dashboard={moneyDestination === '/money/dashboard'} initialQuestion={typeof handoffQuestion === 'string' ? handoffQuestion.trim().slice(0, 1000) : undefined} members={profile.members} context={{ accounts: accounts.flatMap(a => a.id == null ? [] : [{...a, id:a.id}]), categories }}
     onConfirmed={() => { void refreshLedger(true) }} /></Suspense>
   if (path === '/transactions') page = (
     <TransactionsPage
@@ -305,10 +313,10 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
   )
   if (path === '/shared') page = <SharedPage transactions={transactions} sharedBalancePaise={dashboard.sharedBalancePaise} memberBalances={dashboard.memberBalances} demoMode={demoMode} profile={profile} accounts={accounts} onSettle={settleBalance} />
   if (path === '/add') page = <QuickAddPage onConfirm={addTransaction} members={profile.members} />
-  if (path === '/assistant') page = <AssistantPage initialHandoff={state as { initialQuestion?: string; handoffId?: string } | null} onOpenTransaction={(id) => navigate('/transactions', { selectedTransactionId: id })} />
+  if (path === '/assistant' && !moneyDestination) page = <AssistantPage initialHandoff={state as { initialQuestion?: string; handoffId?: string } | null} onOpenTransaction={(id) => navigate('/transactions', { selectedTransactionId: id })} />
   if (path === '/settings') page = <SettingsPage />
 
-  return <Shell moneyWorkspace={moneyWorkspace} userEmail={userEmail} onSignOut={onSignOut}>{page}</Shell>
+  return <Shell moneyWorkspace={Boolean(moneyDestination)} privateNavigation={privateNavigation} userEmail={userEmail} onSignOut={onSignOut}>{page}</Shell>
 }
 
 export function LedgerLoadError({ issue, onRetry, onSignOut }: { issue: LedgerLoadIssue; onRetry: () => Promise<void>; onSignOut?: () => Promise<void> }) {

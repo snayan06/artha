@@ -1,0 +1,26 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as api from './api'
+import { prepareScreenshot, readScreenshot } from './screenshotPreview'
+const png = (w:number,h:number)=>{const bytes=new Uint8Array(24),v=new DataView(bytes.buffer);v.setUint32(0,0x89504e47);v.setUint32(4,0x0d0a1a0a);v.setUint32(12,0x49484452);v.setUint32(16,w);v.setUint32(20,h);return bytes.buffer}
+describe('image boundary',()=>{
+  afterEach(()=>vi.restoreAllMocks())
+  it.each([
+    ['image/gif',12,png(10,10)],['image/png',11*1024*1024,png(10,10)],['image/png',24,png(10000,10000)],
+    ['image/png',24,new ArrayBuffer(24)],['image/jpeg',24,png(10,10)]
+  ])('rejects oversized, unsupported and mismatched data before decoding',async(type,size,bytes)=>{
+    await expect(prepareScreenshot({type,size,arrayBuffer:async()=>bytes} as File)).rejects.toThrow()
+  })
+  it('sends exactly the resized JPEG only by explicit operation and validates model output',async()=>{
+    const jpg={type:'image/jpeg',size:4,arrayBuffer:async()=>new Uint8Array([255,216,255,217]).buffer} as Blob
+    const req=vi.spyOn(api,'request').mockResolvedValueOnce({kind:'balances',suggestion:'Check balance'}).mockResolvedValueOnce({kind:'write',suggestion:'unsafe'})
+    const signal=new AbortController().signal
+    await expect(readScreenshot(jpg,signal)).resolves.toEqual({kind:'balances',suggestion:'Check balance'})
+    expect(req.mock.calls[0][0]).toBe('/api/v1/money-chat/agent/image-preview')
+    expect(JSON.parse(String(req.mock.calls[0][1]?.body))).toEqual({mime_type:'image/jpeg',image_base64:'/9j/2Q==',consent:true})
+    expect(req.mock.calls[0][1]?.signal).toBe(signal)
+    await expect(readScreenshot(jpg,signal)).rejects.toThrow('Unverified')
+    const ctrl=new AbortController();ctrl.abort()
+    await expect(readScreenshot(jpg,ctrl.signal)).rejects.toThrow()
+    expect(req).toHaveBeenCalledTimes(2)
+  })
+})

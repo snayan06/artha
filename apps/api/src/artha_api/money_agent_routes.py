@@ -10,7 +10,7 @@ from time import monotonic
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
@@ -33,7 +33,8 @@ from .money_agent import (
     resolve_scope,
 )
 from .money_examples import ExampleId, example_result
-from .money_gemini import GEMINI_MODEL, GeminiPlanner, GeminiQuotaError
+from .money_gemini import GEMINI_MODEL, GeminiPlanner, GeminiQuotaError, gemini_api_key
+from .money_image import NO_CACHE, REQUEST_BODY, ImageSuggestion, failure, interpret, read_image
 from .money_policy import LOCAL_MODEL, example_key, personal_planner, private_mode
 from .production_routes import ClientDependency, capture_context
 from .schemas import CaptureContextResponse
@@ -87,8 +88,9 @@ async def overview(query: OverviewQuery, client: ClientDependency) -> Overview:
 
 
 @router.get("/agent/status")
-async def agent_status(auth: AuthDependency) -> dict[str, Any]:
+async def agent_status(auth: AuthDependency, response: Response) -> dict[str, Any]:
     mode = private_mode(auth.user_id)
+    response.headers.update(NO_CACHE)
     return {
         "configured": mode is not None,
         "examples_available": bool(example_key()),
@@ -96,7 +98,36 @@ async def agent_status(auth: AuthDependency) -> dict[str, Any]:
         "provider": "Ollama on this server" if mode == "ollama_local" else "Google Gemini",
         "model": LOCAL_MODEL if mode == "ollama_local" else GEMINI_MODEL,
         "requires_opt_in": True,
+        "image_preview": mode == "gemini",
     }
+
+
+# Bound memory per worker; do not queue or retain waiting uploads or any owner identifiers.
+_image_slots = asyncio.Semaphore(2)
+
+
+@router.post("/agent/image-preview", response_model=ImageSuggestion, openapi_extra=REQUEST_BODY)
+async def image_preview(
+    request: Request, response: Response, auth: AuthDependency
+) -> ImageSuggestion:
+    """Read a single consented image without creating a transaction or changing balances."""
+    if private_mode(auth.user_id) != "gemini" or not (key := gemini_api_key()):
+        raise failure(403, "Private screenshot previews are not enabled for this account.")
+    if _image_slots.locked():
+        raise failure(429, "Screenshot preview is busy. Please try again in a moment.")
+    async with _image_slots:
+        image = await read_image(request)
+        response.headers.update(NO_CACHE)
+        try:
+            return await interpret(GeminiPlanner(key), image, _amount)
+        except GeminiQuotaError:
+            raise failure(
+                429, "Screenshot preview is at capacity. Type the details instead."
+            ) from None
+        except PlannerError:
+            raise failure(
+                503, "Could not verify this screenshot. You can type the details."
+            ) from None
 
 
 class ReportRequest(Shape):

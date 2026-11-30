@@ -1,6 +1,6 @@
-import { Bot, Home, List, LogOut, Plus, Settings, UsersRound, WifiOff } from 'lucide-react'
+import { BookOpen, Bot, Home, List, LogOut, MessageCircle, Plus, Settings, UsersRound, WifiOff } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useOnlineStatus } from '../lib/network'
+import { ConnectionContext, useOnlineStatus } from '../lib/network'
 import { AppLink, type AppPath, useRouter } from '../lib/router'
 import { ThemeControl } from './ThemeControl'
 
@@ -11,7 +11,7 @@ const navigation = [
   { to: '/assistant' as AppPath, label: 'Assistant', icon: Bot }
 ]
 
-export function Shell({ children, userEmail, onSignOut, moneyWorkspace = false }: { children: ReactNode; userEmail?: string; onSignOut?: () => Promise<void>; moneyWorkspace?: boolean }) {
+export function Shell({ children, userEmail, onSignOut, moneyWorkspace = false, privateNavigation = false }: { children: ReactNode; userEmail?: string; onSignOut?: () => Promise<void>; moneyWorkspace?: boolean; privateNavigation?: boolean }) {
   const { path } = useRouter()
   const { connection, recheck } = useOnlineStatus()
   const isQuickAdd = path === '/add'
@@ -22,7 +22,7 @@ export function Shell({ children, userEmail, onSignOut, moneyWorkspace = false }
       <a href="#main-content" className="sr-only fixed left-4 top-4 z-50 rounded-xl bg-white px-4 py-3 font-semibold text-ink shadow-card focus:not-sr-only focus-visible:ring-2 focus-visible:ring-moss-400">Skip to Main Content</a>
       <header className="sticky top-0 z-30 border-b border-line/80 bg-canvas/90 backdrop-blur-xl dark:border-night-border dark:bg-night-canvas/95">
         <div className="mx-auto flex h-[72px] max-w-6xl items-center justify-between px-5 sm:px-8">
-          <AppLink to={moneyWorkspace ? '/money' : '/'} className="flex min-h-11 items-center gap-3 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-moss-400" aria-label="Go to Home">
+          <AppLink to={privateNavigation ? '/money' : '/'} className="flex min-h-11 items-center gap-3 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-moss-400" aria-label={privateNavigation ? 'Go to Money chat' : 'Go to Home'}>
             <span className="grid h-9 w-9 place-items-center rounded-xl bg-moss-900 font-display text-lg font-bold text-white dark:bg-[#27604e]">A</span>
             <div className="text-left"><p className="font-display text-lg font-bold leading-none tracking-[-0.03em]">Artha</p><p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#839089] tone-subtle">Private ledger</p></div>
           </AppLink>
@@ -40,9 +40,15 @@ export function Shell({ children, userEmail, onSignOut, moneyWorkspace = false }
         </div>
       )}
 
-      <main id="main-content" className={`mx-auto max-w-6xl scroll-mt-24 px-4 pb-32 pt-5 sm:px-8 sm:pt-8 ${isQuickAdd ? 'max-w-3xl' : ''}`}>{children}</main>
+      <main id="main-content" className={`mx-auto max-w-6xl scroll-mt-24 px-4 pb-32 pt-5 sm:px-8 sm:pt-8 ${isQuickAdd ? 'max-w-3xl' : ''}`}><ConnectionContext.Provider value={connection}>{children}</ConnectionContext.Provider></main>
 
-      {!isQuickAdd && !moneyWorkspace && (
+      {privateNavigation && !moneyWorkspace && !isQuickAdd && (
+        <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 flex justify-center gap-8 border-t border-line bg-white/95 px-4 py-1 dark:border-night-border dark:bg-night-surface/95" aria-label="Money workspace">
+          <AppLink to="/money" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-moss-400"><MessageCircle size={17} aria-hidden="true" />Money chat</AppLink>
+          <AppLink to="/money/dashboard" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-moss-400"><BookOpen size={17} aria-hidden="true" />Dashboard</AppLink>
+        </nav>
+      )}
+      {!isQuickAdd && !privateNavigation && !moneyWorkspace && (
         <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line bg-white/95 px-4 pt-2 backdrop-blur-xl dark:border-night-border dark:bg-night-surface/95 sm:left-1/2 sm:bottom-5 sm:w-[430px] sm:-translate-x-1/2 sm:rounded-[24px] sm:border sm:shadow-float" aria-label="Main navigation">
           <div className="relative grid grid-cols-5 items-end">
             {navigation.slice(0, 2).map((item) => <NavItem key={item.to} {...item} active={path === item.to} />)}

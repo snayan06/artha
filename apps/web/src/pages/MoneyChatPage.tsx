@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { Archive, ArrowUp, BookOpen, Check, MessageCircle, RefreshCw } from 'lucide-react'
 import { Button } from '../components/ui'
 import { ApiError } from '../lib/api'
@@ -10,9 +10,11 @@ import type { CaptureContext, HouseholdMember, TransactionDraft } from '../types
 import { QuickAddPage } from './QuickAddPage'
 import { MoneyDashboard } from './MoneyDashboard'
 import { MoneyAnswer as Answer, MoneyAssistantPanel } from './MoneyAssistantPanel'
+import { MoneyScreenshot } from './MoneyScreenshot'
+import { ConnectionContext } from '../lib/network'
 import './moneyWorkspace.css'
 
-type Props = { ownerId?: string; dashboard?: boolean; context: CaptureContext; members: HouseholdMember[]; onConfirmed: () => void }
+type Props = { ownerId?: string; dashboard?: boolean; initialQuestion?: string; context: CaptureContext; members: HouseholdMember[]; onConfirmed: () => void }
 const stamp = (value: string) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(value))
 const initialScope = () => ({ month: indiaDate().slice(0, 7) })
 const merged = (rows: DiaryRow[], next: DiaryRow) => [next, ...rows.filter(r => r.id !== next.id)].sort((a,b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
@@ -42,11 +44,11 @@ function suggestedDraft(row: DiaryRow, result: AgentDraft, ctx: CaptureContext):
     tags: [...new Set((d.tags ?? []).map(t => t.toLocaleLowerCase().trim()).filter(Boolean))].map(name => ({ name, normalizedName: name, source: 'model_suggested', reviewStatus: 'needs_review', selected: true, confidence: .5 })) }
 }
 
-export function MoneyChatPage({ ownerId, dashboard = false, context, members, onConfirmed }: Props) {
+export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = '', context, members, onConfirmed }: Props) {
   const { navigate } = useRouter(), openReceipt = (id: string) => navigate('/transactions', { selectedTransactionId: id })
   const [view, setView] = useState<DiaryView>('recent'), [query, setQuery] = useState(''), [typedQuery, setTypedQuery] = useState('')
   const [rows, setRows] = useState<DiaryRow[]>([]), [more, setMore] = useState(false), [loading, setLoading] = useState(true)
-  const [text, setText] = useState(''), [posting, setPosting] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
+  const [text, setText] = useState(initialQuestion), [posting, setPosting] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
   const [scope, setScope] = useState<Scope>(initialScope), [inlineAnswer, setInlineAnswer] = useState<AnswerCard | null>(null)
   const [clarification, setClarification] = useState(''), input = useRef<HTMLInputElement>(null), inlineQuestion = useRef('')
   const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null)
@@ -54,6 +56,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, context, members, on
   const consentKey = moneyConsentKey(ownerId, agentStatus?.private_reports === true && agentStatus.configured ? agentStatus.provider : undefined)
   const provider = consentKey !== null
   const consent = useMoneyConsent(consentKey)
+  const connected = useContext(ConnectionContext) === 'online'
   const [statusFailed, setStatusFailed] = useState(false)
   const [work, setWork] = useState<Record<string,string>>({}), controllers = useRef(new Map<string,AbortController>())
   useEffect(() => {
@@ -207,8 +210,10 @@ export function MoneyChatPage({ ownerId, dashboard = false, context, members, on
           : <p>{row.reply || 'Note kept. No transaction was added.'}</p>}
         </div>
       </article>)}</div>
+      {view === 'recent' && connected && consentKey && consent && agentStatus?.image_preview === true && ['google gemini','gemini'].includes(agentStatus.provider.toLowerCase()) &&
+        <MoneyScreenshot key={consentKey} consentKey={consentKey} hasText={!!text} onUse={s=>{setText(existing=>existing || s);input.current?.focus()}}/>}
       {view === 'recent' && <div className="money-composer-area">{optIn}{composer}</div>}
     </>}
-    <footer className="money-foot"><AppLink to="/dashboard">Classic dashboard</AppLink><AppLink to="/settings">Settings &amp; backups</AppLink></footer>
+    <footer className="money-foot"><AppLink to="/transactions">All transactions</AppLink><AppLink to="/shared">Shared balances</AppLink><AppLink to="/add">Add a transaction</AppLink><AppLink to="/settings">Settings &amp; backups</AppLink></footer>
   </div>
 }

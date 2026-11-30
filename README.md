@@ -23,6 +23,8 @@ Inside Money Chat or Dashboard, choose **What did I spend?**, **What came in?**,
 
 Just exploring? The [fictional phone sample](https://artha-web-one.vercel.app/money-chat-preview/index.html) needs no sign-in and saves only in that browser. Never put personal records there. See the [release evidence and remaining limits](docs/artifacts/qa/money-chat-2026-11-30/connected-release.md).
 
+**[Money Chat system design](docs/MONEY-SYSTEM.md)** · the two destinations, how entries become ledger facts, where the model fits, and how historical purchases can be brought forward without changing today's balances.
+
 ## Product at a glance
 
 | | |

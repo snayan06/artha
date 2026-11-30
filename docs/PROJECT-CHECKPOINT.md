@@ -15,6 +15,8 @@ the concise handoff between the user and Codex. Use the
 
 **Personal pilot update:** the signed-in experience uses real ledger reports only; synthetic examples stay in developer evaluation. Normal email sign-in and an individually provisioned no-inbox test login open separate ledgers. Hosted Gemini is the chosen personal provider; do not mark it commissioned until the billing-linked key, exact owner access and a live receipt-backed turn have been verified. Historical conversation review stays outside Git; reviewing an export does not import it.
 
+**Workspace pivot:** [Money Chat system map, navigation and import policy](MONEY-SYSTEM.md). Use Chat and Dashboard as the two signed-in destinations; keep account maintenance, manual entry, transaction detail, sharing and recovery underneath. A screenshot is an explicit preview, not a write. The chosen unknown-account rule counts reviewed historical purchases in spending without moving bank/card balances. Personal input and row-level decisions never belong in this repository.
+
 Post-merge maintenance snapshot (30 November): GitHub listed six high, six medium and one low open dependency alerts, none critical. The six high alerts reference the Python lockfile (pyasn1 and urllib3). Review before expanding the rollout; recheck current alerts rather than treating this count as permanent.
 
 After every meaningful work batch:
