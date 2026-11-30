@@ -3,7 +3,18 @@
 Start with [`PROJECT-CHECKPOINT.md`](PROJECT-CHECKPOINT.md) for the current
 handoff, release guard and exact resume sequence.
 
-Updated: 22 October 2026
+Updated: 30 November 2026
+
+## Money Chat — product discovery track
+
+| Order | Status | Deliverable / decision |
+| --- | --- | --- |
+| 1 | Ready for owner review | [Brief, user stories, non-goals and diary test](artifacts/product/2026-11-30-money-chat-pilot.md); [clickable fictional preview](artifacts/ui/money-chat-pilot/README.md). |
+| 2 | Next | Try the daily note and a filtered dashboard question on the owner's phone. Decide expense-first onboarding and chat retention; record friction before adding capabilities. |
+| 3 | Planned, not selected for production | Trial assistant-ui first against the existing renderer. Compare the [options](artifacts/product/2026-11-30-money-chat-options.md). Test the [agent boundary](artifacts/architecture/2026-11-30-money-chat-agent-contract.md) on identical fictional tasks. |
+| 4 | Gated | Integrate signed-in history, confirmation receipts and bounded analytics; verify privacy, retry, accessibility and storage before a seven-day diary test. |
+
+**Earlier production track (October handoff):**
 Goal: make personal production use trustworthy before entering real financial data
 
 Current scope: a private personal ledger with expense splitting for friends and

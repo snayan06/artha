@@ -31,6 +31,8 @@ Use lowercase kebab-case and include the milestone or date when useful:
 
 ## Current artifacts
 
+- [Money Chat: expense-diary product brief](product/2026-11-30-money-chat-pilot.md) · [interactive walkthrough](ui/money-chat-pilot/README.md) · [UI shortlist](product/2026-11-30-money-chat-options.md) · [agent and cost contract](architecture/2026-11-30-money-chat-agent-contract.md).
+
 - [Natural-language transfer review](ui/v1-natural-language-transfer.md)
 - [Magic-link recovery states](ui/v1-auth-recovery.md)
 - [Encrypted export and restore UI](ui/v1-encrypted-recovery.md)

@@ -27,6 +27,8 @@ the same scene.
 
 ## Feature contracts
 
+- [Money Chat: agent tools, dashboard context, cost boundaries and evaluation](2026-11-30-money-chat-agent-contract.md)
+
 - [Atomic account-transfer contract](v1-atomic-transfer.md)
 - [LLM usage map and safety boundary](v1-llm-usage-map.md)
 - [Artha Analyst bounded-agent and evaluation plan](2026-08-11-artha-analyst-agent-plan.md)

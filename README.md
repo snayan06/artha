@@ -17,6 +17,9 @@ shared family expenses consistent.
 > real financial text out of AI features until paid-service privacy terms and
 > explicit owner approval are in place; manual entry remains the private path.
 
+**In design: [Money Chat, an expense diary for your phone](docs/artifacts/product/2026-11-30-money-chat-pilot.md).**
+The fictional [clickable prototype and walkthrough](docs/artifacts/ui/money-chat-pilot/) let you record a purchase, review its tags and ask about a filtered dashboard. The [agent contract](docs/artifacts/architecture/2026-11-30-money-chat-agent-contract.md) explains when Artha should ask a question, which numbers must come from the ledger, and how to test that boundary. This is separate from the live app.
+
 ## Product at a glance
 
 | | |

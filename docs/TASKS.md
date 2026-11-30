@@ -3,7 +3,16 @@
 Start with [`PROJECT-CHECKPOINT.md`](PROJECT-CHECKPOINT.md) for the current
 handoff and release guard.
 
-Updated: 22 October 2026
+Updated: 30 November 2026
+
+## Money Chat pilot (product track, not a production deployment)
+
+- [x] Document the owner problem, proposed phone flows, evidence requirements, non-goals, cost constraints and [seven-day success criteria](artifacts/product/2026-11-30-money-chat-pilot.md).
+- [x] Build a [fictional local UX prototype](artifacts/ui/money-chat-pilot/README.md) and a [like-for-like UI comparison](artifacts/product/2026-11-30-money-chat-options.md).
+- [ ] Owner tries the core journeys on a phone without coaching. Decide whether the next build starts with a diary or reconciled balances, and what raw chat is retained.
+- [ ] Hands-on assistant-ui trial: inline dashboard scope, editable drafts, reload/retry, focus/touch and existing FastAPI compatibility. No hosted chat service by default.
+- [ ] Test the OpenAI Agents SDK/non-OpenAI model pairing against the direct baseline; try Google ADK if the adapter fails functionality or privacy gates. Publish fixture-based results, not an assumed winner.
+- [ ] Connect private history, authenticated scoped ledger reads, idempotent confirmation and mobile home-screen return. Pass isolation, consent, cost-cap and recovery gates, then run the diary trial.
 
 For the current ordered delivery view, blockers and user actions, see
 [`SPRINT-BOARD.md`](SPRINT-BOARD.md). This file remains the complete backlog.
