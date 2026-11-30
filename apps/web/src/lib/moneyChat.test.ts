@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import * as api from './api'
-import { indiaDate, runMoneyAgent } from './moneyChat'
+import { getPrivateReport, indiaDate, runMoneyAgent, tryAssistantExample } from './moneyChat'
 
 const turn = '30000000-0000-4000-8000-000000000001'
 const scope = { month: '2026-11' }
@@ -35,5 +35,30 @@ describe('Money Chat stream',()=>{
   ])('rejects incomplete, mismatched, or invalid answers',async(response,hint)=>{
     vi.spyOn(api,'openMoneyStream').mockResolvedValue(stream(response))
     await expect(runMoneyAgent(turn,'My month?',scope,new AbortController().signal,()=>undefined)).rejects.toThrow(hint)
+  })
+})
+
+describe('private and fictional assistant boundaries', () => {
+  afterEach(() => vi.restoreAllMocks())
+  const card = {kind:'answer',title:'Spending',text:'One receipt.',rows:[]}
+  it('keeps scope on the private endpoint and sends only the preset ID to the model example endpoint',async()=>{
+    const call=vi.spyOn(api,'request').mockResolvedValueOnce(card).mockResolvedValueOnce({sample:true,result:card})
+    const filtered={month:'2026-11',account_id:'my-account',category:'Market',search:'private query'}
+    await expect(getPrivateReport('merchants',filtered)).resolves.toEqual(card)
+    await expect(tryAssistantExample('compare')).resolves.toEqual(card)
+    expect(call.mock.calls.map(([path,init])=>[path,JSON.parse(String(init?.body))])).toEqual([
+      ['/api/v1/money-chat/assistant/report',{question:'merchants',scope:filtered}],
+      ['/api/v1/money-chat/assistant/example',{example:'compare'}],
+    ])
+  })
+  it('rejects free text in place of a sample ID before contacting the server',async()=>{
+    const call=vi.spyOn(api,'request')
+    await expect(tryAssistantExample('my private note' as 'transfer')).rejects.toThrow('listed example')
+    expect(call).not.toHaveBeenCalled()
+  })
+  it('requires the explicit fictional marker and rejects an unverified report',async()=>{
+    vi.spyOn(api,'request').mockResolvedValueOnce({sample:false,result:card}).mockResolvedValueOnce({kind:'draft',draft:{}})
+    await expect(tryAssistantExample('clarify')).rejects.toThrow('verified')
+    await expect(getPrivateReport('spending',scope)).rejects.toThrow('verified')
   })
 })

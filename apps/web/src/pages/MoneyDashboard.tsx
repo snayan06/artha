@@ -54,7 +54,7 @@ export function MoneyDashboard({ scope, setScope, ctx, refresh, onOpen, children
             <span>{label}<strong>{count ? formatMoney(amount) : 'Not recorded'}</strong></span><progress max={max} value={amount}/></button>)}
       <small>Spending counts your share of confirmed purchases. Transfers and card repayments are not spending.</small></section>}
     {!drill.kind && !drill.merchant && <details className="money-companion"><summary>✳ Ask about this view</summary>
-      <p>Questions use the selected month and filters. No entries can be changed here.</p>{children}</details>}
+      {children}</details>}
     <section ref={evidence} tabIndex={-1} className="money-entries"><div><h2>Income &amp; expense entries</h2><AppLink to="/transactions">All activity →</AppLink></div>
       {data && !data.entries.length && <p>No matching entries in this view.</p>}
       {data?.entries.map(e=><button key={e.id} className="money-source" onClick={()=>onOpen(e.id)}><span>{e.label}<small>{e.occurred_on} · {e.category}</small></span><strong>{e.kind==='income' ? '+' : ''}{formatMoney(e.amount_paise)}</strong></button>)}

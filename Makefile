@@ -27,6 +27,7 @@ build:
 check: lint test build check-sql
 	python scripts/check_capture_evals.py
 	python scripts/check_agent_evals.py
+	cd apps/api && uv run python -m artha_api.money_examples_eval
 	$(MAKE) eval-capture-validate
 	$(MAKE) eval-feature-validate
 

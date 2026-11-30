@@ -7,6 +7,8 @@ Updated: 30 November 2026
 
 ## Money Chat release and next work
 
+**Assistant:** [build, acceptance and outstanding items](MONEY-ASSISTANT.md). Keep credentials outside Git; do not confuse the synthetic ADK wiring check with measured Gemini accuracy.
+
 **Latest:** [Signed-in Money Chat and release evidence](artifacts/qa/money-chat-2026-11-30/connected-release.md). Next: physical-phone and email delivery acceptance; optional owner-connected Drive backup; fictional AI evaluation, quotas and private-data policy. The list below is the original discovery backlog.
 
 The [Money Chat build checklist](MONEY-CHAT-BUILD.md) is the short working list: basic fictional phone test → connected build with test accounts → privacy and recovery acceptance → owner setup. The items below track the wider backlog.

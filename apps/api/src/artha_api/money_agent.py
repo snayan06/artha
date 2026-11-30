@@ -2,20 +2,16 @@
 
 from __future__ import annotations
 
-import json
 import re
 from calendar import month_abbr, month_name
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from os import getenv
 from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-import httpx
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-MODEL = "@cf/google/gemma-4-26b-a4b-it"
 IST = ZoneInfo("Asia/Kolkata")
 Month = Annotated[str, Field(pattern=r"^(?:19|20)\d{2}-(?:0[1-9]|1[0-2])$")]
 Short = Annotated[str, Field(min_length=1, max_length=100)]
@@ -131,73 +127,6 @@ class Planner(Protocol):
     ) -> T: ...
 
 
-class CloudflarePlanner:
-    def __init__(self, account: str, token: str, client: httpx.AsyncClient):
-        self.url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1/chat/completions"
-        self.token = token
-        self.client = client
-
-    @staticmethod
-    def settings() -> tuple[str, str] | None:
-        enabled = getenv("ARTHA_MONEY_CHAT_AI_ENABLED", "").lower() == "true"
-        account, token = getenv("ARTHA_CF_ACCOUNT_ID", ""), getenv("ARTHA_CF_AI_TOKEN", "")
-        return (
-            (account, token)
-            if enabled and re.fullmatch(r"[a-fA-F0-9]{32}", account) and (token.strip())
-            else None
-        )
-
-    async def choose[T: BaseModel](
-        self,
-        model: type[T],
-        instruction: str,
-        data: dict[str, Any],
-    ) -> T:
-        tool_name = model.__name__.lower()
-        body = {
-            "model": MODEL,
-            "store": False,
-            "stream": False,
-            "temperature": 0,
-            "max_tokens": 800,
-            "parallel_tool_calls": False,
-            "tool_choice": "required",
-            "messages": [
-                {"role": "system", "content": instruction},
-                {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
-            ],
-            "tools": [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": tool_name,
-                        "description": "Return one validated proposal",
-                        "parameters": model.model_json_schema(),
-                    },
-                }
-            ],
-        }
-        try:
-            response = await self.client.post(
-                self.url,
-                headers={
-                    "Authorization": f"Bearer {self.token}",
-                },
-                json=body,
-                timeout=httpx.Timeout(9),
-            )
-            response.raise_for_status()
-            calls = response.json()["choices"][0]["message"]["tool_calls"]
-            if not isinstance(calls, list) or len(calls) != 1:
-                raise PlannerError
-            function = calls[0]["function"]
-            if function["name"] != tool_name or not isinstance(function["arguments"], str):
-                raise PlannerError
-            return model.model_validate_json(function["arguments"])
-        except (httpx.HTTPError, ValidationError, KeyError, IndexError, ValueError, TypeError):
-            raise PlannerError from None
-
-
 def prior_month(month: str) -> str:
     return (date.fromisoformat(month + "-01") - timedelta(days=1)).strftime("%Y-%m")
 
@@ -266,6 +195,50 @@ def resolve_scope(scope: Scope, plan: Plan, message: str, today: date) -> Scope 
     return out
 
 
+def _account_spans(text: str, accounts: dict[UUID, str]) -> dict[tuple[int, int], set[UUID]]:
+    """Literal names only; a bank nickname must not match part of another word."""
+    spans: dict[tuple[int, int], set[UUID]] = {}
+    for key, label in accounts.items():
+        words = label.casefold().split()
+        if not words:
+            continue
+        pattern = r"(?<!\w)" + r"\s+".join(map(re.escape, words)) + r"(?!\w)"
+        for match in re.finditer(pattern, text):
+            spans.setdefault(match.span(), set()).add(key)
+    return spans
+
+
+def _mentioned_accounts(text: str, accounts: dict[UUID, str]) -> set[UUID]:
+    # Prefer "HDFC savings" to the contained "HDFC", but preserve ambiguity
+    # between distinct ids sharing the same label or separate mentions.
+    spans = _account_spans(text.casefold(), accounts)
+    result: set[UUID] = set()
+    furthest = -1
+    for start, end in sorted(spans, key=lambda span: (span[0], -span[1])):
+        if end > furthest:
+            result.update(spans[start, end])
+            furthest = end
+    return result
+
+
+def _transfer_sides(message: str) -> tuple[str, str] | None:
+    arrows = re.split(r"->|→", message)
+    if len(arrows) > 1:
+        return (arrows[0], arrows[1]) if len(arrows) == 2 else ("", "")
+    # Includes "from X to Y", "transfer X to Y", and "to Y from X".
+    directions = list(re.finditer(r"\b(from|to)\b", message, re.I))
+    words = [m[0].casefold() for m in directions]
+    if not words or words == ["from"]:
+        return None  # No explicit ordered pair; require manual selection of missing sides.
+    if words == ["to"]:
+        return message[: directions[0].start()], message[directions[0].end() :]
+    if words in (["from", "to"], ["to", "from"]):
+        first, last = directions
+        a, b = message[first.end() : last.start()], message[last.end() :]
+        return (a, b) if words[0] == "from" else (b, a)
+    return "", ""  # Multiple possible author-specified directions.
+
+
 def checked_draft(
     draft: Draft,
     message: str,
@@ -304,7 +277,13 @@ def checked_draft(
         re.I,
     ):
         return None
-    numeric = re.sub(r"\b\d{4}-\d{2}-\d{2}\b|\b\d+\s+days?\s+ago\b", " ", message.lower())
+    numeric = message.casefold()
+    # An explicit account label such as "Savings (8844)" is not a second amount.
+    chars = list(numeric)
+    for a, b in _account_spans(numeric, accounts):
+        if any(c.isalpha() for c in numeric[a:b]) and any(c.isdigit() for c in numeric[a:b]):
+            chars[a:b] = " " * (b - a)
+    numeric = re.sub(r"\b\d{4}-\d{2}-\d{2}\b|\b\d+\s+days?\s+ago\b", " ", "".join(chars))
     amounts = [
         Decimal(n.replace(",", "")) * 100 * {"": 1, "k": 1000, "lakh": 100000, "lac": 100000}[unit]
         for n, unit in re.findall(
@@ -324,18 +303,28 @@ def checked_draft(
         re.search(r"\b(?:transfer(?:red)?|card\s+(?:bill|payment|repayment))\b|->|→", message, re.I)
     ):
         return None
-    if draft.account_id and accounts.get(draft.account_id, "").casefold() not in message.casefold():
-        draft.account_id = None
-    if draft.account_id not in accounts:
+    mentioned = _mentioned_accounts(message, accounts)
+    if draft.kind == "transfer":
+        sides = _transfer_sides(message)
+        if sides is not None:
+            source, destination = (_mentioned_accounts(side, accounts) for side in sides)
+            if (
+                draft.account_id is None
+                or draft.to_account_id is None
+                or draft.account_id == draft.to_account_id
+                or source != {draft.account_id}
+                or destination != {draft.to_account_id}
+            ):
+                return None
+        elif len(mentioned) > 1:
+            return None  # Both accounts occur but their roles are unspecified.
+        elif re.search(r"\bfrom\b", message, re.I) and mentioned != {draft.account_id}:
+            return None
+    if draft.account_id not in mentioned:
         draft.account_id = None
     if (
-        draft.to_account_id not in accounts
+        draft.to_account_id not in mentioned
         or draft.kind != "transfer"
-        or (
-            accounts.get(draft.to_account_id, "").casefold() not in message.casefold()
-            if draft.to_account_id
-            else True
-        )
         or draft.account_id == draft.to_account_id
     ):
         draft.to_account_id = None

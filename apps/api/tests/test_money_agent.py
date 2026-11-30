@@ -4,7 +4,6 @@ import json
 from datetime import date
 from uuid import UUID
 
-import httpx
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -15,7 +14,6 @@ from artha_api.intent_routes import get_intent_assistant
 from artha_api.intent_routes import router as intent_router
 from artha_api.money_agent import (
     AgentRequest,
-    CloudflarePlanner,
     Draft,
     Drill,
     Plan,
@@ -25,6 +23,7 @@ from artha_api.money_agent import (
     resolve_scope,
 )
 from artha_api.money_agent_routes import router, run_turn
+from artha_api.money_gemini import GeminiPlanner
 from artha_api.production_routes import production_client
 
 USER = UUID("be332192-8f7a-4aaa-8aaa-1afb989dec2a")
@@ -174,44 +173,6 @@ def test_draft_validation_does_not_guess_amount_account_or_day():
         )
 
 
-@pytest.mark.parametrize(
-    "reply", ["valid", "unavailable", "extra arguments", "multiple calls", "text"]
-)
-async def test_provider_adapter_is_stateless_bounded_and_rejects_untyped_answers(reply):
-    def transport(request):
-        assert request.url.host == "api.cloudflare.com"
-        body = json.loads(request.content)
-        assert not body["store"] and body["model"].startswith("@cf/google/gemma-")
-        assert len(body["tools"]) == 1 and "owner_id" not in str(body["tools"])
-        assert body["max_tokens"] <= 1000
-        if reply == "unavailable":
-            return httpx.Response(429)
-        args = {
-            "action": "spending",
-            **({"sql": "not permitted"} if reply == "extra arguments" else {}),
-        }
-        call = {"function": {"name": "plan", "arguments": json.dumps(args)}}
-        calls = [call, call] if reply == "multiple calls" else [call]
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {"message": {"content": "oops"} if reply == "text" else {"tool_calls": calls}}
-                ]
-            },
-        )
-
-    async with AsyncClient(transport=httpx.MockTransport(transport)) as client:
-        result = CloudflarePlanner("a" * 32, "fictional", client).choose(
-            Plan, "instruction", {"message": "fictional"}
-        )
-        if reply == "valid":
-            assert (await result).action == "spending"
-        else:
-            with pytest.raises(PlannerError):
-                await result
-
-
 async def test_private_consent_gates_legacy_and_new_clients(monkeypatch):
     app = FastAPI()
     app.state.is_production = True
@@ -253,12 +214,16 @@ async def test_stream_yields_ordered_facts_and_sanitized_errors(monkeypatch):
     app.include_router(router)
     app.dependency_overrides[get_auth_context] = lambda: AUTH
     app.dependency_overrides[production_client] = Reads
-    monkeypatch.setattr(CloudflarePlanner, "settings", staticmethod(lambda: ("a" * 32, "fixture")))
+    monkeypatch.setenv("ARTHA_GEMINI_API_KEY", "synthetic")
+    monkeypatch.setenv("ARTHA_MONEY_CHAT_GEMINI_TIER", "paid_reviewed")
+    monkeypatch.setenv("ARTHA_AI_DATA_POLICY", "private_approved")
+    monkeypatch.setenv("ARTHA_MONEY_CHAT_PRIVATE_PROVIDER", "gemini")
+    monkeypatch.setenv("ARTHA_MONEY_CHAT_PRIVATE_OWNERS", AUTH.user_id)
 
     async def choose(self, model, instruction, data):
         return Plan(action="spending")
 
-    monkeypatch.setattr(CloudflarePlanner, "choose", choose)
+    monkeypatch.setattr(GeminiPlanner, "choose", choose)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as endpoint:
         payload = req(allow_private_model=True).model_dump(mode="json")
         url = "/api/v1/money-chat/agent/stream"
@@ -275,6 +240,6 @@ async def test_stream_yields_ordered_facts_and_sanitized_errors(monkeypatch):
         async def fail(self, model, instruction, data):
             raise PlannerError("PRIVATE DEBUG TEXT SHOULD NEVER BE SHOWN")
 
-        monkeypatch.setattr(CloudflarePlanner, "choose", fail)
+        monkeypatch.setattr(GeminiPlanner, "choose", fail)
         failure = await endpoint.post(url, json=payload)
         assert "event: error" in failure.text and "PRIVATE DEBUG" not in failure.text
