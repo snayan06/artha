@@ -47,13 +47,14 @@ export async function prepareScreenshot(file: File): Promise<Blob> {
   } finally { URL.revokeObjectURL(url); canvas.width = 0; canvas.height = 0 }
 }
 
-export async function readScreenshot(blob: Blob, signal: AbortSignal): Promise<ImageSuggestion> {
+export async function readScreenshot(blob: Blob, signal: AbortSignal, provider?: string): Promise<ImageSuggestion> {
   if (blob.type !== 'image/jpeg' || !blob.size || blob.size > 2 * MiB) throw tooBig()
   const bytes = new Uint8Array(await blob.arrayBuffer())
   let binary = ''
   for(let i=0;i<bytes.length;i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192))
   signal.throwIfAborted()
   const data = await request<unknown>('/api/v1/money-chat/agent/image-preview',{method:'POST',cache:'no-store',signal,
+    headers: provider ? {'X-Artha-Provider':provider} : {},
     body:JSON.stringify({mime_type:'image/jpeg', image_base64:btoa(binary), consent:true})})
   if (!data || typeof data !== 'object' || !('kind' in data) || !['transaction','balances','clarify'].includes(String(data.kind))
     || !('suggestion' in data) || typeof data.suggestion !== 'string' || !data.suggestion.trim() || data.suggestion.length > 220 || /[\r\n]/.test(data.suggestion)) throw new Error('Unverified suggestion.')

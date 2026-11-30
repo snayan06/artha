@@ -11,9 +11,11 @@ the concise handoff between the user and Codex. Use the
 
 ## How to maintain this checkpoint
 
+**Provider check (30 November):** Google's free tier was verified for the local evaluation key. Hydrogen returned a high-demand 503; the same key with Flash-Lite passed a synthetic spending question and a generated ₹217 ticket image. This tests the backend adapter, not production access to personal data. [Repeat the two checks](MONEY-ASSISTANT.md#repeat-the-free-multimodal-check).
+
 **Money assistant handoff (30 November):** [User flows, provider gates, tests and activation](MONEY-ASSISTANT.md). Reports require only sign-in. Synthetic Gemini and personal free-form access have separate server gates; don't use a checkbox or a historical global flag to authorize a free-tier transfer of private data.
 
-**Personal pilot update:** the signed-in experience uses real ledger reports only; synthetic examples stay in developer evaluation. Normal email sign-in and an individually provisioned no-inbox test login open separate ledgers. Hosted Gemini is the chosen personal provider; do not mark it commissioned until the billing-linked key, exact owner access and a live receipt-backed turn have been verified. Historical conversation review stays outside Git; reviewing an export does not import it.
+**Personal pilot update:** Cloudflare Workers AI (Gemma 4) is the chosen free hosted provider for personal Money Chat questions and screenshot previews. Its implementation is separate from free Gemini developer evaluations. Do not mark the pilot active until a verified Workers Free account, scoped token, owner allowlist and a live receipt-backed turn and image check pass. Normal email sign-in and an individually provisioned no-inbox test login open separate ledgers. Historical conversation review stays outside Git; reviewing an export does not import it.
 
 **Workspace pivot:** [Money Chat system map, navigation and import policy](MONEY-SYSTEM.md). Use Chat and Dashboard as the two signed-in destinations; keep account maintenance, manual entry, transaction detail, sharing and recovery underneath. A screenshot is an explicit preview, not a write. The chosen unknown-account rule counts reviewed historical purchases in spending without moving bank/card balances. Personal input and row-level decisions never belong in this repository.
 

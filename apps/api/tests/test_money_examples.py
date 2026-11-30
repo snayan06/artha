@@ -220,3 +220,16 @@ async def test_all_eval_cases_are_reachable_with_the_oracle_not_an_inference_ben
             replies.append(Drill(action="drill_largest_increase"))
         ok, count = await evaluate(case, Script(*replies))
         assert ok and 1 <= count <= 2, case.id
+
+
+async def test_multimodal_smoke_requires_operator_verified_free_key(monkeypatch, capsys):
+    from artha_api.money_gemini import GeminiPlanner
+    from artha_api.money_multimodal_smoke import SmokePlanner, main
+
+    monkeypatch.setenv("ARTHA_GEMINI_API_KEY", "test-only")
+    monkeypatch.setenv("ARTHA_MONEY_CHAT_GEMINI_TIER", "unverified")
+    assert await main([]) == 0
+    assert "Zero provider calls" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        await main(["--hosted"])
+    assert SmokePlanner.model_id != GeminiPlanner.model_id

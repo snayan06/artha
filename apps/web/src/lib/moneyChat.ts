@@ -65,8 +65,8 @@ function isAgentDraft(v: unknown): v is AgentDraft {
     (d.tags == null || (Array.isArray(d.tags) && d.tags.every(t => typeof t === 'string')))
 }
 // Consume only completed typed events with the expected turn ID. Partial model text never becomes money.
-export async function runMoneyAgent(id: string, message: string, scope: Scope, signal: AbortSignal, progress: (s: string) => void): Promise<AgentResult> {
-  const res = await openMoneyStream({ turn_id: id, message, scope, allow_private_model: true }, signal)
+export async function runMoneyAgent(id: string, message: string, scope: Scope, signal: AbortSignal, progress: (s: string) => void, provider?: string): Promise<AgentResult> {
+  const res = await openMoneyStream({ turn_id: id, message, scope, allow_private_model: true, expected_provider: provider }, signal)
   const reader = res.body?.getReader()
   if (!reader) throw new Error('No response stream.')
   const decoder = new TextDecoder()

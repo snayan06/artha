@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from .money_agent import PlannerError
+from .money_agent import PlannerError, PlannerQuotaError
 
 GEMINI_MODEL = "gemini-4-hydrogen"
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
@@ -28,7 +28,7 @@ def gemini_api_key() -> str | None:
     return key or None
 
 
-class GeminiQuotaError(PlannerError):
+class GeminiQuotaError(PlannerQuotaError):
     """The provider declined this call for quota; do not retry or switch model."""
 
 
@@ -88,6 +88,8 @@ def _output(raw: bytearray) -> str:
 class GeminiPlanner:
     """Construct exactly one instance per turn. Failed attempts consume budget too."""
 
+    model_id = GEMINI_MODEL
+
     def __init__(self, api_key: str, *, transport: httpx.AsyncBaseTransport | None = None):
         self._key = api_key
         self._transport = transport
@@ -132,7 +134,7 @@ class GeminiPlanner:
         # No intervening await; even concurrently scheduled chooses share one ceiling.
         self.calls_used += 1
         body = {
-            "model": GEMINI_MODEL,
+            "model": self.model_id,
             "input": payload,
             "system_instruction": instruction,
             "response_format": {

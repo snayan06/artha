@@ -8,7 +8,7 @@ import { MoneyScreenshot } from './MoneyScreenshot'
 
 const key=moneyConsentKey('fixture-owner','Gemini')!
 const jpg=new Blob(['fixture'],{type:'image/jpeg'}), file=new File(['fixture'],'fixture.png',{type:'image/png'})
-function show(hasText=false,onUse=vi.fn()){return {onUse,...render(<RouterProvider><MoneyScreenshot consentKey={key} hasText={hasText} onUse={onUse}/></RouterProvider>)}}
+function show(hasText=false,onUse=vi.fn()){return {onUse,...render(<RouterProvider><MoneyScreenshot consentKey={key} provider="Cloudflare Workers AI" hasText={hasText} onUse={onUse}/></RouterProvider>)}}
 describe('Screenshot review',()=>{
   beforeEach(()=>{
     localStorage.clear();setMoneyConsent(key,true)
@@ -25,6 +25,7 @@ describe('Screenshot review',()=>{
     const server=vi.spyOn(images,'readScreenshot').mockResolvedValue({kind:'transaction',suggestion:'Paid ₹50 for lunch'})
     const {onUse}=show();const user=await select()
     expect(await screen.findByRole('img')).toBeVisible();expect(server).not.toHaveBeenCalled()
+    expect(screen.getByText(/Reading sends this image to Cloudflare Workers AI/)).toBeVisible()
     await user.click(screen.getByRole('button',{name:'Read screenshot'}));expect(await screen.findByText('Paid ₹50 for lunch')).toBeVisible()
     expect(onUse).not.toHaveBeenCalled();await user.click(screen.getByRole('button',{name:'Use as editable note'}))
     expect(onUse).toHaveBeenCalledExactlyOnceWith('Paid ₹50 for lunch');expect(screen.queryByRole('img')).toBeNull()

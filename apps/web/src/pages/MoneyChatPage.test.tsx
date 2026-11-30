@@ -67,7 +67,7 @@ describe('Private Money Chat', () => {
     await user.click(screen.getByRole('checkbox',{name:/Use Gemini for my typed messages/}))
     await user.type(screen.getByLabelText(/^Money note/),pending.text+'{enter}')
     await waitFor(()=>expect(patch).toHaveBeenCalledTimes(1))
-    expect(model).toHaveBeenCalledWith(pending.id,pending.text,{month:service.indiaDate().slice(0,7)},expect.any(AbortSignal),expect.any(Function))
+    expect(model).toHaveBeenCalledWith(pending.id,pending.text,{month:service.indiaDate().slice(0,7)},expect.any(AbortSignal),expect.any(Function),'Gemini')
     expect(patch.mock.calls[0][2]).toMatchObject({format:'review-v1',value:{category:'Groceries',account:'',amountPaise:27500,tags:[{name:'food'}]}})
     expect(confirm).not.toHaveBeenCalled()
   })
@@ -231,9 +231,9 @@ describe('Private Money Chat', () => {
     expect(box).not.toBeChecked();expect(model).not.toHaveBeenCalled()
   })
 
-  it('exposes image reading only for the enabled Gemini owner in recent chat; leaving discards the panel',async()=>{
+  it.each(['Google Gemini','Cloudflare Workers AI'])('exposes image reading only for the opted-in %s owner in recent chat; leaving discards the panel',async(provider)=>{
     const user=userEvent.setup()
-    vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,image_preview:true,provider:'Google Gemini',model:'hosted'})
+    vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,image_preview:true,provider,model:'hosted'})
     show();await user.click(await screen.findByText('Assistant settings'))
     expect(screen.queryByText('Read a screenshot')).toBeNull();await user.click(screen.getByRole('checkbox'))
     await user.click(screen.getByText('Read a screenshot'));expect(screen.getByLabelText('Choose screenshot')).toBeVisible()

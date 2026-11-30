@@ -11,6 +11,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from .money_agent import Planner, PlannerError
+from .money_cloudflare import WorkersPlanner, credentials
 from .money_gemini import GeminiPlanner, gemini_api_key
 
 LOCAL_MODEL = "qwen3:4b-instruct"
@@ -32,6 +33,11 @@ def private_mode(owner: str) -> str | None:
     if uid not in allowed:
         return None
     mode = getenv("ARTHA_MONEY_CHAT_PRIVATE_PROVIDER", "")
+    if mode == "cloudflare":
+        # Separate from legacy Gemini policy. Never opt another surface into data sharing.
+        return (
+            mode if getenv("ARTHA_CLOUDFLARE_TIER") == "free_verified" and credentials() else None
+        )
     if mode == "ollama_local":
         # A serverless host's localhost is not the owner's Mac.
         return mode if not getenv("VERCEL") else None
@@ -98,6 +104,8 @@ class LocalPlanner:
 
 def personal_planner(owner: str) -> Planner | None:
     mode = private_mode(owner)
+    if mode == "cloudflare" and (config := credentials()):
+        return WorkersPlanner(*config)
     if mode == "ollama_local":
         return LocalPlanner()
     key = gemini_api_key() if mode == "gemini" else None

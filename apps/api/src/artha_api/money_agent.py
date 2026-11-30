@@ -33,6 +33,7 @@ class AgentRequest(Shape):
     turn_id: UUID
     message: str = Field(min_length=1, max_length=1200)
     allow_private_model: StrictBool = False
+    expected_provider: Short | None = None
     scope: Scope = Field(default_factory=Scope)
 
 
@@ -116,6 +117,16 @@ ROOT_PROMPT = (
 
 class PlannerError(Exception):
     """Safe exception: never includes the model prompt, output, headers or account ID."""
+
+
+class PlannerQuotaError(PlannerError):
+    """Provider capacity or quota reached. No automatic retry or provider switch."""
+
+
+class ImagePlanner(Protocol):
+    async def choose_jpeg[T: BaseModel](
+        self, model: type[T], instruction: str, jpeg: str, /
+    ) -> T: ...
 
 
 class Planner(Protocol):

@@ -24,7 +24,7 @@ flowchart TD
   AUTH["Identity · Supabase Auth"]
   API["Ledger and assistant API · FastAPI on Vercel"]
   DB[("Diary and confirmed ledger · Supabase Postgres")]
-  AI["Private model endpoint · hosted Gemini"]
+  AI["Authorized private model · Cloudflare Workers AI pilot"]
   WEB -->|sign in| AUTH
   WEB -->|authenticated reads, drafts and confirmations| API
   API -->|user-scoped reads and validated writes| DB
