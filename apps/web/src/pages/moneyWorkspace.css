@@ -57,6 +57,25 @@
 .money-companion {padding-block:.35rem;}
 .money-companion[open] {padding-bottom:1rem;}
 .money-answer details {margin-top:.5rem;}
+.money-assistant-tools {display:grid;gap:.9rem;padding:.2rem 0 .3rem;}
+.money-assistant-section,.money-sample-lab {min-width:0;}
+.money-assistant-tools .money-assistant-kicker {font-size:.78rem;line-height:1.5;font-weight:650;color:var(--money-green);}
+.money-choice-grid {display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.55rem;}
+.money-choice-grid button {min-width:0;text-align:start;font-size:.87rem;line-height:1.35;font-weight:600;border-radius:.65rem;padding:.5rem .8rem;border:1px solid var(--money-line);color:var(--money-ink);background:var(--money-paper);}
+.money-choice-grid button[aria-pressed=true] {border-color:var(--money-green);background:var(--money-soft);}
+.money-tool-result {margin-top:.75rem;padding:.75rem;border-inline-start:3px solid var(--money-green);background:var(--money-soft);border-radius:.2rem .6rem .6rem .2rem;}
+.money-tool-result h3 {font-size:1rem;font-weight:650;margin:.15rem 0;}
+.money-tool-result .money-source span {min-width:0;}
+.money-sample-lab {border-top:1px solid var(--money-line);color:var(--money-muted);font-size:.9rem;}
+.money-sample-fields {display:grid;gap:.35rem;margin-top:.6rem;color:var(--money-ink);}
+.money-sample-fields>div {display:flex;align-items:baseline;justify-content:space-between;gap:.65rem;}
+.money-sample-fields dt {color:var(--money-muted);}
+.money-sample-fields dd {text-align:end;}
+.money-sample-prompt {margin:.45rem 0 .65rem;color:var(--money-ink);font-style:italic;}
+@media (max-width:540px) {
+  .money-choice-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
+  .money-choice-grid button {width:100%;padding-inline:.6rem;}
+}
 .money-source {width:100%;text-align:left;padding:.6rem .12rem;border-bottom:1px solid var(--money-line);}
 .money-source strong {white-space:nowrap;font-variant-numeric:tabular-nums;}
 .money-foot {font-size:.875rem;color:var(--money-muted);margin-top:1.25rem;}

@@ -90,7 +90,8 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const controller = new AbortController()
-    const timer = window.setTimeout(() => controller.abort(), TIMEOUT_MS)
+    // A sample may need several bounded model calls. Keep the normal short timeout for ledger traffic.
+    const timer = window.setTimeout(() => controller.abort(), path === '/api/v1/money-chat/assistant/example' ? 45_000 : TIMEOUT_MS)
     try {
       const response = await fetch(`${API_URL}${path}`, {
         ...init,

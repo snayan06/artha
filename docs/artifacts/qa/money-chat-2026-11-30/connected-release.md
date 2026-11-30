@@ -27,7 +27,7 @@ The [fictional phone sample](https://artha-web-one.vercel.app/money-chat-preview
 ## Remaining work and operating limits
 
 - **Next user acceptance:** physical phone/keyboard, Safari and inbox delivery. The hosted tests used passwords; they do not prove magic-link delivery to any particular mailbox.
-- **AI:** Gemini 4 Hydrogen with one Google ADK agent is the fictional-evaluation candidate, not an enabled private-data provider. Verify project quotas, run the evals and review provider terms before sending any real finance data. No AI credentials are needed for the tested path.
+- **AI:** see the [Money assistant acceptance and configuration](../../../MONEY-ASSISTANT.md). Building the adapter and passing offline checks does not verify a provider key, quota or live model accuracy. No AI credentials are needed for the private, receipt-backed reports.
 - **Optional Drive:** the daily job remains off until its owner completes [one-time setup](../../../DRIVE-BACKUP-SETUP.md) and verifies a real encrypted upload. Local encrypted export/restore does not depend on Drive.
 - **Maintenance:** triage remaining dependency advisories independently of functional acceptance. Do not use personal statements as test fixtures.
 

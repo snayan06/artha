@@ -11,6 +11,8 @@ the concise handoff between the user and Codex. Use the
 
 ## How to maintain this checkpoint
 
+**Money assistant handoff (30 November):** [User flows, provider gates, tests and activation](MONEY-ASSISTANT.md). Reports require only sign-in. Synthetic Gemini and personal free-form access have separate server gates; don't use a checkbox or a historical global flag to authorize a free-tier transfer of private data.
+
 Post-merge maintenance snapshot (30 November): GitHub listed six high, six medium and one low open dependency alerts, none critical. The six high alerts reference the Python lockfile (pyasn1 and urllib3). Review before expanding the rollout; recheck current alerts rather than treating this count as permanent.
 
 After every meaningful work batch:

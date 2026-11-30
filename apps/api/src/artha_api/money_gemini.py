@@ -1,0 +1,149 @@
+"""A turn-scoped, stateless Gemini planner. No tools or access to a ledger.
+
+Callers decide which data may leave Artha *before* invoking this adapter.
+store=False is an interaction-storage switch, not a provider privacy policy.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from os import getenv
+from typing import Any
+
+import httpx
+from pydantic import BaseModel, ValidationError
+
+from .money_agent import PlannerError
+
+GEMINI_MODEL = "gemini-4-hydrogen"
+INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
+MAX_CALLS = 3
+MAX_REPLY_BYTES = 128 * 1024
+
+
+def gemini_api_key() -> str | None:
+    """Presence alone never grants permission to use the model."""
+    key = getenv("ARTHA_GEMINI_API_KEY", "").strip()
+    return key or None
+
+
+class GeminiQuotaError(PlannerError):
+    """The provider declined this call for quota; do not retry or switch model."""
+
+
+class GeminiBudgetError(PlannerError):
+    """This particular turn already used its allowance."""
+
+
+def _wire_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Send the supported JSON Schema subset; validate the full schema on return."""
+    supported = ("type", "enum", "required", "additionalProperties")
+    wire = {k: schema[k] for k in supported if k in schema}
+    if schema.get("format") in ("date", "date-time"):
+        wire["format"] = schema["format"]
+    if "properties" in schema:
+        wire["properties"] = {k: _wire_schema(v) for k, v in schema["properties"].items()}
+    if "anyOf" in schema:
+        wire["anyOf"] = [_wire_schema(v) for v in schema["anyOf"]]
+    if "items" in schema:
+        wire["items"] = _wire_schema(schema["items"])
+    if "const" in schema:
+        wire["enum"] = [schema["const"]]
+    return wire
+
+
+def _output(raw: bytearray) -> str:
+    response = json.loads(raw)
+    if not isinstance(response, dict) or response.get("status") != "completed":
+        raise PlannerError
+    steps = response.get("steps")
+    if not isinstance(steps, list) or not steps or not isinstance(steps[-1], dict):
+        raise PlannerError
+    # create ordinarily contains model-generated steps only. If an API revision
+    # also echoes inputs before them, discard the entire prefix without inspecting
+    # its content. Never treat user/tool input or a thought as a candidate answer.
+    seen_model_step = False
+    for step in steps:
+        if not isinstance(step, dict):
+            raise PlannerError
+        kind = step.get("type")
+        if kind == "user_input" and not seen_model_step:
+            continue
+        if kind not in ("thought", "model_output"):
+            raise PlannerError
+        seen_model_step = True
+    last = steps[-1]
+    parts = last.get("content")
+    if last.get("type") != "model_output" or not isinstance(parts, list) or not parts:
+        raise PlannerError
+    if any(
+        not isinstance(p, dict) or p.get("type") != "text" or not isinstance(p.get("text"), str)
+        for p in parts
+    ):
+        raise PlannerError
+    return "".join(p["text"] for p in parts)
+
+
+class GeminiPlanner:
+    """Construct exactly one instance per turn. Failed attempts consume budget too."""
+
+    def __init__(self, api_key: str, *, transport: httpx.AsyncBaseTransport | None = None):
+        self._key = api_key
+        self._transport = transport
+        self.calls_used = 0
+
+    async def choose[T: BaseModel](
+        self, model: type[T], instruction: str, data: dict[str, Any]
+    ) -> T:
+        payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        if not self._key or len(payload.encode()) > 32_768:
+            raise PlannerError
+        if self.calls_used >= MAX_CALLS:
+            raise GeminiBudgetError
+        # No intervening await; even concurrently scheduled chooses share one ceiling.
+        self.calls_used += 1
+        body = {
+            "model": GEMINI_MODEL,
+            "input": payload,
+            "system_instruction": instruction,
+            "response_format": {
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": _wire_schema(model.model_json_schema()),
+            },
+            "generation_config": {"thinking_level": "low", "max_output_tokens": 2048},
+            "store": False,
+        }
+        try:
+            async with (
+                asyncio.timeout(12),
+                httpx.AsyncClient(
+                    transport=self._transport,
+                    timeout=10,
+                    trust_env=False,
+                    follow_redirects=False,
+                ) as client,
+                client.stream(
+                    "POST",
+                    INTERACTIONS_URL,
+                    json=body,
+                    headers={
+                        "x-goog-api-key": self._key,
+                        "Api-Revision": "2026-05-20",
+                    },
+                ) as reply,
+            ):
+                if reply.status_code == 429:
+                    raise GeminiQuotaError
+                if reply.status_code != 200:
+                    raise PlannerError
+                content = bytearray()
+                async for chunk in reply.aiter_bytes():
+                    if len(content) + len(chunk) > MAX_REPLY_BYTES:
+                        raise PlannerError
+                    content.extend(chunk)
+            return model.model_validate_json(_output(content), strict=True)
+        except (httpx.HTTPError, TimeoutError, ValueError, ValidationError, RecursionError):
+            # Do not expose prompts, API keys, provider diagnostics or rejected output.
+            raise PlannerError from None

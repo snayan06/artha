@@ -29,6 +29,8 @@ The router receives the surface, question, selected period/category/account/sear
 
 ## SDK, model and free-tier decisions
 
+**Implementation update:** the table below records discovery options. The shipped design uses one bounded planner and deterministic ledger tools; Gemini 4 Hydrogen uses a stateless Interactions transport. Google ADK has a separate runnable single-agent evaluation. See the [current decision and reproduction instructions](money-chat-planner-transport.md) and [activation and privacy boundaries](../../MONEY-ASSISTANT.md).
+
 The choices below are independent. Choosing a chat widget doesn't pick a model; choosing an agent framework doesn't buy inference. **No new tenant, API key, paid plan or billing change is required for the clickable prototype.**
 
 | Layer | First trial | Conditions |

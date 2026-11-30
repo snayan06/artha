@@ -55,6 +55,7 @@ jobs:
       - run: python ../../scripts/check_capture_evals.py
       - run: uv run python -m artha_api.capture_evals --mode validate
       - run: uv run python -m artha_api.feature_evals --mode validate
+      - run: uv run python -m artha_api.money_examples_eval
 
   database:
     name: Supabase SQL checks

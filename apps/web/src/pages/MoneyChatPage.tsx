@@ -3,12 +3,12 @@ import { Archive, ArrowUp, BookOpen, Check, MessageCircle, RefreshCw } from 'luc
 import { Button } from '../components/ui'
 import { ApiError } from '../lib/api'
 import { AppLink, useRouter } from '../lib/router'
-import { formatMoney } from '../lib/money'
 import { addDiary, confirmDiary, getDiary, getMoneyAgentStatus, indiaDate, isAnswer, listDiary, patchDiary, runMoneyAgent } from '../lib/moneyChat'
-import type { AgentDraft, AnswerCard, DiaryRow, DiaryView, Scope } from '../lib/moneyChat'
+import type { AgentDraft, AgentStatus, AnswerCard, DiaryRow, DiaryView, Scope } from '../lib/moneyChat'
 import type { CaptureContext, HouseholdMember, TransactionDraft } from '../types'
 import { QuickAddPage } from './QuickAddPage'
 import { MoneyDashboard } from './MoneyDashboard'
+import { MoneyAnswer as Answer, MoneyAssistantPanel } from './MoneyAssistantPanel'
 import './moneyWorkspace.css'
 
 type Props = { dashboard?: boolean; context: CaptureContext; members: HouseholdMember[]; onConfirmed: () => void }
@@ -41,16 +41,6 @@ function suggestedDraft(row: DiaryRow, result: AgentDraft, ctx: CaptureContext):
     tags: [...new Set((d.tags ?? []).map(t => t.toLocaleLowerCase().trim()).filter(Boolean))].map(name => ({ name, normalizedName: name, source: 'model_suggested', reviewStatus: 'needs_review', selected: true, confidence: .5 })) }
 }
 
-export function Answer({ card, open }: { card: AnswerCard; open: (id: string) => void }) {
-  return <div className="money-answer">
-    <h3>{card.title}</h3><p>{card.text}</p>
-    {typeof card.amount_paise === 'number' && <strong className="money-total">{formatMoney(card.amount_paise)}</strong>}
-    {card.rows.length > 0 && <details><summary>Supporting entries ({card.rows.length}{(card.source_count ?? 0) > card.rows.length ? ' of ' + card.source_count : ''})</summary>
-      {card.rows.map((r, i) => <button className="money-source" key={r.id + i} onClick={() => open(r.id)}><span>{r.label}</span><strong>{formatMoney(r.amount_paise)}</strong></button>)}
-    </details>}
-  </div>
-}
-
 export function MoneyChatPage({ dashboard = false, context, members, onConfirmed }: Props) {
   const { navigate } = useRouter(), openReceipt = (id: string) => navigate('/transactions', { selectedTransactionId: id })
   const [view, setView] = useState<DiaryView>('recent'), [query, setQuery] = useState(''), [typedQuery, setTypedQuery] = useState('')
@@ -58,7 +48,9 @@ export function MoneyChatPage({ dashboard = false, context, members, onConfirmed
   const [text, setText] = useState(''), [posting, setPosting] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
   const [scope, setScope] = useState<Scope>(initialScope), [inlineAnswer, setInlineAnswer] = useState<AnswerCard | null>(null)
   const [clarification, setClarification] = useState(''), input = useRef<HTMLInputElement>(null), inlineQuestion = useRef('')
-  const [provider, setProvider] = useState(false), [consent, setConsent] = useState(false)
+  const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null), [consent, setConsent] = useState(false)
+  // Do not enable arbitrary user text on an older server that lacks this release's capabilities.
+  const provider = agentStatus?.private_reports === true && agentStatus.configured === true
   const [work, setWork] = useState<Record<string,string>>({}), controllers = useRef(new Map<string,AbortController>())
   const [editing, setEditing] = useState<{row: DiaryRow; draft: TransactionDraft} | null>(null)
   const [epoch, setEpoch] = useState(0), [changedLedger, setChangedLedger] = useState(0)
@@ -68,7 +60,7 @@ export function MoneyChatPage({ dashboard = false, context, members, onConfirmed
   useEffect(() => {
     live.current = true
     const activeControllers = controllers.current
-    void getMoneyAgentStatus().then(s => { if (live.current) setProvider(s.configured) }).catch(() => undefined)
+    void getMoneyAgentStatus().then(s => { if (live.current) setAgentStatus(s) }).catch(() => undefined)
     return () => { live.current = false; activeControllers.forEach(c => c.abort()); activeControllers.clear() }
   }, [])
   const reload = useCallback(() => setEpoch(n => n + 1), [])
@@ -163,10 +155,11 @@ export function MoneyChatPage({ dashboard = false, context, members, onConfirmed
   if (editing && !dashboard) return <QuickAddPage key={editing.row.id} members={members}
     diaryReview={{ initial: editing.draft, close: () => setEditing(null), keep: d => perform(() => patchDiary(editing.row, 'pending', { format: 'review-v1', value: d }, null), editing.row) }}
     onConfirm={d => perform(() => confirmDiary(editing.row, d), editing.row, true)} />
-  const optIn = <details className="money-permissions"><summary><span>Assistant settings</span> · {consent && provider ? 'On' : provider ? 'Off' : 'Manual entry'}</summary>
-    {provider ? <label><input type="checkbox" checked={consent} onChange={e => { if (!e.target.checked) controllers.current.forEach(c => c.abort()); setConsent(e.target.checked) }} /> Use Cloudflare-hosted Google Gemma on this screen. It receives my submitted text and selected month. For a draft it also receives account names, types and IDs, and category labels. My full ledger and balances are not sent.</label>
-      : <p>The private assistant is unavailable. Notes, manual review, and ledger reports still work.</p>}
+  const optIn = provider && <details className="money-permissions"><summary><span>Assistant settings</span> · {consent ? 'On' : 'Off'}</summary>
+    <label><input type="checkbox" checked={consent} onChange={e => { if (!e.target.checked) controllers.current.forEach(c => c.abort()); setConsent(e.target.checked) }} /> Use {agentStatus?.provider || 'the configured model'} for my typed messages on this screen. It receives my text and selected month. Drafts also share account names, types, IDs and category labels. It cannot save transactions.</label>
   </details>
+  const tools = <MoneyAssistantPanel scope={dashboard ? scope : initialScope()} openReceipt={openReceipt}
+    examplesAvailable={agentStatus?.examples_available === true} version={changedLedger}/>
   const composer = <>{clarification && <p className="money-muted">Add the missing detail, then send: {clarification}</p>}<form className="money-compose" onSubmit={e => { e.preventDefault(); void send() }}>
     <label className="sr-only" htmlFor="money-input">{dashboard ? 'Ask about this view' : 'Money note or question'}</label>
     <input id="money-input" ref={input} placeholder={dashboard ? 'Ask about this view…' : 'Add a money note…'} value={text} autoComplete="off" maxLength={1200}
@@ -177,15 +170,15 @@ export function MoneyChatPage({ dashboard = false, context, members, onConfirmed
     <nav className="money-tabs" aria-label="Money workspace"><AppLink to="/money" aria-current={!dashboard ? 'page' : undefined}><MessageCircle size={17}/>Money chat</AppLink>
       <AppLink to="/money/dashboard" aria-current={dashboard ? 'page' : undefined}><BookOpen size={17}/>Dashboard</AppLink></nav>
     <header className="money-heading"><h1>{dashboard ? 'Dashboard' : view === 'archive' ? 'Chat archive' : 'Money chat'}</h1>
-      <p>{dashboard ? 'Your confirmed entries, at a glance.' : view === 'archive' ? 'Older conversations stay here. Nothing is deleted after 30 days.' : 'Jot down a purchase, income, or a question. You decide what goes in your ledger.'}</p></header>
+      <p>{dashboard ? 'Your confirmed entries, at a glance.' : view === 'archive' ? 'Older conversations stay here. Nothing is deleted after 30 days.' : 'Jot down a purchase or income. Ask Artha for a report. Only confirmed entries change your ledger.'}</p></header>
     {error && <p role="alert" className="money-warning">{error} <button onClick={()=>{setError('');reload()}}>Refresh chat</button></p>}
     <p role="status" className="sr-only">{notice}</p>
     {dashboard ? <MoneyDashboard scope={scope} setScope={s => { setScope(s); setInlineAnswer(null) }} ctx={context} refresh={changedLedger} onOpen={openReceipt}>
-      {optIn}{!consent && <p>{provider ? 'Turn on the assistant above to ask a question.' : 'The assistant is unavailable. You can still explore all the figures below.'}</p>}
-      {composer}{Object.values(work).map((s,i) => <p role="status" key={i}>{s}</p>)}{inlineAnswer && <><Answer card={inlineAnswer} open={openReceipt}/>{inlineAnswer.kind === 'clarify' && <button disabled={!!text.trim()} onClick={()=>addDetail(inlineQuestion.current,inlineAnswer.text)}>Add a detail</button>}</>}
+      {tools}{optIn}{provider && consent && composer}{Object.values(work).map((s,i) => <p role="status" key={i}>{s}</p>)}{inlineAnswer && <><Answer card={inlineAnswer} open={openReceipt}/>{inlineAnswer.kind === 'clarify' && <button disabled={!!text.trim()} onClick={()=>addDetail(inlineQuestion.current,inlineAnswer.text)}>Add a detail</button>}</>}
     </MoneyDashboard> : <>
       <div className="money-toolbar"><button onClick={() => { setView(view === 'recent' ? 'archive' : 'recent'); setQuery(''); setTypedQuery(''); setNotice('') }}><Archive size={16}/>{view === 'recent' ? 'Archive' : 'Recent chat'}</button>
         <button onClick={()=>{setError('');reload()}} aria-label="Refresh chat history"><RefreshCw size={16}/></button></div>
+      {view === 'recent' && <details className="money-companion"><summary>Ask Artha about your money</summary>{tools}</details>}
       {view === 'archive' && <form className="money-compose" onSubmit={e => { e.preventDefault(); setQuery(typedQuery.trim()) }}>
         <input aria-label="Search archive" placeholder="Search older conversations…" value={typedQuery} onChange={e=>setTypedQuery(e.target.value)} maxLength={120}/><button>Search</button></form>}
       {loading && <p role="status">Loading your notes…</p>}

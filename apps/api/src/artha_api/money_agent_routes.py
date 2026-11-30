@@ -4,24 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
-from datetime import datetime
+from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import date, datetime
+from time import monotonic
 from typing import Annotated, Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
-import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from .auth import AuthContext, AuthDependency
 from .money_agent import (
     DEFINITIONS,
     IST,
-    MODEL,
     ROOT_PROMPT,
     AgentRequest,
-    CloudflarePlanner,
     Draft,
     Drill,
     Overview,
@@ -29,11 +27,16 @@ from .money_agent import (
     Planner,
     PlannerError,
     Scope,
+    Shape,
     checked_draft,
     prior_month,
     resolve_scope,
 )
+from .money_examples import ExampleId, example_result
+from .money_gemini import GEMINI_MODEL, GeminiPlanner, GeminiQuotaError
+from .money_policy import LOCAL_MODEL, example_key, personal_planner, private_mode
 from .production_routes import ClientDependency, capture_context
+from .schemas import CaptureContextResponse
 from .supabase_rest import SupabaseRestClient
 
 router = APIRouter(prefix="/api/v1/money-chat", tags=["money-chat"])
@@ -85,12 +88,85 @@ async def overview(query: OverviewQuery, client: ClientDependency) -> Overview:
 
 @router.get("/agent/status")
 async def agent_status(auth: AuthDependency) -> dict[str, Any]:
+    mode = private_mode(auth.user_id)
     return {
-        "configured": CloudflarePlanner.settings() is not None,
-        "provider": "Cloudflare Workers AI",
-        "model": MODEL,
+        "configured": mode is not None,
+        "examples_available": bool(example_key()),
+        "private_reports": True,
+        "provider": "Ollama on this server" if mode == "ollama_local" else "Google Gemini",
+        "model": LOCAL_MODEL if mode == "ollama_local" else GEMINI_MODEL,
         "requires_opt_in": True,
     }
+
+
+class ReportRequest(Shape):
+    question: Literal["spending", "income", "merchants", "compare"]
+    scope: Scope = Field(default_factory=Scope)
+
+
+class ExampleRequest(Shape):
+    example: ExampleId
+
+
+class SelectedReport:
+    """A tapped report is an explicit tool selection, not a natural-language fallback."""
+
+    def __init__(self, report: ReportRequest):
+        self.report = report
+
+    async def choose[T: BaseModel](
+        self, model: type[T], instruction: str, data: dict[str, Any]
+    ) -> T:
+        if model is Plan:
+            return model.model_validate({"action": self.report.question})
+        if model is Drill and self.report.question == "compare":
+            return model.model_validate({"action": "drill_largest_increase"})
+        raise PlannerError
+
+
+@router.post("/assistant/report")
+async def private_report(
+    report: ReportRequest, auth: AuthDependency, client: ClientDependency
+) -> dict[str, Any]:
+    req = AgentRequest(turn_id=uuid4(), message="Show selected report", scope=report.scope)
+    async for event, result in run_turn(req, SelectedReport(report), client, auth):
+        if event == "result":
+            return result
+    raise HTTPException(503, "Could not verify this report.")
+
+
+# Only immutable public fixtures are cached, never a session, private question or ledger.
+# Cache/locks have at most four keys per worker. Provider quota is still project-wide.
+_samples: dict[ExampleId, tuple[float, dict[str, Any]]] = {}
+_sample_locks: dict[ExampleId, asyncio.Lock] = {}
+_sample_backoff: dict[ExampleId, float] = {}
+
+
+@router.post("/assistant/example")
+async def sample_assistant(example: ExampleRequest, auth: AuthDependency) -> dict[str, Any]:
+    key = example_key()
+    if key is None:
+        raise HTTPException(503, "Gemini examples are not enabled. Private reports still work.")
+    name = example.example
+    async with _sample_locks.setdefault(name, asyncio.Lock()):
+        cached = _samples.get(name)
+        if cached and cached[0] > monotonic():
+            return {"sample": True, "result": cached[1]}
+        if _sample_backoff.get(name, 0) > monotonic():
+            raise HTTPException(429, "The example is temporarily unavailable. Try again later.")
+        try:
+            async with asyncio.timeout(35):
+                card = await example_result(name, GeminiPlanner(key))
+        except GeminiQuotaError:
+            _sample_backoff[name] = monotonic() + 60
+            raise HTTPException(
+                429, "Gemini quota is unavailable. Private reports still work."
+            ) from None
+        except (PlannerError, TimeoutError, ValidationError):
+            _sample_backoff[name] = monotonic() + 30
+            raise HTTPException(503, "Could not verify the example. No ledger was used.") from None
+        _samples[name] = (monotonic() + 3600, card)
+        return {"sample": True, "result": card}
 
 
 def _amount(paise: int) -> str:
@@ -167,7 +243,28 @@ async def run_turn(
     client: SupabaseRestClient,
     auth: AuthContext,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
-    today = datetime.now(IST).date()
+    async def load_overview(scope: Scope, kind: str) -> Overview:
+        return await read_overview(client, scope, kind=kind)
+
+    async for event in run_with_tools(
+        req,
+        planner,
+        today=datetime.now(IST).date(),
+        load_context=lambda: capture_context(client, auth),
+        load_overview=load_overview,
+    ):
+        yield event
+
+
+async def run_with_tools(
+    req: AgentRequest,
+    planner: Planner,
+    *,
+    today: date,
+    load_context: Callable[[], Awaitable[CaptureContextResponse]],
+    load_overview: Callable[[Scope, str], Awaitable[Overview]],
+) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+    """Only these two read capabilities are in scope; samples bind in-memory ones."""
     yield "progress", {"text": "Understanding your question"}
     plan = await planner.choose(
         Plan,
@@ -194,7 +291,7 @@ async def run_turn(
         return
     if plan.action == "prepare":
         yield "progress", {"text": "Checking available accounts and categories"}
-        context = await capture_context(client, auth)
+        context = await load_context()
         if len(context.accounts) > 60 or len(context.categories) > 160:
             yield "result", _clarify()
             return
@@ -241,13 +338,13 @@ async def run_turn(
         return
     kind = "income" if plan.action == "income" else "expense"
     yield "progress", {"text": "Checking confirmed entries for " + scope.month}
-    current = await read_overview(client, scope, kind=kind)
+    current = await load_overview(scope, kind)
     if plan.action != "compare":
         yield "result", _read_card(current, plan, scope)
         return
     previous_scope = scope.model_copy(update={"month": prior_month(scope.month)})
     yield "progress", {"text": "Comparing with " + previous_scope.month}
-    previous = await read_overview(client, previous_scope, kind="expense")
+    previous = await load_overview(previous_scope, "expense")
     if not current.expense_count or not previous.expense_count:
         yield (
             "result",
@@ -280,9 +377,7 @@ async def run_turn(
         if decision.action == "drill_largest_increase":
             yield "progress", {"text": "Checking merchants in " + category}
             # Restrict to the observed winner, not a category supplied by the model.
-            driver = await read_overview(
-                client, scope.model_copy(update={"category": category}), kind="expense"
-            )
+            driver = await load_overview(scope.model_copy(update={"category": category}), "expense")
             text += f" Largest category increase: {category}, up {_amount(increase)}."
             if driver.merchants:
                 m = driver.merchants[0]
@@ -311,10 +406,11 @@ async def agent_stream(
 ) -> StreamingResponse:
     if req.allow_private_model is not True:
         raise HTTPException(403, "Choose whether to share this question with the configured model.")
-    settings = CloudflarePlanner.settings()
-    if settings is None:
-        raise HTTPException(503, "The live assistant is not configured. Manual entry is available.")
-    account, token = settings
+    planner = personal_planner(auth.user_id)
+    if planner is None:
+        raise HTTPException(
+            503, "Private questions are not enabled. Reports and manual entry work."
+        )
 
     async def stream() -> AsyncIterator[str]:
         seq = 0
@@ -327,8 +423,7 @@ async def agent_stream(
 
         yield emit("accepted", {})
         try:
-            async with asyncio.timeout(25), httpx.AsyncClient() as transport:
-                planner = CloudflarePlanner(account, token, transport)
+            async with asyncio.timeout(35):
                 async for event, data in run_turn(req, planner, client, auth):
                     if await request.is_disconnected():
                         return
