@@ -29,8 +29,24 @@ const api = vi.hoisted(() => ({
 
 vi.mock('./lib/api', () => api)
 
-import App, { applyConfirmedTransaction, isDemoExperience, LedgerLoadError, ledgerLoadIssue } from './App'
+import App, { applyConfirmedTransaction, isDemoExperience, LedgerLoadError, ledgerLoadIssue, showMoneyWorkspace } from './App'
 import type { Dashboard, Transaction } from './types'
+
+describe('signed-in Money Chat home', () => {
+  it('opens chat by default only for an authenticated connected session', () => {
+    expect(showMoneyWorkspace('/', true, false)).toBe(true)
+    expect(showMoneyWorkspace('/', false, false)).toBe(false)
+    expect(showMoneyWorkspace('/', true, true)).toBe(false)
+    expect(showMoneyWorkspace('/dashboard', true, false)).toBe(false)
+  })
+  it('preserves direct entry and the classic home rollback', () => {
+    expect(showMoneyWorkspace('/', true, false, 'false')).toBe(false)
+    expect(showMoneyWorkspace('/', true, false, 'invalid')).toBe(false)
+    expect(showMoneyWorkspace('/money', true, false, 'false')).toBe(true)
+    expect(showMoneyWorkspace('/money/dashboard', true, false, 'false')).toBe(true)
+    expect(showMoneyWorkspace('/money', false, false, 'true')).toBe(false)
+  })
+})
 
 describe('first-run gate', () => {
   beforeEach(() => {

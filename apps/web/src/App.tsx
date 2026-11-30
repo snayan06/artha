@@ -135,6 +135,12 @@ export function isDemoExperience(localDemo: boolean, profile: UserProfile): bool
   return localDemo || profile.isDemo
 }
 
+export function showMoneyWorkspace(path: string, signedIn: boolean, localDemo: boolean, homeFlag?: string): boolean {
+  if (!signedIn || localDemo) return false
+  if (path === '/money' || path === '/money/dashboard') return true
+  return path === '/' && (homeFlag === undefined || homeFlag === 'true')
+}
+
 function persistSetup(profile: UserProfile, profileKey: string, setupKey: string) {
   localStorage.setItem(profileKey, JSON.stringify(profile))
   localStorage.setItem(setupKey, 'true')
@@ -277,7 +283,7 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
   if (ledgerIssue) return <LedgerLoadError issue={ledgerIssue} onRetry={refreshLedger} onSignOut={onSignOut} />
 
   const demoMode = isDemoExperience(localDemo, profile)
-  const moneyWorkspace = !localDemo && Boolean(userKey) && (path === '/money' || path === '/money/dashboard' || (path === '/' && import.meta.env.VITE_MONEY_CHAT_ENABLED === 'true'))
+  const moneyWorkspace = showMoneyWorkspace(path, Boolean(userKey), localDemo, import.meta.env.VITE_MONEY_CHAT_ENABLED)
   let page = <HomePage dashboard={dashboard} demoMode={demoMode} profile={profile} />
   if (moneyWorkspace) page = <Suspense fallback={<p role="status">Opening your money workspace…</p>}><MoneyChat
     dashboard={path === '/money/dashboard'} members={profile.members} context={{ accounts: accounts.flatMap(a => a.id == null ? [] : [{...a, id:a.id}]), categories }}
