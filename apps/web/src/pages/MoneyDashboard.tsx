@@ -53,7 +53,7 @@ export function MoneyDashboard({ scope, setScope, ctx, refresh, onOpen, children
           .map(([label,amount,count,kind])=><button className={'money-metric '+kind} key={kind} onClick={()=>showEvidence({kind})}>
             <span>{label}<strong>{count ? formatMoney(amount) : 'Not recorded'}</strong></span><progress max={max} value={amount}/></button>)}
       <small>Spending counts your share of confirmed purchases. Transfers and card repayments are not spending.</small></section>}
-    {!drill.kind && !drill.merchant && <details className="money-companion"><summary>✳ Ask about this view</summary>
+    {!drill.kind && !drill.merchant && <details className="money-companion"><summary>Reports for this view</summary>
       {children}</details>}
     <section ref={evidence} tabIndex={-1} className="money-entries"><div><h2>Income &amp; expense entries</h2><AppLink to="/transactions">All activity →</AppLink></div>
       {data && !data.entries.length && <p>No matching entries in this view.</p>}

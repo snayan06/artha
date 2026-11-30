@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RouterProvider } from '../lib/router'
@@ -10,16 +10,17 @@ import type { CaptureContext } from '../types'
 const context: CaptureContext = { accounts:[{id:'acct',name:'Everyday bank',kind:'bank'}], categories:[{id:'cat',name:'Groceries',kind:'expense'}] }
 const pending: service.DiaryRow = {id:'msg-a',text:'275 at the market',status:'pending',version:1,created_at:'2026-11-30T05:00:00Z',updated_at:'2026-11-30T05:00:00Z',draft:null,reply:null,receipt_id:null}
 const confirmed = {...pending, status:'confirmed' as const, receipt_id:'receipt-a', version:2}
-function show(dashboard=false) {
+function show(dashboard=false,ownerId='owner-A') {
   const onConfirmed = vi.fn()
-  const result = render(<RouterProvider><MoneyChatPage dashboard={dashboard} context={context} members={[]} onConfirmed={onConfirmed}/></RouterProvider>)
+  const result = render(<RouterProvider><MoneyChatPage ownerId={ownerId} dashboard={dashboard} context={context} members={[]} onConfirmed={onConfirmed}/></RouterProvider>)
   return {...result, onConfirmed}
 }
 describe('Private Money Chat', () => {
   beforeEach(() => {
+    localStorage.clear()
     window.history.replaceState(null,'','/money')
     vi.spyOn(api,'getCaptureContext').mockResolvedValue(context)
-    vi.spyOn(service,'getMoneyAgentStatus').mockResolvedValue({configured:true,examples_available:true,private_reports:true,provider:'Gemini',model:'gemini-4-hydrogen'})
+    vi.spyOn(service,'getMoneyAgentStatus').mockResolvedValue({configured:true,private_reports:true,provider:'Gemini',model:'gemini-4-hydrogen'})
     vi.spyOn(service,'listDiary').mockResolvedValue({items:[],has_more:false})
   })
   afterEach(() => {cleanup(); vi.restoreAllMocks()})
@@ -29,7 +30,7 @@ describe('Private Money Chat', () => {
     const model=vi.spyOn(service,'runMoneyAgent'), confirm=vi.spyOn(service,'confirmDiary')
     show()
     await screen.findByText('Your next purchase starts here.')
-    await user.type(screen.getByLabelText('Money note or question'),'275 at the market{enter}')
+    await user.type(screen.getByLabelText(/^Money note/),'275 at the market{enter}')
     expect(add).toHaveBeenCalledWith(expect.any(String),pending.text)
     expect(await screen.findByText('Not in the ledger')).toBeVisible()
     expect(model).not.toHaveBeenCalled();expect(confirm).not.toHaveBeenCalled()
@@ -37,7 +38,7 @@ describe('Private Money Chat', () => {
   it('reuses a message ID on network retry', async()=>{
     const user=userEvent.setup(), add=vi.spyOn(service,'addDiary').mockRejectedValueOnce(new Error()).mockResolvedValueOnce(pending)
     show();await screen.findByText('Your next purchase starts here.')
-    await user.type(screen.getByLabelText('Money note or question'),'275 at the market{enter}')
+    await user.type(screen.getByLabelText(/^Money note/),'275 at the market{enter}')
     expect(await screen.findByRole('alert')).toHaveTextContent('Retry the same message')
     await user.click(screen.getByRole('button',{name:'Send note'}))
     expect(add.mock.calls[0]).toEqual(add.mock.calls[1])
@@ -52,7 +53,7 @@ describe('Private Money Chat', () => {
     show();await screen.findByText('Your next purchase starts here.')
     await user.click(screen.getByText('Assistant settings'))
     await user.click(screen.getByRole('checkbox',{name:/Use Gemini for my typed messages/}))
-    await user.type(screen.getByLabelText('Money note or question'),pending.text+'{enter}')
+    await user.type(screen.getByLabelText(/^Money note/),pending.text+'{enter}')
     await waitFor(()=>expect(patch).toHaveBeenCalledTimes(1))
     expect(model).toHaveBeenCalledWith(pending.id,pending.text,{month:service.indiaDate().slice(0,7)},expect.any(AbortSignal),expect.any(Function))
     expect(patch.mock.calls[0][2]).toMatchObject({format:'review-v1',value:{category:'Groceries',account:'',amountPaise:27500,tags:[{name:'food'}]}})
@@ -89,7 +90,7 @@ describe('Private Money Chat', () => {
     const ask='Which account did you use?'
     vi.mocked(service.listDiary).mockResolvedValue({items:[{...pending,status:'answered',reply:ask,draft:{kind:'clarify',title:'One detail',text:ask,rows:[]}}],has_more:false})
     show();await user.click(await screen.findByRole('button',{name:'Add a detail'}))
-    expect(screen.getByRole('textbox',{name:'Money note or question'})).toHaveValue(pending.text+' ')
+    expect(screen.getByRole('textbox',{name:/^Money note/})).toHaveValue(pending.text+' ')
     expect(add).not.toHaveBeenCalled()
   })
   it('shows a missing income value and drills down through the same scoped API without invoking the model',async()=>{
@@ -106,22 +107,22 @@ describe('Private Money Chat', () => {
 
   it('answers from matching private receipts on a filtered dashboard without sending freeform data to a model',async()=>{
     const user = userEvent.setup()
-    vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:false,examples_available:false,private_reports:true,provider:'Gemini',model:'gemini-4-hydrogen'})
+    vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:false,private_reports:true,provider:'Gemini',model:'gemini-4-hydrogen'})
     vi.spyOn(service,'getMoneyOverview').mockResolvedValue({month:'2026-11',income_paise:0,spend_paise:0,income_count:0,expense_count:0,merchants:[],entries:[],source_count:0,has_more:false})
     const ask=vi.spyOn(service,'getPrivateReport').mockResolvedValue({kind:'answer',title:'Grocery spending',text:'One matching purchase.',amount_paise:27500,rows:[{id:'receipt-a',label:'Market',amount_paise:27500}]})
-    const model=vi.spyOn(service,'runMoneyAgent'), sample=vi.spyOn(service,'tryAssistantExample'), add=vi.spyOn(service,'addDiary')
+    const model=vi.spyOn(service,'runMoneyAgent'), add=vi.spyOn(service,'addDiary')
     show(true);await user.click(screen.getByRole('button',{name:'Filters'}))
     await user.selectOptions(screen.getByLabelText('Category',{exact:true}),'Groceries')
     await user.selectOptions(screen.getByLabelText('Account',{exact:true}),'acct')
     await user.type(screen.getByRole('textbox',{name:'Search'}),'Market{enter}')
-    await user.click(screen.getByText(/Ask about this view/))
+    await user.click(screen.getByText(/Reports for this view/))
     await user.click(screen.getByRole('button',{name:'What did I spend?'}))
     expect(ask).toHaveBeenCalledWith('spending',{month:service.indiaDate().slice(0,7),category:'Groceries',account_id:'acct',search:'Market'})
     expect(await screen.findByRole('heading',{name:'Grocery spending'})).toBeVisible()
     await user.click(screen.getByText('Supporting entries (1)'))
     await user.click(screen.getByRole('button',{name:/Market.*₹275/}))
     expect(window.location.pathname).toBe('/transactions')
-    expect(model).not.toHaveBeenCalled(); expect(sample).not.toHaveBeenCalled(); expect(add).not.toHaveBeenCalled()
+    expect(model).not.toHaveBeenCalled(); expect(add).not.toHaveBeenCalled()
   })
 
   it('ignores late answers after a view change and recovers from report errors',async()=>{
@@ -129,7 +130,7 @@ describe('Private Money Chat', () => {
     vi.spyOn(service,'getMoneyOverview').mockResolvedValue({month:'2026-11',income_paise:0,spend_paise:0,income_count:0,expense_count:0,merchants:[],entries:[],source_count:0,has_more:false})
     let complete!: (value:service.AnswerCard)=>void
     const report=vi.spyOn(service,'getPrivateReport').mockImplementationOnce(()=>new Promise(resolve=>{complete=resolve})).mockRejectedValueOnce(new Error())
-    show(true); await user.click(screen.getByText(/Ask about this view/)); await user.click(screen.getByRole('button',{name:'Compare months'}))
+    show(true); await user.click(screen.getByText(/Reports for this view/)); await user.click(screen.getByRole('button',{name:'Compare months'}))
     await user.click(screen.getByRole('button',{name:'Filters'})); await user.selectOptions(screen.getByLabelText('Category',{exact:true}),'Groceries')
     complete({kind:'answer',title:'Stale unfiltered answer',text:'Wrong scope',rows:[]})
     await user.click(screen.getByRole('button',{name:'What came in?'})); expect(await screen.findByRole('alert')).toHaveTextContent('load this report')
@@ -138,36 +139,83 @@ describe('Private Money Chat', () => {
     await user.click(screen.getByRole('button',{name:'What came in?'})); expect(await screen.findByText('None recorded.')).toBeVisible()
   })
 
-  it('keeps the Gemini tryout separate from the typed note, receipts, draft editor and ledger',async()=>{
+  it.each([false, true])('shows only the owner’s reports and explains disabled custom questions (dashboard=%s)',async(dashboard)=>{
     const user=userEvent.setup()
-    vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:false,examples_available:true,private_reports:true,provider:'Gemini',model:'gemini-4-hydrogen'})
-    const demo=vi.spyOn(service,'tryAssistantExample').mockResolvedValueOnce({kind:'draft',title:'Sample transfer',text:'Read-only example.',draft:{kind:'transfer',amount_paise:2500000,description:'Sample bank transfer',occurred_on:'2026-11-30',account_id:'00000000-0000-4000-8000-000000000001',to_account_id:'00000000-0000-4000-8000-000000000002'}})
-      .mockResolvedValueOnce({kind:'answer',title:'Example spending',text:'A fictional record.',rows:[{id:'fictional-id',label:'Fictional café',amount_paise:8000}]})
-    const save=vi.spyOn(service,'addDiary'), patch=vi.spyOn(service,'patchDiary'), confirm=vi.spyOn(service,'confirmDiary'), model=vi.spyOn(service,'runMoneyAgent')
-    show(); await screen.findByText('Your next purchase starts here.')
-    await user.type(screen.getByLabelText('Money note or question'),'personal memo stays here')
-    await user.click(screen.getByText('Ask Artha about your money')); await user.click(screen.getByText('Try Gemini with fictional data'))
-    await user.click(screen.getByRole('button',{name:'A ₹25k self-transfer'}))
-    expect(await screen.findByText('₹25,000')).toBeVisible(); expect(screen.getByText('ICICI → HDFC')).toBeVisible(); expect(demo).toHaveBeenNthCalledWith(1,'transfer')
-    expect(screen.queryByRole('button',{name:/confirm|review entry/i})).toBeNull()
-    await user.click(screen.getByRole('button',{name:'A spending question'}))
-    await user.click(await screen.findByText('Fictional supporting entries (1)'))
-    expect(screen.getByText('Fictional café')).toBeVisible();expect(screen.queryByRole('button',{name:/Fictional café/})).toBeNull()
-    expect(screen.getByLabelText('Money note or question')).toHaveValue('personal memo stays here')
-    expect(save).not.toHaveBeenCalled(); expect(patch).not.toHaveBeenCalled();expect(confirm).not.toHaveBeenCalled();expect(model).not.toHaveBeenCalled()
+    // Older deployments may still advertise a sample capability. A signed-in workspace never offers it.
+    const status={configured:false,private_reports:true,examples_available:true,provider:'Gemini',model:'test'}
+    vi.mocked(service.getMoneyAgentStatus).mockResolvedValue(status)
+    vi.spyOn(service,'getMoneyOverview').mockResolvedValue({month:'2026-11',income_paise:0,spend_paise:0,income_count:0,expense_count:0,merchants:[],entries:[],source_count:0,has_more:false})
+    const model=vi.spyOn(service,'runMoneyAgent'), report=vi.spyOn(service,'getPrivateReport'),add=vi.spyOn(service,'addDiary')
+    show(dashboard); await user.click(screen.getByText(dashboard ? 'Reports for this view' : 'Reports from your ledger'))
+    expect(await screen.findByText(/Custom questions aren’t enabled/)).toBeVisible()
+    expect(screen.getByRole('region',{name:'Private reports'})).toBeVisible()
+    expect(screen.queryByText(/fictional|try Gemini|sample transfer/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    if(dashboard) expect(screen.queryByRole('button',{name:'Send question'})).not.toBeInTheDocument()
+    else {await user.type(screen.getByRole('textbox',{name:'Money note'}),'my next purchase'); expect(screen.getByRole('button',{name:'Send note'})).toBeEnabled()}
+    expect(model).not.toHaveBeenCalled();expect(report).not.toHaveBeenCalled();expect(add).not.toHaveBeenCalled()
   })
-  it('names the actual private provider and leaves manual entry available when the separate public example hits quota',async()=>{
+
+  it('explains a failed capability check without promising free-form access or blocking private reports',async()=>{
     const user=userEvent.setup()
-    vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,examples_available:true,private_reports:true,provider:'Ollama on this server',model:'qwen3:4b-instruct'})
-    vi.spyOn(service,'tryAssistantExample').mockRejectedValue(new api.ApiError(429,'quota'))
-    const privateModel=vi.spyOn(service,'runMoneyAgent')
+    vi.mocked(service.getMoneyAgentStatus).mockRejectedValue(new Error('temporary network error'))
+    const report=vi.spyOn(service,'getPrivateReport').mockResolvedValue({kind:'answer',title:'My spending',text:'No confirmed purchases yet.',rows:[]})
+    show();await user.click(screen.getByText('Reports from your ledger'))
+    expect(await screen.findByText(/couldn’t check whether custom questions/)).toBeVisible()
+    await user.click(screen.getByRole('button',{name:'What did I spend?'}));expect(await screen.findByText('No confirmed purchases yet.')).toBeVisible()
+    expect(report).toHaveBeenCalledTimes(1);expect(screen.queryByRole('checkbox')).toBeNull()
+  })
+
+  it('names the actual private provider and keeps free-form opt-in off until enabled',async()=>{
+    const user=userEvent.setup()
+    vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,provider:'Ollama on this server',model:'test'})
+    const model=vi.spyOn(service,'runMoneyAgent')
     show();await screen.findByText('Your next purchase starts here.')
     await user.click(screen.getByText('Assistant settings'))
-    expect(screen.getByRole('checkbox',{name:/Use Ollama on this server/})).not.toBeChecked()
-    await user.click(screen.getByText('Ask Artha about your money'));await user.click(screen.getByText('Try Gemini with fictional data'))
-    await user.click(screen.getByRole('button',{name:'An unclear note'}))
-    expect(await screen.findByRole('alert')).toHaveTextContent('example limit')
-    await user.type(screen.getByLabelText('Money note or question'),'manual only')
-    expect(screen.getByRole('button',{name:'Send note'})).toBeEnabled();expect(privateModel).not.toHaveBeenCalled()
+    const checkbox=screen.getByRole('checkbox',{name:/Use Ollama on this server/})
+    expect(checkbox).not.toBeChecked()
+    expect(screen.getByRole('textbox',{name:'Money note'})).toBeEnabled()
+    await user.click(checkbox)
+    expect(screen.getByRole('textbox',{name:'Money note or question'})).toBeEnabled()
+    expect(model).not.toHaveBeenCalled()
+  })
+
+  it('remembers opt-in only for the same owner and provider; revocation also survives the next visit',async()=>{
+    const user=userEvent.setup(), model=vi.spyOn(service,'runMoneyAgent')
+    let page=show()
+    async function preference(){await user.click(await screen.findByText('Assistant settings'));return screen.getByRole('checkbox')}
+    await user.click(await preference())
+    expect(localStorage.length).toBe(1); expect(localStorage.getItem(localStorage.key(0)!)).toBe('true')
+    page.unmount();page=show(false,'owner-B');expect(await preference()).not.toBeChecked()
+    page.unmount();vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,provider:'Ollama',model:'local'})
+    page=show();expect(await preference()).not.toBeChecked()
+    page.unmount();vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,provider:'Gemini',model:'hosted'})
+    page=show();const same=await preference();expect(same).toBeChecked()
+    await user.click(same);expect(same).not.toBeChecked()
+    page.unmount();show();expect(await preference()).not.toBeChecked()
+    expect(model).not.toHaveBeenCalled()
+  })
+
+  it('does not send an in-flight saved note if another tab revoked access before the diary write returned',async()=>{
+    const user=userEvent.setup()
+    let finish!: (row:service.DiaryRow)=>void
+    const save=vi.spyOn(service,'addDiary').mockImplementation(()=>new Promise(resolve=>{finish=resolve})), model=vi.spyOn(service,'runMoneyAgent')
+    show();await user.click(await screen.findByText('Assistant settings'))
+    await user.click(screen.getByRole('checkbox'))
+    await user.type(screen.getByRole('textbox',{name:'Money note or question'}),'my note{enter}')
+    await waitFor(()=>expect(save).toHaveBeenCalledTimes(1))
+    act(()=>{localStorage.removeItem(localStorage.key(0)!); window.dispatchEvent(new Event('storage'))})
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    await act(async()=>{finish(pending)})
+    expect(await screen.findByText('Not in the ledger')).toBeVisible(); expect(model).not.toHaveBeenCalled()
+  })
+
+  it('defaults to off if the browser will not save or read a permission',async()=>{
+    const user=userEvent.setup(), model=vi.spyOn(service,'runMoneyAgent')
+    show();await user.click(await screen.findByText('Assistant settings'))
+    vi.spyOn(localStorage,'setItem').mockImplementation(()=>{throw Error('storage unavailable')})
+    const box=screen.getByRole('checkbox');await user.click(box)
+    expect(await screen.findByRole('alert')).toHaveTextContent('couldn’t save your assistant preference')
+    expect(box).not.toBeChecked();expect(model).not.toHaveBeenCalled()
   })
 })

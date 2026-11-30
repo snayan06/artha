@@ -5,13 +5,14 @@ import { ApiError } from '../lib/api'
 import { AppLink, useRouter } from '../lib/router'
 import { addDiary, confirmDiary, getDiary, getMoneyAgentStatus, indiaDate, isAnswer, listDiary, patchDiary, runMoneyAgent } from '../lib/moneyChat'
 import type { AgentDraft, AgentStatus, AnswerCard, DiaryRow, DiaryView, Scope } from '../lib/moneyChat'
+import { moneyConsentEnabled, moneyConsentKey, setMoneyConsent, useMoneyConsent } from '../lib/moneyConsent'
 import type { CaptureContext, HouseholdMember, TransactionDraft } from '../types'
 import { QuickAddPage } from './QuickAddPage'
 import { MoneyDashboard } from './MoneyDashboard'
 import { MoneyAnswer as Answer, MoneyAssistantPanel } from './MoneyAssistantPanel'
 import './moneyWorkspace.css'
 
-type Props = { dashboard?: boolean; context: CaptureContext; members: HouseholdMember[]; onConfirmed: () => void }
+type Props = { ownerId?: string; dashboard?: boolean; context: CaptureContext; members: HouseholdMember[]; onConfirmed: () => void }
 const stamp = (value: string) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(value))
 const initialScope = () => ({ month: indiaDate().slice(0, 7) })
 const merged = (rows: DiaryRow[], next: DiaryRow) => [next, ...rows.filter(r => r.id !== next.id)].sort((a,b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
@@ -41,17 +42,23 @@ function suggestedDraft(row: DiaryRow, result: AgentDraft, ctx: CaptureContext):
     tags: [...new Set((d.tags ?? []).map(t => t.toLocaleLowerCase().trim()).filter(Boolean))].map(name => ({ name, normalizedName: name, source: 'model_suggested', reviewStatus: 'needs_review', selected: true, confidence: .5 })) }
 }
 
-export function MoneyChatPage({ dashboard = false, context, members, onConfirmed }: Props) {
+export function MoneyChatPage({ ownerId, dashboard = false, context, members, onConfirmed }: Props) {
   const { navigate } = useRouter(), openReceipt = (id: string) => navigate('/transactions', { selectedTransactionId: id })
   const [view, setView] = useState<DiaryView>('recent'), [query, setQuery] = useState(''), [typedQuery, setTypedQuery] = useState('')
   const [rows, setRows] = useState<DiaryRow[]>([]), [more, setMore] = useState(false), [loading, setLoading] = useState(true)
   const [text, setText] = useState(''), [posting, setPosting] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
   const [scope, setScope] = useState<Scope>(initialScope), [inlineAnswer, setInlineAnswer] = useState<AnswerCard | null>(null)
   const [clarification, setClarification] = useState(''), input = useRef<HTMLInputElement>(null), inlineQuestion = useRef('')
-  const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null), [consent, setConsent] = useState(false)
+  const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null)
   // Do not enable arbitrary user text on an older server that lacks this release's capabilities.
-  const provider = agentStatus?.private_reports === true && agentStatus.configured === true
+  const consentKey = moneyConsentKey(ownerId, agentStatus?.private_reports === true && agentStatus.configured ? agentStatus.provider : undefined)
+  const provider = consentKey !== null
+  const consent = useMoneyConsent(consentKey)
+  const [statusFailed, setStatusFailed] = useState(false)
   const [work, setWork] = useState<Record<string,string>>({}), controllers = useRef(new Map<string,AbortController>())
+  useEffect(() => {
+    if (!consent) controllers.current.forEach(c => c.abort())
+  }, [consent])
   const [editing, setEditing] = useState<{row: DiaryRow; draft: TransactionDraft} | null>(null)
   const [epoch, setEpoch] = useState(0), [changedLedger, setChangedLedger] = useState(0)
   const gen = useRef(0), live = useRef(true), postingLock = useRef(false), sendAttempt = useRef<{id:string;text:string}|null>(null)
@@ -60,7 +67,7 @@ export function MoneyChatPage({ dashboard = false, context, members, onConfirmed
   useEffect(() => {
     live.current = true
     const activeControllers = controllers.current
-    void getMoneyAgentStatus().then(s => { if (live.current) setAgentStatus(s) }).catch(() => undefined)
+    void getMoneyAgentStatus().then(s => { if (live.current) setAgentStatus(s) }).catch(() => { if (live.current) setStatusFailed(true) })
     return () => { live.current = false; activeControllers.forEach(c => c.abort()); activeControllers.clear() }
   }, [])
   const reload = useCallback(() => setEpoch(n => n + 1), [])
@@ -73,7 +80,7 @@ export function MoneyChatPage({ dashboard = false, context, members, onConfirmed
     const key = ++gen.current
     setLoading(true); setRows([]); setMore(false)
     void listDiary(view, query).then(p => { if (gen.current === key) { setRows(p.items); setMore(p.has_more) } })
-      .catch(() => { if (gen.current === key) setError('Your chat could not be loaded. No sample history is shown.') })
+      .catch(() => { if (gen.current === key) setError('Your chat couldn’t load. Refresh to try again.') })
       .finally(() => { if (gen.current === key) setLoading(false) })
     return () => { gen.current = key + 1 }
   }, [view, query, epoch])
@@ -92,13 +99,13 @@ export function MoneyChatPage({ dashboard = false, context, members, onConfirmed
     finally { if (gen.current === key) setLoading(false) }
   }
   async function run(row: DiaryRow, askScope: Scope, fromDashboard: boolean) {
-    if (!consent || !provider || controllers.current.has(row.id)) return
+    if (!consent || !moneyConsentEnabled(consentKey) || controllers.current.has(row.id)) return
     const abort = new AbortController(); controllers.current.set(row.id, abort)
     const timer = window.setTimeout(() => abort.abort(), 45000)
     setWork(v => ({ ...v, [row.id]: 'Contacting Artha…' }))
     try {
       const result = await runMoneyAgent(row.id, row.text, askScope, abort.signal, s => { if (live.current) setWork(v => ({ ...v, [row.id]: s })) })
-      if (!live.current || abort.signal.aborted) return
+      if (!live.current || abort.signal.aborted || !moneyConsentEnabled(consentKey)) return
       if (result.kind === 'draft' && !fromDashboard) {
         update(await patchDiary(row, 'pending', { format: 'review-v1', value: suggestedDraft(row, result, context) }, result.text))
       } else if (result.kind !== 'draft') {
@@ -156,13 +163,16 @@ export function MoneyChatPage({ dashboard = false, context, members, onConfirmed
     diaryReview={{ initial: editing.draft, close: () => setEditing(null), keep: d => perform(() => patchDiary(editing.row, 'pending', { format: 'review-v1', value: d }, null), editing.row) }}
     onConfirm={d => perform(() => confirmDiary(editing.row, d), editing.row, true)} />
   const optIn = provider && <details className="money-permissions"><summary><span>Assistant settings</span> · {consent ? 'On' : 'Off'}</summary>
-    <label><input type="checkbox" checked={consent} onChange={e => { if (!e.target.checked) controllers.current.forEach(c => c.abort()); setConsent(e.target.checked) }} /> Use {agentStatus?.provider || 'the configured model'} for my typed messages on this screen. It receives my text and selected month. Drafts also share account names, types, IDs and category labels. It cannot save transactions.</label>
+    <label><input type="checkbox" checked={consent} onChange={e => {
+      if (!e.target.checked) controllers.current.forEach(c => c.abort())
+      if (!setMoneyConsent(consentKey, e.target.checked)) setError('This browser couldn’t save your assistant preference. The assistant is off on this page.')
+    }} /> Use {agentStatus?.provider || 'the configured model'} for my typed messages. Remember this choice for my account in this browser. The model receives my text and selected month. Drafts also share account names, types, IDs and category labels. It cannot save transactions.</label>
   </details>
   const tools = <MoneyAssistantPanel scope={dashboard ? scope : initialScope()} openReceipt={openReceipt}
-    examplesAvailable={agentStatus?.examples_available === true} version={changedLedger}/>
+    chatState={provider ? 'available' : statusFailed ? 'unknown' : agentStatus ? 'disabled' : 'checking'} version={changedLedger}/>
   const composer = <>{clarification && <p className="money-muted">Add the missing detail, then send: {clarification}</p>}<form className="money-compose" onSubmit={e => { e.preventDefault(); void send() }}>
-    <label className="sr-only" htmlFor="money-input">{dashboard ? 'Ask about this view' : 'Money note or question'}</label>
-    <input id="money-input" ref={input} placeholder={dashboard ? 'Ask about this view…' : 'Add a money note…'} value={text} autoComplete="off" maxLength={1200}
+    <label className="sr-only" htmlFor="money-input">{dashboard ? 'Ask about this view' : provider && consent ? 'Money note or question' : 'Money note'}</label>
+    <input id="money-input" ref={input} placeholder={dashboard ? 'Ask about this view…' : provider && consent ? 'Add a note or ask a question…' : 'Add a money note…'} value={text} autoComplete="off" maxLength={1200}
       onKeyDown={e => { if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault() }} onChange={e => setText(e.target.value)} />
     <button className="money-send" aria-label={dashboard ? 'Send question' : 'Send note'} disabled={posting || !text.trim() || (dashboard && !consent)}><ArrowUp size={20} aria-hidden="true"/></button>
   </form></>
@@ -170,7 +180,7 @@ export function MoneyChatPage({ dashboard = false, context, members, onConfirmed
     <nav className="money-tabs" aria-label="Money workspace"><AppLink to="/money" aria-current={!dashboard ? 'page' : undefined}><MessageCircle size={17}/>Money chat</AppLink>
       <AppLink to="/money/dashboard" aria-current={dashboard ? 'page' : undefined}><BookOpen size={17}/>Dashboard</AppLink></nav>
     <header className="money-heading"><h1>{dashboard ? 'Dashboard' : view === 'archive' ? 'Chat archive' : 'Money chat'}</h1>
-      <p>{dashboard ? 'Your confirmed entries, at a glance.' : view === 'archive' ? 'Older conversations stay here. Nothing is deleted after 30 days.' : 'Jot down a purchase or income. Ask Artha for a report. Only confirmed entries change your ledger.'}</p></header>
+      <p>{dashboard ? 'Your confirmed entries, at a glance.' : view === 'archive' ? 'Older conversations stay here. Nothing is deleted after 30 days.' : 'Jot down a purchase or income. Check your spending and income. Only confirmed entries change your ledger.'}</p></header>
     {error && <p role="alert" className="money-warning">{error} <button onClick={()=>{setError('');reload()}}>Refresh chat</button></p>}
     <p role="status" className="sr-only">{notice}</p>
     {dashboard ? <MoneyDashboard scope={scope} setScope={s => { setScope(s); setInlineAnswer(null) }} ctx={context} refresh={changedLedger} onOpen={openReceipt}>
@@ -178,11 +188,11 @@ export function MoneyChatPage({ dashboard = false, context, members, onConfirmed
     </MoneyDashboard> : <>
       <div className="money-toolbar"><button onClick={() => { setView(view === 'recent' ? 'archive' : 'recent'); setQuery(''); setTypedQuery(''); setNotice('') }}><Archive size={16}/>{view === 'recent' ? 'Archive' : 'Recent chat'}</button>
         <button onClick={()=>{setError('');reload()}} aria-label="Refresh chat history"><RefreshCw size={16}/></button></div>
-      {view === 'recent' && <details className="money-companion"><summary>Ask Artha about your money</summary>{tools}</details>}
+      {view === 'recent' && <details className="money-companion"><summary>Reports from your ledger</summary>{tools}</details>}
       {view === 'archive' && <form className="money-compose" onSubmit={e => { e.preventDefault(); setQuery(typedQuery.trim()) }}>
         <input aria-label="Search archive" placeholder="Search older conversations…" value={typedQuery} onChange={e=>setTypedQuery(e.target.value)} maxLength={120}/><button>Search</button></form>}
       {loading && <p role="status">Loading your notes…</p>}
-      {!rows.length && !loading && !error && <div className="money-empty"><span aria-hidden="true">✳</span><h2>{view === 'archive' ? 'No matching archived notes' : 'Your next purchase starts here.'}</h2><p>{view === 'archive' ? 'Resolved conversations older than 30 days move here. Pending notes stay in recent chat.' : 'Try “275 Zepto”. It stays a note until you review and confirm a transaction.'}</p></div>}
+      {!rows.length && !loading && !error && <div className="money-empty"><span aria-hidden="true">✳</span><h2>{view === 'archive' ? 'No matching archived notes' : 'Your next purchase starts here.'}</h2><p>{view === 'archive' ? 'Resolved conversations older than 30 days move here. Pending notes stay in recent chat.' : 'Add the amount and what it was for. It stays a note until you review and confirm it.'}</p></div>}
       {more && <Button variant="ghost" disabled={loading} onClick={() => void moreRows()}>Load older notes</Button>}
       <div className="money-stream">{[...rows].reverse().map(row => <article className="money-turn" key={row.id}>
         <div className="money-user"><small>{stamp(row.created_at)}</small><p>{row.text}</p></div>

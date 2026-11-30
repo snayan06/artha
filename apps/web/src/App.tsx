@@ -286,7 +286,7 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
   const moneyWorkspace = showMoneyWorkspace(path, Boolean(userKey), localDemo, import.meta.env.VITE_MONEY_CHAT_ENABLED)
   let page = <HomePage dashboard={dashboard} demoMode={demoMode} profile={profile} />
   if (moneyWorkspace) page = <Suspense fallback={<p role="status">Opening your money workspace…</p>}><MoneyChat
-    dashboard={path === '/money/dashboard'} members={profile.members} context={{ accounts: accounts.flatMap(a => a.id == null ? [] : [{...a, id:a.id}]), categories }}
+    ownerId={userKey} dashboard={path === '/money/dashboard'} members={profile.members} context={{ accounts: accounts.flatMap(a => a.id == null ? [] : [{...a, id:a.id}]), categories }}
     onConfirmed={() => { void refreshLedger(true) }} /></Suspense>
   if (path === '/transactions') page = (
     <TransactionsPage
