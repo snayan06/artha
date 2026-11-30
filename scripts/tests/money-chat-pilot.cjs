@@ -99,11 +99,16 @@ async function start() {
         await i.press("Enter");
       };
       await say("275 Zepto");
+      const noteBox = p.locator("[data-compose=chat] input");
+      assert.ok(await noteBox.evaluate((el) => el === document.activeElement));
       await say("85 bhel");
       assert.equal(await draft().count(), 2);
       let first = draft().first();
       assert.equal(await btn("Confirm", first).isEnabled(), false);
+      await noteBox.fill("another half-written note");
       await btn("Coral card", first).click();
+      assert.equal(await noteBox.inputValue(), "another half-written note");
+      await noteBox.fill("");
       await btn("Edit", first).click();
       await p
         .getByLabel("Tags, separated by commas")

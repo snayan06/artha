@@ -979,7 +979,12 @@ function explore() {
     "</section></div>"
   );
 }
+// Keep a partially typed note through card edits and tab switches. Only sent
+// messages are eligible for browser storage; this buffer dies on page close.
+let unsentNote = "";
 function render(top = false) {
+  const oldComposer = document.querySelector('[data-compose="chat"] input');
+  if (oldComposer) unsentNote = oldComposer.value;
   for (const el of document.querySelectorAll("[data-view]")) {
     if (el.dataset.view === state.view) el.setAttribute("aria-current", "page");
     else el.removeAttribute("aria-current");
@@ -996,6 +1001,8 @@ function render(top = false) {
       : state.view === "explore"
         ? explore()
         : chat();
+  const newComposer = document.querySelector('[data-compose="chat"] input');
+  if (newComposer) newComposer.value = unsentNote;
   if (top) {
     window.scrollTo(0, 0);
     $("#main").focus({ preventScroll: true });
@@ -1390,8 +1397,13 @@ document.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const q = form.elements.message.value.trim();
     if (!q) return;
-    if (form.dataset.compose === "chat") moneyTurn(q);
-    else if (form.dataset.compose === "inline") askInline(q);
+    if (form.dataset.compose === "chat") {
+      form.elements.message.value = "";
+      moneyTurn(q);
+      document
+        .querySelector('[data-compose="chat"] input')
+        ?.focus({ preventScroll: true });
+    } else if (form.dataset.compose === "inline") askInline(q);
     else if (active()) {
       ask(active(), q);
       save();

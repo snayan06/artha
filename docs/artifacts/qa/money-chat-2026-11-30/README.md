@@ -4,7 +4,7 @@
 
 | Journey checked in Chrome | Expected and observed |
 | --- | --- |
-| Send two purchases, confirm separately, reload | Unanswered first draft does not block typing; Confirm is disabled without an account. Only the selected draft becomes a receipt. Remaining draft survives reload. |
+| Send two purchases, confirm separately, reload | Enter returns focus to the composer. Choosing an account on an earlier draft preserves a half-written next note. Confirm is disabled without an account. Only the selected draft becomes a receipt. Submitted drafts survive reload. |
 | Edit suggestions and find an entry | Mixed-case duplicate tags normalize to one; a case-insensitive tag query finds the exact saved row. |
 | Sample receipt vs balance | Cancelling changes nothing; confirming creates one entry; replaying the same image is stopped. A card snapshot updates outstanding without adding spending. |
 | Ask a filtered dashboard | Scope badges include month, category, account and search. Clarification choices resolve in place. With the scripted lunch fixtures and Everyday bank, ₹675 has exactly two source rows: ₹295 + ₹380. |
