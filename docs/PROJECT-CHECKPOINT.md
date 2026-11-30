@@ -11,6 +11,8 @@ the concise handoff between the user and Codex. Use the
 
 ## How to maintain this checkpoint
 
+November safety note: the existing default branch has outstanding dependency alerts, including two rated critical by GitHub. See the [task list](TASKS.md) before scheduling any real-data release; the prototype checks do not clear that gate.
+
 After every meaningful work batch:
 
 1. Update the timestamp and current release state.

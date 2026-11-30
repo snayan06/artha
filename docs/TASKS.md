@@ -13,6 +13,7 @@ Updated: 30 November 2026
 - [ ] Hands-on assistant-ui trial: inline dashboard scope, editable drafts, reload/retry, focus/touch and existing FastAPI compatibility. No hosted chat service by default.
 - [ ] Test the OpenAI Agents SDK/non-OpenAI model pairing against the direct baseline; try Google ADK if the adapter fails functionality or privacy gates. Publish fixture-based results, not an assumed winner.
 - [ ] Connect private history, authenticated scoped ledger reads, idempotent confirmation and mobile home-screen return. Pass isolation, consent, cost-cap and recovery gates, then run the diary trial.
+- [ ] Before a private-data release, triage the [default-branch dependency alerts](https://github.com/snayan06/artha/security/dependabot), establish affected runtime vs development paths, update and rerun the relevant gates. On 30 November GitHub listed 2 critical, 14 high, 18 medium and 3 low open alerts. These are scanner severities, not a verified production impact. The offline mock loads no third-party packages.
 
 For the current ordered delivery view, blockers and user actions, see
 [`SPRINT-BOARD.md`](SPRINT-BOARD.md). This file remains the complete backlog.
