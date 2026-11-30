@@ -19,7 +19,7 @@ shared family expenses consistent.
 
 **[Open Money Chat](https://artha-web-one.vercel.app/money)** to sign in and keep your own expense diary. A note is not spending: review the amount, account and date, confirm once, then tap the total in your [dashboard](https://artha-web-one.vercel.app/money/dashboard) to see its source. Money Chat needs no model key for manual entry.
 
-Inside Money Chat or Dashboard, choose **What did I spend?**, **What came in?**, **Top merchants**, or **Compare months**. Artha answers from the selected ledger view and links the supporting entries. These reports use no AI credits and send no private text to a model. The [assistant guide](docs/MONEY-ASSISTANT.md) explains the separate Gemini examples, private free-form mode and what is still gated.
+Inside Money Chat or Dashboard, choose **What did I spend?**, **What came in?**, **Top merchants**, or **Compare months**. Each answer is drawn from your confirmed entries and links back to its receipts. Reports need no AI credits. For open-ended questions, the [assistant guide](docs/MONEY-ASSISTANT.md) explains the private provider setup and its limits. A separately provisioned [test login](https://artha-web-one.vercel.app/money?login=test) uses a username and password, not your personal email or ledger.
 
 Just exploring? The [fictional phone sample](https://artha-web-one.vercel.app/money-chat-preview/index.html) needs no sign-in and saves only in that browser. Never put personal records there. See the [release evidence and remaining limits](docs/artifacts/qa/money-chat-2026-11-30/connected-release.md).
 

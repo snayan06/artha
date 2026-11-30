@@ -5,7 +5,10 @@ import { LoginPage } from './LoginPage'
 
 
 describe('LoginPage', () => {
-  afterEach(cleanup)
+  afterEach(() => {
+    cleanup()
+    window.history.replaceState(null, '', '/')
+  })
 
   it('keeps magic link as the default and offers password sign in', async () => {
     const user = userEvent.setup()
@@ -46,5 +49,45 @@ describe('LoginPage', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Email or password did not match')
     expect(screen.getByRole('alert')).not.toHaveTextContent('wrong-value')
+  })
+
+  it('opens the private test link without an email field and signs in through normal password auth', async () => {
+    window.history.replaceState(null, '', '/money?login=test')
+    const user = userEvent.setup()
+    const onPasswordSignIn = vi.fn().mockResolvedValue(undefined)
+    const onSendLink = vi.fn()
+    render(<LoginPage onSendLink={onSendLink} onPasswordSignIn={onPasswordSignIn} />)
+    expect(screen.getByRole('heading', { name: 'Sign in to your test ledger' })).toBeVisible()
+    expect(screen.queryByLabelText('Email address')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Username')).toHaveAttribute('autocomplete', 'username')
+    await user.type(screen.getByLabelText('Username'), '  ARTHA-Test  ')
+    await user.type(screen.getByLabelText('Password'), 'fixture-secret{Enter}')
+    expect(onPasswordSignIn).toHaveBeenCalledExactlyOnceWith('artha-personal-test-01@example.invalid', 'fixture-secret')
+    expect(onSendLink).not.toHaveBeenCalled()
+    expect(document.body).not.toHaveTextContent('example.invalid')
+    expect(document.body).not.toHaveTextContent('fixture-secret')
+  })
+
+  it('refuses other usernames without creating accounts and never reveals provider identity details', async () => {
+    const user = userEvent.setup()
+    const onPasswordSignIn = vi.fn().mockRejectedValue(new Error('internal account: private@host.invalid'))
+    const onSendLink = vi.fn()
+    render(<LoginPage onSendLink={onSendLink} onPasswordSignIn={onPasswordSignIn} />)
+    await user.click(screen.getByRole('button', { name: 'Use a password instead' }))
+    await user.click(screen.getByRole('button', { name: 'Use a test username' }))
+    await user.type(screen.getByLabelText('Username'), 'somebody-else')
+    await user.type(screen.getByLabelText('Password'), 'fixture-secret{Enter}')
+    expect(onPasswordSignIn).not.toHaveBeenCalled()
+    const error = (await screen.findByRole('alert')).textContent
+    expect(error).toContain('Username or password did not match')
+    await user.clear(screen.getByLabelText('Username'))
+    await user.type(screen.getByLabelText('Username'), 'artha-test')
+    await user.type(screen.getByLabelText('Password'), 'fixture-secret{Enter}')
+    expect((await screen.findByRole('alert')).textContent).toBe(error)
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    expect(onSendLink).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Use an email link instead' }))
+    expect(screen.getByLabelText('Email address')).toHaveValue('')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

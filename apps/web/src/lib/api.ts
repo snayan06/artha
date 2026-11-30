@@ -90,8 +90,10 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const controller = new AbortController()
-    // A sample may need several bounded model calls. Keep the normal short timeout for ledger traffic.
-    const timer = window.setTimeout(() => controller.abort(), path === '/api/v1/money-chat/assistant/example' ? 45_000 : TIMEOUT_MS)
+    const cancel = () => controller.abort()
+    if (init?.signal?.aborted) cancel()
+    else init?.signal?.addEventListener('abort', cancel, { once:true })
+    const timer = window.setTimeout(cancel, path === '/api/v1/money-chat/agent/image-preview' ? 45_000 : TIMEOUT_MS)
     try {
       const response = await fetch(`${API_URL}${path}`, {
         ...init,
@@ -114,6 +116,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
       }
       return await response.json() as T
     } catch (error) {
+      if (init?.signal?.aborted) throw error
       const timedOut = error instanceof Error && error.name === 'AbortError'
       const networkFailure = error instanceof TypeError
       if (attempt + 1 < attempts && (timedOut || networkFailure)) {
@@ -125,6 +128,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
       throw error
     } finally {
       window.clearTimeout(timer)
+      init?.signal?.removeEventListener('abort', cancel)
     }
   }
 

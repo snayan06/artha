@@ -13,8 +13,7 @@ export type AnswerCard = { kind: 'answer' | 'clarify'; title: string; text: stri
 export type AgentDraft = { kind: 'draft'; title: string; text: string; draft: { kind: 'expense' | 'income' | 'transfer'; amount_paise: number; description: string; occurred_on: string; account_id?: string | null; to_account_id?: string | null; category?: string | null; tags?: string[] }}
 export type AgentResult = AnswerCard | AgentDraft
 export type ReportQuestion = 'spending' | 'income' | 'merchants' | 'compare'
-export type ExampleId = 'transfer' | 'spending' | 'compare' | 'clarify'
-export type AgentStatus = { configured: boolean; examples_available: boolean; private_reports: boolean; provider: string; model: string }
+export type AgentStatus = { configured: boolean; private_reports: boolean; provider: string; model: string; image_preview?: boolean }
 export type Overview = {
   month: string; income_paise: number; spend_paise: number; income_count: number; expense_count: number
   merchants: Array<{ label: string; amount_paise: number; source_count: number }>
@@ -44,15 +43,6 @@ export async function getPrivateReport(question: ReportQuestion, scope: Scope): 
   const result = await request<unknown>(base + '/assistant/report', body('POST', { question, scope }))
   if (!isAnswer(result)) throw new Error('The report could not be verified.')
   return result
-}
-// The sample boundary has no arguments for ledger, scope, account names or user-entered text.
-export async function tryAssistantExample(example: ExampleId): Promise<AgentResult> {
-  if (!['transfer', 'spending', 'compare', 'clarify'].includes(example)) throw new Error('Choose a listed example.')
-  const envelope = await request<unknown>(base + '/assistant/example', body('POST', { example }))
-  if (!object(envelope) || envelope.sample !== true || (!isAnswer(envelope.result) && !isAgentDraft(envelope.result))) {
-    throw new Error('The example could not be verified.')
-  }
-  return envelope.result
 }
 export const getMoneyOverview = (scope: Scope & { kind?: 'income' | 'expense'; merchant?: string }, offset = 0) =>
   request<Overview>(base + '/overview', body('POST', { ...scope, offset }))

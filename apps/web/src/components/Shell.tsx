@@ -13,7 +13,7 @@ const navigation = [
 
 export function Shell({ children, userEmail, onSignOut, moneyWorkspace = false }: { children: ReactNode; userEmail?: string; onSignOut?: () => Promise<void>; moneyWorkspace?: boolean }) {
   const { path } = useRouter()
-  const isOnline = useOnlineStatus()
+  const { connection, recheck } = useOnlineStatus()
   const isQuickAdd = path === '/add'
   const overviewLabel = new Intl.DateTimeFormat('en-IN', { month: 'long' }).format(new Date())
 
@@ -30,11 +30,12 @@ export function Shell({ children, userEmail, onSignOut, moneyWorkspace = false }
         </div>
       </header>
 
-      {!isOnline && (
-        <div className="border-b border-amber-300 bg-amber-50 px-4 py-3 text-amber-950 dark:border-amber-800 dark:bg-amber-950/70 dark:text-amber-100" role="status">
-          <div className="mx-auto flex max-w-6xl items-start gap-2 text-sm font-medium sm:px-4">
+      {connection !== 'online' && (
+        <div className="border-b border-amber-300 bg-amber-50 px-4 py-3 text-amber-950 dark:border-amber-800 dark:bg-amber-950/70 dark:text-amber-100">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-2 text-sm font-medium sm:px-4">
             <WifiOff className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>You’re offline. You can review what is already loaded, but new changes cannot be saved until you reconnect.</span>
+            <span className="min-w-0 flex-1" role="status">{connection === 'checking' ? 'Checking your connection to Artha…' : 'Artha couldn’t verify your connection. You can review what’s on screen. Reconnect before saving changes.'}</span>
+            <button type="button" disabled={connection === 'checking'} onClick={recheck} className="min-h-11 rounded-lg px-2 font-semibold underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60">Check connection</button>
           </div>
         </div>
       )}

@@ -13,6 +13,8 @@ the concise handoff between the user and Codex. Use the
 
 **Money assistant handoff (30 November):** [User flows, provider gates, tests and activation](MONEY-ASSISTANT.md). Reports require only sign-in. Synthetic Gemini and personal free-form access have separate server gates; don't use a checkbox or a historical global flag to authorize a free-tier transfer of private data.
 
+**Personal pilot update:** the signed-in experience uses real ledger reports only; synthetic examples stay in developer evaluation. Normal email sign-in and an individually provisioned no-inbox test login open separate ledgers. Hosted Gemini is the chosen personal provider; do not mark it commissioned until the billing-linked key, exact owner access and a live receipt-backed turn have been verified. Historical conversation review stays outside Git; reviewing an export does not import it.
+
 Post-merge maintenance snapshot (30 November): GitHub listed six high, six medium and one low open dependency alerts, none critical. The six high alerts reference the Python lockfile (pyasn1 and urllib3). Review before expanding the rollout; recheck current alerts rather than treating this count as permanent.
 
 After every meaningful work batch:
