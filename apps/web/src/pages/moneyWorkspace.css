@@ -67,6 +67,11 @@
 .money-tool-result h3 {font-size:1rem;font-weight:650;margin:.15rem 0;}
 .money-tool-result .money-source span {min-width:0;}
 .money-companion .money-assistant-note {font-size:.84rem;border-top:1px solid var(--money-line);padding-top:.65rem;}
+.money-image-picker {display:grid;gap:.3rem;margin:.6rem 0;max-width:100%;font-weight:600;}
+.money-image-picker span {color:var(--money-muted);font-size:.82rem;font-weight:400;}
+.money-image-picker input {max-width:100%;min-height:44px;font-size:.9rem;}
+.money-image-preview {display:block;max-width:100%;max-height:14rem;margin:.65rem 0;object-fit:contain;border:1px solid var(--money-line);border-radius:.4rem;}
+.money-screenshot .money-tool-result a {display:inline-flex;align-items:center;text-decoration:underline;}
 @media (max-width:540px) {
   .money-choice-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
   .money-choice-grid button {width:100%;padding-inline:.6rem;}

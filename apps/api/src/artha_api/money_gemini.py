@@ -97,7 +97,35 @@ class GeminiPlanner:
         self, model: type[T], instruction: str, data: dict[str, Any]
     ) -> T:
         payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-        if not self._key or len(payload.encode()) > 32_768:
+        if len(payload.encode()) > 32_768:
+            raise PlannerError
+        return await self._choose(model, instruction, payload)
+
+    async def choose_jpeg[T: BaseModel](
+        self, model: type[T], instruction: str, jpeg_base64: str
+    ) -> T:
+        """Only accepts an already reduced, re-encoded image from the private preview route."""
+        if not 0 < len(jpeg_base64) <= 4 * ((2 * 1024 * 1024 + 2) // 3):
+            raise PlannerError
+        return await self._choose(
+            model,
+            instruction,
+            [
+                {"type": "text", "text": "Classify the attached image using the schema."},
+                {"type": "image", "mime_type": "image/jpeg", "data": jpeg_base64},
+            ],
+            max_reply=MAX_REPLY_BYTES + len(jpeg_base64),
+        )
+
+    async def _choose[T: BaseModel](
+        self,
+        model: type[T],
+        instruction: str,
+        payload: str | list[dict[str, str]],
+        *,
+        max_reply: int = MAX_REPLY_BYTES,
+    ) -> T:
+        if not self._key:
             raise PlannerError
         if self.calls_used >= MAX_CALLS:
             raise GeminiBudgetError
@@ -140,10 +168,15 @@ class GeminiPlanner:
                     raise PlannerError
                 content = bytearray()
                 async for chunk in reply.aiter_bytes():
-                    if len(content) + len(chunk) > MAX_REPLY_BYTES:
+                    # A multimodal revision may echo the inline image as an input prefix;
+                    # it is discarded by _output and can never supply the structured result.
+                    if len(content) + len(chunk) > max_reply:
                         raise PlannerError
                     content.extend(chunk)
-            return model.model_validate_json(_output(content), strict=True)
+            result = _output(content)
+            if len(result.encode()) > MAX_REPLY_BYTES:
+                raise PlannerError
+            return model.model_validate_json(result, strict=True)
         except (httpx.HTTPError, TimeoutError, ValueError, ValidationError, RecursionError):
             # Do not expose prompts, API keys, provider diagnostics or rejected output.
             raise PlannerError from None

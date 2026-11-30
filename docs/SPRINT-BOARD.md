@@ -20,6 +20,8 @@ Updated: 30 November 2026
 | 3 | Planned, not selected for production | Trial assistant-ui first against the existing renderer. Compare the [options](artifacts/product/2026-11-30-money-chat-options.md). Test the [agent boundary](artifacts/architecture/2026-11-30-money-chat-agent-contract.md) on identical fictional tasks. |
 | 4 | Gated | Integrate signed-in history, confirmation receipts and bounded analytics; verify privacy, retry, accessibility and storage before a seven-day diary test. |
 
+**Current product decision:** use the [two-destination system map and release gates](MONEY-SYSTEM.md). The order above records discovery, not a requirement to keep a second app. Verify personal/test isolation, private-provider activation and owner-reviewed backfill separately.
+
 **Earlier production track (October handoff):**
 Goal: make personal production use trustworthy before entering real financial data
 

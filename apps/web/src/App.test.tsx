@@ -29,22 +29,23 @@ const api = vi.hoisted(() => ({
 
 vi.mock('./lib/api', () => api)
 
-import App, { applyConfirmedTransaction, isDemoExperience, LedgerLoadError, ledgerLoadIssue, showMoneyWorkspace } from './App'
+import App, { applyConfirmedTransaction, isDemoExperience, LedgerLoadError, ledgerLoadIssue, moneyWorkspaceDestination } from './App'
 import type { Dashboard, Transaction } from './types'
 
 describe('signed-in Money Chat home', () => {
-  it('opens chat by default only for an authenticated connected session', () => {
-    expect(showMoneyWorkspace('/', true, false)).toBe(true)
-    expect(showMoneyWorkspace('/', false, false)).toBe(false)
-    expect(showMoneyWorkspace('/', true, true)).toBe(false)
-    expect(showMoneyWorkspace('/dashboard', true, false)).toBe(false)
+  it.each([['/', '/money'], ['/assistant', '/money'], ['/dashboard', '/money/dashboard']] as const)('resolves %s for a private owner only', (path, expected) => {
+    expect(moneyWorkspaceDestination(path, true, false)).toBe(expected)
+    expect(moneyWorkspaceDestination(path, false, false)).toBeNull()
+    expect(moneyWorkspaceDestination(path, true, true)).toBeNull()
+    expect(moneyWorkspaceDestination(path, true, false, 'false')).toBeNull()
+    expect(moneyWorkspaceDestination(path, true, false, 'invalid')).toBeNull()
   })
-  it('preserves direct entry and the classic home rollback', () => {
-    expect(showMoneyWorkspace('/', true, false, 'false')).toBe(false)
-    expect(showMoneyWorkspace('/', true, false, 'invalid')).toBe(false)
-    expect(showMoneyWorkspace('/money', true, false, 'false')).toBe(true)
-    expect(showMoneyWorkspace('/money/dashboard', true, false, 'false')).toBe(true)
-    expect(showMoneyWorkspace('/money', false, false, 'true')).toBe(false)
+  it('preserves direct entry on rollback and keeps supporting pages independent', () => {
+    for (const path of ['/money', '/money/dashboard']) {
+      expect(moneyWorkspaceDestination(path, true, false, 'false')).toBe(path)
+      expect(moneyWorkspaceDestination(path, false, false, 'true')).toBeNull()
+    }
+    for (const path of ['/add', '/transactions', '/settings', '/shared']) expect(moneyWorkspaceDestination(path, true, false)).toBeNull()
   })
 })
 

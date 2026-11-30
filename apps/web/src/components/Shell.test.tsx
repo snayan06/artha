@@ -37,6 +37,15 @@ describe('Shell network status', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
+  it('keeps private supporting pages in the money workspace, with settings still available', () => {
+    render(<RouterProvider><Shell privateNavigation><p>Supporting page</p></Shell></RouterProvider>)
+    expect(screen.queryByRole('navigation', { name: 'Main navigation' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Go to Money chat' })).toHaveAttribute('href', '/money')
+    expect(screen.getByRole('link', { name: 'Money chat' })).toHaveAttribute('href', '/money')
+    expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/money/dashboard')
+    expect(screen.getByRole('link', { name: 'Open settings' })).toHaveAttribute('href', '/settings')
+  })
+
   it('clears a misleading offline hint after verifying the configured public Artha API, without credentials', async () => {
     setOnline(false)
     fetchMock.mockResolvedValue(health())

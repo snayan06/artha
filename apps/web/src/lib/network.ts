@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useEffect, useRef, useState } from 'react'
 
 type Connection = 'online' | 'checking' | 'unreachable'
+export const ConnectionContext = createContext<Connection>('online')
 
 // A network flag can be stale after sleep, a VPN change, or a restored tab.
 // Verify it with the public Artha health endpoint, never a ledger request.

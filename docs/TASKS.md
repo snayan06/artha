@@ -7,6 +7,8 @@ Updated: 30 November 2026
 
 ## Money Chat release and next work
 
+**Decision:** [Money Chat + Dashboard are the product](MONEY-SYSTEM.md). Retire the alternate home/navigation but retain ledger utilities and old links. Next gates: private hosted text/image acceptance; reviewed historical-spending policy and duplicate-safe backfill. Neither a validated key nor an import preview proves those gates passed.
+
 **Assistant:** [build, acceptance and outstanding items](MONEY-ASSISTANT.md). Keep credentials outside Git; do not confuse the synthetic ADK wiring check with measured Gemini accuracy.
 
 **Latest:** [Signed-in Money Chat and release evidence](artifacts/qa/money-chat-2026-11-30/connected-release.md). Next: physical-phone and email delivery acceptance; optional owner-connected Drive backup; fictional AI evaluation, quotas and private-data policy. The list below is the original discovery backlog.
