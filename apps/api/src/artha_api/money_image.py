@@ -14,7 +14,7 @@ from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import ClientDisconnect
 
-from .money_gemini import GeminiPlanner
+from .money_agent import ImagePlanner
 
 MAX_JPEG = 2 * 1024 * 1024
 MAX_ENCODED = 4 * ((MAX_JPEG + 2) // 3)
@@ -178,7 +178,7 @@ async def read_image(request: Request) -> str:
 
 
 async def interpret(
-    planner: GeminiPlanner, jpeg: str, format_paise: Callable[[int], str]
+    planner: ImagePlanner, jpeg: str, format_paise: Callable[[int], str]
 ) -> ImageSuggestion:
     facts = await planner.choose_jpeg(ImageFacts, INSTRUCTION, jpeg)
     if facts.subject == "multiple_transactions":

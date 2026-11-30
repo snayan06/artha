@@ -46,7 +46,7 @@ The assistant chooses a bounded action; application code validates it, calculate
 | Client | React, TypeScript, Vite, Tailwind; mobile-first light/dark PWA in [apps/web](apps/web) |
 | Server | Python 3.13, FastAPI, Pydantic and authenticated ledger functions in [apps/api](apps/api) |
 | Storage and identity | Supabase Auth, Postgres row-level security and atomic RPCs in [supabase](supabase) |
-| Private AI | Gemini via the server-side Interactions API with structured responses, bounded inputs and no write tools. Free-tier developer evaluations never get personal finance data. |
+| Private AI | Money Chat supports Gemma 4 hosted on Cloudflare Workers AI for the free pilot. A verified free account, a scoped server token and an enabled owner are required. The model proposes drafts, never writes. Free-tier Gemini is for synthetic evaluation only; [provider setup and data handling](docs/MONEY-ASSISTANT.md). |
 | Recovery | Client-side encrypted export; restore requires a signed-in, empty household. A chat transcript is not a backup. |
 
 ## Run locally

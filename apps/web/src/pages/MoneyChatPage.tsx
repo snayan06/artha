@@ -107,7 +107,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     const timer = window.setTimeout(() => abort.abort(), 45000)
     setWork(v => ({ ...v, [row.id]: 'Contacting Artha…' }))
     try {
-      const result = await runMoneyAgent(row.id, row.text, askScope, abort.signal, s => { if (live.current) setWork(v => ({ ...v, [row.id]: s })) })
+      const result = await runMoneyAgent(row.id, row.text, askScope, abort.signal, s => { if (live.current) setWork(v => ({ ...v, [row.id]: s })) }, agentStatus?.provider)
       if (!live.current || abort.signal.aborted || !moneyConsentEnabled(consentKey)) return
       if (result.kind === 'draft' && !fromDashboard) {
         update(await patchDiary(row, 'pending', { format: 'review-v1', value: suggestedDraft(row, result, context) }, result.text))
@@ -210,8 +210,8 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
           : <p>{row.reply || 'Note kept. No transaction was added.'}</p>}
         </div>
       </article>)}</div>
-      {view === 'recent' && connected && consentKey && consent && agentStatus?.image_preview === true && ['google gemini','gemini'].includes(agentStatus.provider.toLowerCase()) &&
-        <MoneyScreenshot key={consentKey} consentKey={consentKey} hasText={!!text} onUse={s=>{setText(existing=>existing || s);input.current?.focus()}}/>}
+      {view === 'recent' && connected && consentKey && consent && agentStatus?.image_preview === true &&
+        <MoneyScreenshot key={consentKey} consentKey={consentKey} provider={agentStatus.provider} hasText={!!text} onUse={s=>{setText(existing=>existing || s);input.current?.focus()}}/>}
       {view === 'recent' && <div className="money-composer-area">{optIn}{composer}</div>}
     </>}
     <footer className="money-foot"><AppLink to="/transactions">All transactions</AppLink><AppLink to="/shared">Shared balances</AppLink><AppLink to="/add">Add a transaction</AppLink><AppLink to="/settings">Settings &amp; backups</AppLink></footer>

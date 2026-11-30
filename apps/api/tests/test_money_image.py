@@ -90,6 +90,43 @@ async def test_no_auth_is_denied_before_read(ready, monkeypatch):
         assert (await c.post(URL, content=MARKER)).status_code == 401
 
 
+async def test_cloudflare_private_image_requires_new_recipient_and_explicit_read(
+    ready, monkeypatch
+):
+    from artha_api import money_cloudflare as cf
+    from artha_api.money_image import ImageFacts
+
+    monkeypatch.setenv("ARTHA_MONEY_CHAT_PRIVATE_PROVIDER", "cloudflare")
+    monkeypatch.setenv("ARTHA_CLOUDFLARE_TIER", "free_verified")
+    monkeypatch.setenv("ARTHA_CLOUDFLARE_ACCOUNT_ID", "b" * 32)
+    monkeypatch.setenv("ARTHA_CLOUDFLARE_API_TOKEN", "synthetic-only")
+    sent = []
+
+    async def choose_jpeg(self, model, instruction, jpeg):
+        assert MARKER.encode() not in base64.b64decode(jpeg)
+        sent.append(model)
+        return ImageFacts(
+            subject="expense", currency="INR", amount_paise=21700, category="transport"
+        )
+
+    monkeypatch.setattr(cf.WorkersPlanner, "choose_jpeg", choose_jpeg)
+    async with client(ready) as c:
+        status = (await c.get(STATUS)).json()
+        assert status["provider"] == cf.PROVIDER and status["image_preview"] is True
+        for headers in [{}, {"X-Artha-Provider": "Google Gemini"}]:
+            assert (await c.post(URL, headers=headers, content=b"not even read")).status_code == 409
+        current = {"X-Artha-Provider": cf.PROVIDER}
+        assert (
+            await c.post(URL, headers=current, json={**payload(), "consent": False})
+        ).status_code == 403
+        assert not sent
+        r = await c.post(URL, headers=current, json=payload())
+        assert r.json() == {"kind": "transaction", "suggestion": "Paid ₹217 for transport"}
+        ready.dependency_overrides[get_auth_context] = lambda: AuthContext(user_id=OTHER)
+        assert (await c.post(URL, headers=current, json=payload())).status_code == 403
+        assert sent == [ImageFacts]
+
+
 async def test_worker_at_capacity_rejects_without_read(ready, monkeypatch):
     monkeypatch.setattr(routes, "read_image", lambda *args: pytest.fail("read at capacity"))
     async with routes._image_slots, routes._image_slots, client(ready) as c:

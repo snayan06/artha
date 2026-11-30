@@ -209,7 +209,10 @@ async def test_private_consent_gates_legacy_and_new_clients(monkeypatch):
         assert response.status_code == 200 and response.json()["spend_paise"] == 55555
 
 
-async def test_stream_yields_ordered_facts_and_sanitized_errors(monkeypatch):
+@pytest.mark.parametrize("mode", ["gemini", "cloudflare"])
+async def test_stream_yields_ordered_facts_and_sanitized_errors(monkeypatch, mode):
+    from artha_api import money_cloudflare as cf
+
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_auth_context] = lambda: AUTH
@@ -217,16 +220,23 @@ async def test_stream_yields_ordered_facts_and_sanitized_errors(monkeypatch):
     monkeypatch.setenv("ARTHA_GEMINI_API_KEY", "synthetic")
     monkeypatch.setenv("ARTHA_MONEY_CHAT_GEMINI_TIER", "paid_reviewed")
     monkeypatch.setenv("ARTHA_AI_DATA_POLICY", "private_approved")
-    monkeypatch.setenv("ARTHA_MONEY_CHAT_PRIVATE_PROVIDER", "gemini")
+    monkeypatch.setenv("ARTHA_MONEY_CHAT_PRIVATE_PROVIDER", mode)
+    monkeypatch.setenv("ARTHA_CLOUDFLARE_ACCOUNT_ID", "b" * 32)
+    monkeypatch.setenv("ARTHA_CLOUDFLARE_API_TOKEN", "fixture")
+    monkeypatch.setenv("ARTHA_CLOUDFLARE_TIER", "free_verified")
     monkeypatch.setenv("ARTHA_MONEY_CHAT_PRIVATE_OWNERS", AUTH.user_id)
 
     async def choose(self, model, instruction, data):
         return Plan(action="spending")
 
-    monkeypatch.setattr(GeminiPlanner, "choose", choose)
+    active = cf.WorkersPlanner if mode == "cloudflare" else GeminiPlanner
+    monkeypatch.setattr(active, "choose", choose)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as endpoint:
         payload = req(allow_private_model=True).model_dump(mode="json")
         url = "/api/v1/money-chat/agent/stream"
+        if mode == "cloudflare":
+            assert (await endpoint.post(url, json=payload)).status_code == 409
+            payload["expected_provider"] = cf.PROVIDER
         response = await endpoint.post(url, json=payload)
         assert (
             response.status_code == 200 and "text/event-stream" in response.headers["content-type"]
@@ -240,6 +250,6 @@ async def test_stream_yields_ordered_facts_and_sanitized_errors(monkeypatch):
         async def fail(self, model, instruction, data):
             raise PlannerError("PRIVATE DEBUG TEXT SHOULD NEVER BE SHOWN")
 
-        monkeypatch.setattr(GeminiPlanner, "choose", fail)
+        monkeypatch.setattr(active, "choose", fail)
         failure = await endpoint.post(url, json=payload)
         assert "event: error" in failure.text and "PRIVATE DEBUG" not in failure.text

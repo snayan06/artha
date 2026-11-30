@@ -3,8 +3,8 @@ import { AppLink } from '../lib/router'
 import { READABLE_IMAGE_TYPES, prepareScreenshot, readScreenshot, type ImageSuggestion } from '../lib/screenshotPreview'
 import { moneyConsentEnabled } from '../lib/moneyConsent'
 
-type Props = { consentKey: string; hasText: boolean; onUse: (text:string) => void }
-export function MoneyScreenshot({ consentKey, hasText, onUse }: Props) {
+type Props = { consentKey: string; provider: string; hasText: boolean; onUse: (text:string) => void }
+export function MoneyScreenshot({ consentKey, provider, hasText, onUse }: Props) {
   const [prepared,setPrepared] = useState<{blob:Blob;url:string}|null>(null)
   const [result,setResult] = useState<ImageSuggestion|null>(null), [error,setError] = useState('')
   const [phase,setPhase] = useState<'idle'|'preparing'|'reading'>('idle')
@@ -29,7 +29,7 @@ export function MoneyScreenshot({ consentKey, hasText, onUse }: Props) {
     if(!prepared || inflight.current || !moneyConsentEnabled(consentKey)) return
     const turn=version.current, ctrl=new AbortController();inflight.current=ctrl;setError('');setPhase('reading')
     try {
-      const next=await readScreenshot(prepared.blob,ctrl.signal)
+      const next=await readScreenshot(prepared.blob,ctrl.signal,provider)
       if(turn===version.current && !ctrl.signal.aborted && moneyConsentEnabled(consentKey))setResult(next)
     } catch {if(turn===version.current && !ctrl.signal.aborted)setError('This screenshot couldn’t be read. Try again or type the details. Nothing was saved.')}
     finally {if(turn===version.current){inflight.current=null;setPhase('idle')}}
@@ -42,7 +42,7 @@ export function MoneyScreenshot({ consentKey, hasText, onUse }: Props) {
     </label>}
     {phase==='preparing' && <p role="status">Preparing the preview on this device…</p>}
     {prepared && <><img className="money-image-preview" src={prepared.url} alt="Your selected screenshot, before saving anything"/>
-      {!result && <p>Reading sends this image to Gemini. Check the suggestion before using it.</p>}
+      {!result && <p>Reading sends this image to {provider}. Check the suggestion before using it.</p>}
       <div className="money-actions">{!result && <button type="button" disabled={phase==='reading'} onClick={()=>void read()}>Read screenshot</button>}
         <button type="button" onClick={reset}>Remove image</button></div></>}
     {phase==='reading' && <p role="status">Reading the screenshot…</p>}

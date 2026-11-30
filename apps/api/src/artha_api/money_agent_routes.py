@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
+from . import money_cloudflare as cf
 from .auth import AuthContext, AuthDependency
 from .money_agent import (
     DEFINITIONS,
@@ -22,10 +23,12 @@ from .money_agent import (
     AgentRequest,
     Draft,
     Drill,
+    ImagePlanner,
     Overview,
     Plan,
     Planner,
     PlannerError,
+    PlannerQuotaError,
     Scope,
     Shape,
     checked_draft,
@@ -95,10 +98,12 @@ async def agent_status(auth: AuthDependency, response: Response) -> dict[str, An
         "configured": mode is not None,
         "examples_available": bool(example_key()),
         "private_reports": True,
-        "provider": "Ollama on this server" if mode == "ollama_local" else "Google Gemini",
-        "model": LOCAL_MODEL if mode == "ollama_local" else GEMINI_MODEL,
+        "provider": _provider_label(mode),
+        "model": {"cloudflare": cf.MODEL, "ollama_local": LOCAL_MODEL, "gemini": GEMINI_MODEL}.get(
+            mode or "", ""
+        ),
         "requires_opt_in": True,
-        "image_preview": mode == "gemini",
+        "image_preview": mode in {"gemini", "cloudflare"},
     }
 
 
@@ -106,12 +111,32 @@ async def agent_status(auth: AuthDependency, response: Response) -> dict[str, An
 _image_slots = asyncio.Semaphore(2)
 
 
+def _provider_label(mode: str | None) -> str:
+    return {
+        "cloudflare": cf.PROVIDER,
+        "gemini": "Google Gemini",
+        "ollama_local": "Ollama on this server",
+    }.get(mode or "", "Not enabled")
+
+
+def _check_recipient(mode: str | None, expected: str | None) -> None:
+    # Older clients didn't send a provider. Never transfer their opt-in to Cloudflare.
+    if (
+        mode
+        and (mode == "cloudflare" or expected is not None)
+        and expected != _provider_label(mode)
+    ):
+        raise failure(409, "The assistant provider changed. Refresh and check Assistant settings.")
+
+
 @router.post("/agent/image-preview", response_model=ImageSuggestion, openapi_extra=REQUEST_BODY)
 async def image_preview(
     request: Request, response: Response, auth: AuthDependency
 ) -> ImageSuggestion:
     """Read a single consented image without creating a transaction or changing balances."""
-    if private_mode(auth.user_id) != "gemini" or not (key := gemini_api_key()):
+    mode = private_mode(auth.user_id)
+    _check_recipient(mode, request.headers.get("x-artha-provider"))
+    if mode not in {"cloudflare", "gemini"}:
         raise failure(403, "Private screenshot previews are not enabled for this account.")
     if _image_slots.locked():
         raise failure(429, "Screenshot preview is busy. Please try again in a moment.")
@@ -119,8 +144,15 @@ async def image_preview(
         image = await read_image(request)
         response.headers.update(NO_CACHE)
         try:
-            return await interpret(GeminiPlanner(key), image, _amount)
-        except GeminiQuotaError:
+            planner: ImagePlanner
+            if mode == "cloudflare" and (config := cf.credentials()):
+                planner = cf.WorkersPlanner(*config)
+            elif mode == "gemini" and (key := gemini_api_key()):
+                planner = GeminiPlanner(key)
+            else:
+                raise PlannerError
+            return await interpret(planner, image, _amount)
+        except PlannerQuotaError:
             raise failure(
                 429, "Screenshot preview is at capacity. Type the details instead."
             ) from None
@@ -437,6 +469,7 @@ async def agent_stream(
 ) -> StreamingResponse:
     if req.allow_private_model is not True:
         raise HTTPException(403, "Choose whether to share this question with the configured model.")
+    _check_recipient(private_mode(auth.user_id), req.expected_provider)
     planner = personal_planner(auth.user_id)
     if planner is None:
         raise HTTPException(
