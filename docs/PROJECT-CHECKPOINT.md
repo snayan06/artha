@@ -1,17 +1,17 @@
 # Artha project checkpoint
 
-Updated: 30 November 2026 (fictional preview hosted; connected release awaiting hosted database acceptance)
+Updated: 30 November 2026 (connected Money Chat deployed; synthetic hosted acceptance passed)
 
 This is the first document to read when starting or resuming Artha work. It is
 the concise handoff between the user and Codex. Use the
 [sprint board](SPRINT-BOARD.md) for ordered sprint execution and
 [task list](TASKS.md) for the complete backlog.
 
-**Resume first:** [Connected release ledger and exact next steps](artifacts/qa/money-chat-2026-11-30/connected-release.md) · [five-minute phone test](MONEY-CHAT-BUILD.md). The fictional preview is on the public web origin. The connected branch is separate: don't turn on the new home or personal AI before its own acceptance. Use the production section below as historical evidence, not a claim that the new database migrations or Drive connection are live.
+**Resume first:** [Connected release ledger and exact next steps](artifacts/qa/money-chat-2026-11-30/connected-release.md) · [signed-in phone test](https://artha-web-one.vercel.app/money). In PR #62 all four November migrations reached the correct production project. Isolated owners, exact receipts and encrypted restore passed on the live services. Do not infer a Drive connection or permission for real-data AI from those results.
 
 ## How to maintain this checkpoint
 
-November safety note: the existing default branch has outstanding dependency alerts, including two rated critical by GitHub. See the [task list](TASKS.md) before scheduling any real-data release; the prototype checks do not clear that gate.
+Post-merge maintenance snapshot (30 November): GitHub listed six high, six medium and one low open dependency alerts, none critical. The six high alerts reference the Python lockfile (pyasn1 and urllib3). Review before expanding the rollout; recheck current alerts rather than treating this count as permanent.
 
 After every meaningful work batch:
 

@@ -2,9 +2,9 @@
 
 **30 November 2026 · Next decision: would you use this instead of messaging yourself?**
 
-**Current:** [Open the hosted fictional phone test](https://artha-web-one.vercel.app/money-chat-preview/index.html). The connected build now exists; its [release checklist](artifacts/qa/money-chat-2026-11-30/connected-release.md) distinguishes implemented, locally tested and verified in production. Automatic archive means no deletion. Private model selection is a separate track.
+**Current:** [Sign in to Money Chat](https://artha-web-one.vercel.app/money), or [open the fictional phone sample](https://artha-web-one.vercel.app/money-chat-preview/index.html) without an account. The signed-in release passed hosted tests with isolated accounts, real browser sign-ins and encrypted restore. See the [release evidence and remaining limits](artifacts/qa/money-chat-2026-11-30/connected-release.md). Automatic archive means no deletion. Private model selection is a separate track.
 
-There are two different test drives. **First, try the fictional preview on your phone. No account needed.** It tests whether capturing and understanding money feels easy. **Second, test the connected build with disposable accounts** before setting up your own. The preview is not the production app and its entries will not be moved into your real ledger.
+For a first connected test, record one fictional purchase, check that its total changes only after confirmation, then reload and open its receipt. To explore without saving to an account, use the separate fictional preview below. Preview entries are never copied into your ledger.
 
 [Open the preview instructions](artifacts/ui/money-chat-pilot/README.md) · [Product brief](artifacts/product/2026-11-30-money-chat-pilot.md) · [Agent and cost decisions](artifacts/architecture/2026-11-30-money-chat-agent-contract.md)
 
