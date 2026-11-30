@@ -18,7 +18,7 @@ shared family expenses consistent.
 > explicit owner approval are in place; manual entry remains the private path.
 
 **In design: [Money Chat, an expense diary for your phone](docs/artifacts/product/2026-11-30-money-chat-pilot.md).**
-The fictional [clickable prototype and walkthrough](docs/artifacts/ui/money-chat-pilot/) let you record a purchase, review its tags and ask about a filtered dashboard. The [agent contract](docs/artifacts/architecture/2026-11-30-money-chat-agent-contract.md) explains when Artha should ask a question, which numbers must come from the ledger, and how to test that boundary. This is separate from the live app.
+Try the [five-minute phone test](docs/MONEY-CHAT-BUILD.md) with fictional data: jot down a purchase or salary, confirm it, then tap a dashboard total to see exactly which entries count. No account is needed. The [build checklist](docs/MONEY-CHAT-BUILD.md#2-build-board--in-delivery-order) tracks what must pass before using a private account; the [agent contract](docs/artifacts/architecture/2026-11-30-money-chat-agent-contract.md) explains how the connected assistant will work. This preview is separate from the live app.
 
 ## Product at a glance
 

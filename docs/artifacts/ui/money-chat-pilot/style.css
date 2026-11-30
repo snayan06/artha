@@ -1,4 +1,6 @@
 :root {
+  --spending: #916044;
+  --control-line: #849388;
   color-scheme: light;
   --bg: #f8f8f4;
   --paper: #fffefa;
@@ -19,6 +21,8 @@
     sans-serif;
 }
 html[data-theme="dark"] {
+  --spending: #d9aa87;
+  --control-line: #84978a;
   color-scheme: dark;
   --bg: #191e1c;
   --paper: #212824;
@@ -215,7 +219,7 @@ svg {
 }
 main {
   max-width: 1250px;
-  margin: auto;
+  margin: 0 auto;
   padding: clamp(24px, 3.3vw, 50px) clamp(20px, 4vw, 58px) 32px;
   outline: none;
 }
@@ -1096,5 +1100,272 @@ dialog::backdrop {
   }
   .companion > summary {
     padding: 10px 13px;
+  }
+}
+
+[hidden] {
+  display: none !important;
+}
+summary:focus-visible {
+  outline: 3px solid var(--forest);
+  outline-offset: 2px;
+}
+.rail nav button[aria-current="location"] {
+  color: var(--forest);
+  background: var(--soft);
+}
+.dash-head {
+  margin-bottom: 18px;
+}
+.dash-head h1 {
+  margin-top: 0;
+}
+.ledger-tools {
+  margin-bottom: 12px;
+}
+.tool-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.period-select,
+.tool-row .secondary {
+  border: 1px solid var(--control-line);
+  border-radius: 10px;
+  background: var(--paper);
+  padding: 8px 12px;
+  min-height: 44px;
+  max-width: 100%;
+}
+.period-select {
+  font-weight: 600;
+}
+.filter-scope {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+.filter-count {
+  border-radius: 50%;
+  padding: 1px 5px;
+  background: var(--soft);
+  color: var(--forest);
+}
+.ledger-tools .filters {
+  margin: 9px 0 0;
+}
+.overview {
+  padding: 18px 22px 10px;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--paper);
+}
+.overview h2 {
+  margin: 0 0 5px;
+}
+.chart-row {
+  display: block;
+  width: 100%;
+  padding: 7px 0 9px;
+  text-align: start;
+  border-radius: 5px;
+  min-height: 48px;
+  font-variant-numeric: tabular-nums;
+}
+.chart-row:hover .bar-copy > span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.bar-copy,
+.chart-foot,
+.receipt-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.bar-copy > span {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.bar-copy > strong {
+  font-size: clamp(19px, 2.3vw, 26px);
+  letter-spacing: -0.045em;
+  line-height: 1.3;
+}
+.chart-track,
+.chart-fill {
+  display: block;
+  border-radius: 6px;
+  height: 6px;
+}
+.chart-track {
+  background: var(--rail);
+  margin-top: 6px;
+}
+.chart-fill {
+  background: var(--forest);
+}
+.outgoing .chart-fill {
+  background: var(--spending);
+}
+.chart-foot {
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 13px;
+  margin: 7px 0 1px;
+}
+.receipt-total {
+  padding: 12px 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.receipt-total strong {
+  font-size: 24px;
+  color: var(--ink);
+}
+.ledger-entries small {
+  font-size: 0.8em;
+  font-weight: 500;
+}
+.ledger-entries > .between {
+  gap: 0 12px;
+}
+.balances {
+  padding: 0 18px;
+}
+.balances > summary {
+  min-height: 50px;
+  align-content: center;
+  cursor: pointer;
+  font-weight: 650;
+}
+.balances[open] {
+  padding-bottom: 10px;
+}
+.balances .meta {
+  margin: 0 0 6px;
+}
+.saved-link {
+  margin-top: 8px;
+}
+.field select,
+.field input,
+.composer {
+  border-color: var(--control-line);
+}
+.chip,
+.secondary,
+.primary,
+.ghost,
+.iconbtn,
+#theme,
+.examples button,
+.composer .send,
+button.tag,
+.explore-list button,
+.evidence summary {
+  min-height: 44px;
+}
+.iconbtn,
+#theme,
+.composer .send {
+  min-width: 44px;
+}
+@media (min-width: 1050px) {
+  .overview {
+    max-width: none;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 44px;
+  }
+  .overview h2,
+  .chart-foot,
+  .overview .empty {
+    grid-column: 1/-1;
+  }
+  .overview:has([data-act="merchant-detail"]) {
+    display: block;
+  }
+}
+@media (max-width: 650px) {
+  main {
+    padding: 18px max(16px, env(safe-area-inset-right)) 20px
+      max(16px, env(safe-area-inset-left));
+  }
+  .page-head .eyebrow {
+    display: none;
+  }
+  .subtitle,
+  .device,
+  .scope-badges span,
+  .compose-area small {
+    font-size: 12px;
+  }
+  .subtitle,
+  .rail nav button {
+    font-size: 14px;
+  }
+  .dash-head {
+    margin-bottom: 12px;
+  }
+  .dash-head h1 {
+    margin-bottom: 4px;
+  }
+  .overview {
+    padding: 12px 14px 10px;
+    margin-bottom: 12px;
+  }
+  .overview h2 {
+    font-size: 19px;
+    margin-bottom: 3px;
+  }
+  .bar-copy > strong {
+    font-size: 21px;
+  }
+  .chart-foot {
+    font-size: 12px;
+  }
+  .filters .field,
+  .filters .grow {
+    min-width: 0 !important;
+  }
+  .filters .grow {
+    flex-basis: 75%;
+  }
+  .field input,
+  .field select,
+  .composer input,
+  .period-select {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  .period-select {
+    flex: 1;
+  }
+  .rail nav button[aria-current="location"] {
+    border-bottom: 2px solid var(--forest);
+    background: none;
+  }
+  .balances {
+    padding: 0 13px;
+  }
+  .entry .num {
+    font-size: 15px;
+  }
+  .examples {
+    gap: 6px;
+  }
+  .chip,
+  .secondary,
+  .primary,
+  .ghost,
+  .examples button {
+    font-size: 14px;
+  }
+  .chart-row > .bar-copy strong {
+    overflow-wrap: anywhere;
   }
 }

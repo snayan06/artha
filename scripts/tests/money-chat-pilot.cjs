@@ -12,20 +12,73 @@ const target =
     ),
   ).href;
 const widths = [390, 1440, 320, 768];
+// Run the entire matrix by default; optionally isolate one failing combination.
+const scenarios = widths
+  .flatMap((width) => ["light", "dark"].map((theme) => ({ width, theme })))
+  .filter(
+    ({ width, theme }) =>
+      (!process.env.PILOT_WIDTH || Number(process.env.PILOT_WIDTH) === width) &&
+      (!process.env.PILOT_THEME || process.env.PILOT_THEME === theme),
+  );
+assert.ok(scenarios.length, "No matching pilot width/theme");
 const state = (p) =>
   p.evaluate(() =>
     JSON.parse(localStorage.getItem("artha.money-room.pilot.v1")),
   );
 const entryCount = async (p) => (await state(p)).entries.length;
+const totalPaise = (rows) => rows.reduce((sum, row) => sum + row.amount, 0);
+const rupees = (paise) =>
+  "₹" +
+  (paise / 100).toLocaleString("en-IN", {
+    minimumFractionDigits: paise % 100 === 0 ? 0 : 2,
+  });
+const scopeRows = (rows, { period, cat, acct, q }) =>
+  rows.filter(
+    (r) =>
+      (!period || r.date.startsWith(period)) &&
+      (!cat || r.cat === cat) &&
+      (!acct || r.account === acct) &&
+      [r.merchant, r.cat, r.account, ...r.tags]
+        .join(" ")
+        .toLowerCase()
+        .includes(q.trim().toLowerCase()),
+  );
+const selectedMonth = { period: "2026-11", cat: "", acct: "", q: "" };
+
+async function mobileSizes(locator, name, minFont, targetSize) {
+  const geometry = await locator.evaluateAll((elements) =>
+    elements
+      .filter((e) => e.checkVisibility())
+      .map((e) => ({
+        label:
+          e.getAttribute("aria-label") || e.textContent.trim().slice(0, 50),
+        font: parseFloat(getComputedStyle(e).fontSize),
+        w: e.getBoundingClientRect().width,
+        h: e.getBoundingClientRect().height,
+      })),
+  );
+  assert.ok(geometry.length, "Missing " + name);
+  for (const { label, font, w, h } of geometry) {
+    const desc = name + " (" + label + ")";
+    assert.ok(font >= minFont, desc + ": font " + font + " < " + minFont);
+    if (targetSize)
+      assert.ok(
+        w >= targetSize && h >= targetSize,
+        desc + ": target " + w + " × " + h + " < " + targetSize,
+      );
+  }
+}
+
 async function start() {
   const browser = await chromium.launch({
     channel: process.env.CHROME_CHANNEL || "chrome",
   });
   try {
-    for (const width of widths) {
+    for (const { width, theme } of scenarios) {
       const ctx = await browser.newContext({
         viewport: { width, height: width > 1000 ? 900 : 844 },
-        colorScheme: width === 768 ? "dark" : "light",
+        colorScheme: theme,
+        reducedMotion: "reduce",
       });
       const p = await ctx.newPage(),
         errors = [],
@@ -65,6 +118,130 @@ async function start() {
         ["Little Dosa", "₹190"],
       ];
       const nav = (n) => btn(n, p.getByRole("navigation")).click();
+      const period = p.getByLabel("Period", { exact: true }),
+        category = p.getByLabel("Category", { exact: true }),
+        account = p.getByLabel("Account", { exact: true }),
+        search = p.getByLabel("Search", { exact: true }),
+        filtersButton = p.getByRole("button", { name: /^Filters\b/i }),
+        entries = p.locator(".ledger-entries .entry"),
+        dialog = p.getByRole("dialog");
+      const advanced = async (open) => {
+        if ((await search.isVisible()) !== open) await filtersButton.click();
+        assert.equal(
+          await filtersButton.getAttribute("aria-expanded"),
+          String(open),
+        );
+        assert.equal(
+          await search.isVisible(),
+          open,
+          "Advanced search visibility",
+        );
+        assert.equal(await category.isVisible(), open, "Category visibility");
+        assert.equal(await account.isVisible(), open, "Account visibility");
+        assert.equal(
+          await period.isVisible(),
+          true,
+          "Month remains accessible",
+        );
+      };
+      const chart = (kind) =>
+        p.locator('[data-act="chart-detail"][data-val="' + kind + '"]');
+      const checkDetail = async (bar, rows, label) => {
+        await bar.click();
+        await dialog.waitFor();
+        const ids = await dialog
+          .locator('[data-act="detail"]')
+          .evaluateAll((els) => els.map((e) => e.dataset.val).sort());
+        assert.deepEqual(
+          ids,
+          rows.map((r) => r.id).sort(),
+          label + " evidence",
+        );
+        await checkFit();
+        await p.keyboard.press("Escape");
+        assert.equal(await dialog.isVisible(), false);
+      };
+      // Check each amount and exact evidence IDs against a separate fixture projection.
+      const assertOverview = async (scope, inspect = false) => {
+        const original = await state(p),
+          scoped = scopeRows(original.entries, scope);
+        const kinds =
+          scope.cat === "Salary" ? ["income"] : ["income", "expense"];
+        assert.deepEqual(original.filters, scope);
+        await p
+          .getByRole("heading", {
+            name: kinds.length === 1 ? "Money in" : "Money in and out",
+            exact: true,
+          })
+          .waitFor();
+        assert.equal(
+          await p.locator('[data-act="chart-detail"]').count(),
+          kinds.length,
+        );
+        for (const kind of kinds) {
+          const rows = scoped.filter((r) => r.kind === kind),
+            sum = rupees(totalPaise(rows)),
+            bar = chart(kind);
+          const label = await bar.innerText();
+          assert.match(label, kind === "income" ? /income/i : /spending/i);
+          if (rows.length)
+            assert.deepEqual(label.match(/₹[\d,.]+/g), [sum], kind + " total");
+          else {
+            assert.match(label, /Not recorded/i);
+            assert.doesNotMatch(label, /₹/);
+          }
+          if (inspect) await checkDetail(bar, rows, kind);
+        }
+        const after = await state(p);
+        assert.deepEqual(after.entries, original.entries);
+        assert.deepEqual(after.filters, original.filters);
+        assert.deepEqual(after.threads, original.threads);
+      };
+      const assertMerchantChart = async (scope) => {
+        const before = await state(p);
+        const rows = scopeRows(before.entries, scope).filter(
+          (r) => r.kind === "expense",
+        );
+        const groups = new Map();
+        for (const row of rows) {
+          if (!groups.has(row.merchant)) groups.set(row.merchant, []);
+          groups.get(row.merchant).push(row);
+        }
+        const topThree = [...groups]
+          .sort((a, b) => totalPaise(b[1]) - totalPaise(a[1]))
+          .slice(0, 3);
+        const heading = p.getByRole("heading", {
+          name: "Spending by merchant",
+          exact: true,
+        });
+        await heading.waitFor();
+        const section = heading.locator("xpath=ancestor::section[1]");
+        assert.ok(
+          (await section.innerText()).includes(rupees(totalPaise(rows))),
+          "Category subtotal",
+        );
+        const buttons = section.locator('[data-act="merchant-detail"]');
+        assert.deepEqual(
+          await buttons.evaluateAll((els) => els.map((e) => e.dataset.val)),
+          topThree.map(([name]) => name),
+        );
+        assert.equal(
+          await p.locator('[data-act="chart-detail"]').count(),
+          0,
+          "Only one chart per view",
+        );
+        for (const [i, [name, group]] of topThree.entries()) {
+          const bar = buttons.nth(i);
+          assert.ok(
+            (await bar.innerText()).includes(rupees(totalPaise(group))),
+          );
+          await checkDetail(bar, group, name);
+        }
+        const after = await state(p);
+        assert.deepEqual(after.entries, before.entries);
+        assert.deepEqual(after.filters, scope);
+        assert.deepEqual(after.threads, before.threads);
+      };
       const draft = () =>
         p
           .locator("article")
@@ -77,11 +254,25 @@ async function start() {
           "overflow at " + width,
         );
       const shot = async (name) => {
-        if (process.env.PILOT_SHOTS && [390, 1440].includes(width))
+        // Preserve the six established walkthrough filenames by default. Use
+        // PILOT_ALL_SHOTS=1 with a separate folder for every width/theme/state.
+        const walkthrough =
+          [390, 1440].includes(width) &&
+          theme === "light" &&
+          ["home", "dashboard", "inline-answer"].includes(name);
+        if (
+          process.env.PILOT_SHOTS &&
+          (walkthrough || process.env.PILOT_ALL_SHOTS === "1")
+        )
           await p.screenshot({
             path: path.join(
               process.env.PILOT_SHOTS,
-              "money-chat-" + width + "-" + name + ".png",
+              "money-chat-" +
+                width +
+                "-" +
+                (theme === "dark" ? "dark-" : "") +
+                name +
+                ".png",
             ),
           });
       };
@@ -92,24 +283,168 @@ async function start() {
         .getByRole("heading", { name: "Money chat", exact: true })
         .waitFor();
       await checkFit();
+      assert.equal(await p.locator("html").getAttribute("data-theme"), theme);
+      const navigation = p.getByRole("navigation");
+      assert.deepEqual(
+        await navigation
+          .getByRole("button")
+          .allTextContents()
+          .then((names) => names.map((s) => s.trim())),
+        ["Money chat", "Dashboard"],
+      );
+      if (width <= 390) {
+        await mobileSizes(
+          navigation.getByRole("button"),
+          "Navigation tabs",
+          12,
+          44,
+        );
+        await mobileSizes(
+          p.locator('[data-compose="chat"] input'),
+          "Note field",
+          16,
+        );
+        await mobileSizes(
+          p.locator('[data-compose="chat"] button'),
+          "Composer actions",
+          0,
+          44,
+        );
+        await mobileSizes(p.locator(".bubble"), "Chat text", 15);
+      }
       await shot("home");
       const say = async (text) => {
         const i = p.locator("[data-compose=chat] input");
         await i.fill(text);
         await i.press("Enter");
       };
+      await nav("Dashboard");
+      await assertOverview(selectedMonth);
+      if (width <= 390) {
+        const chartSection = p
+          .getByRole("heading", { name: "Money in and out" })
+          .locator("xpath=ancestor::section[1]");
+        const rects = await Promise.all(
+          [
+            chartSection,
+            p.locator(".companion"),
+            p.locator(".ledger-entries"),
+          ].map((loc) => loc.boundingBox()),
+        );
+        assert.ok(
+          rects.every((r) => r && r.width > width * 0.8),
+          "Phone panels use the available width",
+        );
+        const vertical = rects.sort((a, b) => a.y - b.y);
+        for (let i = 1; i < vertical.length; i++)
+          assert.ok(
+            vertical[i].y >= vertical[i - 1].y + vertical[i - 1].height - 1,
+            "Chart, questions and entries are vertically stacked",
+          );
+      }
+      await p.evaluate(() => window.scrollTo(0, 0));
+      await shot("monthly");
+      await assertOverview(selectedMonth, true);
+      await nav("Money chat");
+      const snapshotBeforeSalary = (await state(p)).entries;
+      await say("I will receive salary 42000 in Everyday bank tomorrow");
+      assert.equal(
+        await draft().count(),
+        0,
+        "Future salary must not create a draft",
+      );
+      assert.deepEqual((await state(p)).entries, snapshotBeforeSalary);
+      await say("Salary received 42000 in Everyday bank");
+      assert.equal(await draft().count(), 1);
+      assert.ok(await btn("Confirm", draft()).isEnabled());
+      assert.match(await draft().innerText(), /₹42,000/);
+      assert.deepEqual((await state(p)).entries, snapshotBeforeSalary);
+      await nav("Dashboard");
+      await assertOverview(selectedMonth, true);
+      const originalSpending = await chart("expense").innerText();
+      const bankBalance = async () => {
+        const sheet = p.locator("details").filter({
+          has: p.locator("summary").filter({ hasText: /Current balances/i }),
+        });
+        await sheet.locator("summary").click();
+        const bankText = await sheet
+          .locator(".statline")
+          .filter({ hasText: "Everyday bank" })
+          .locator("strong")
+          .innerText();
+        await sheet.locator("summary").click();
+        return Number(bankText.replaceAll(",", "").replace("₹", ""));
+      };
+      const bankBefore = await bankBalance();
+      await nav("Money chat");
+      await p.reload();
+      assert.deepEqual((await state(p)).entries, snapshotBeforeSalary);
+      await btn("Confirm", draft()).click();
+      const updatedEntries = (await state(p)).entries,
+        salary = updatedEntries.at(-1);
+      assert.deepEqual(updatedEntries.slice(0, -1), snapshotBeforeSalary);
+      assert.equal(salary.kind, "income");
+      assert.equal(salary.amount, 4200000);
+      assert.equal(salary.account, "Everyday bank");
+      assert.equal(salary.date, "2026-11-30");
+      await nav("Dashboard");
+      await assertOverview(selectedMonth, true);
+      assert.equal(await chart("expense").innerText(), originalSpending);
+      assert.equal((await bankBalance()) - bankBefore, 42000);
+      await advanced(true);
+      await category.selectOption("Salary");
+      await assertOverview({ ...selectedMonth, cat: "Salary" }, true);
+      await category.selectOption("");
+      await advanced(false);
+      await period.selectOption("2026-10");
+      await assertOverview({ ...selectedMonth, period: "2026-10" }, true);
+      await period.selectOption("2026-11");
+      await nav("Money chat");
+      await say("How much salary did I receive this month?");
+      const salaryAnswer = p.locator("article").last();
+      const confirmedSalary = scopeRows(updatedEntries, selectedMonth).filter(
+        (e) => e.kind === "income" && e.cat === "Salary",
+      );
+      assert.ok(
+        (await salaryAnswer.getByRole("heading").innerText()).includes(
+          rupees(totalPaise(confirmedSalary)),
+        ),
+      );
+      await salaryAnswer.locator("summary").click();
+      assert.deepEqual(
+        await salaryAnswer
+          .locator('[data-act="detail"]')
+          .evaluateAll((els) => els.map((e) => e.dataset.val).sort()),
+        confirmedSalary.map((e) => e.id).sort(),
+      );
+      await say(
+        "What is the difference between gross salary and take-home pay?",
+      );
+      const explainer = p.locator("article").last();
+      assert.match(await explainer.innerText(), /GENERAL EXPLANATION/);
+      assert.doesNotMatch(await explainer.innerText(), /₹/);
+      assert.equal(await explainer.locator(".evidence").count(), 0);
+      assert.deepEqual((await state(p)).entries, updatedEntries);
       await say("275 Zepto");
       const noteBox = p.locator("[data-compose=chat] input");
       assert.ok(await noteBox.evaluate((el) => el === document.activeElement));
       await say("85 bhel");
       assert.equal(await draft().count(), 2);
       let first = draft().first();
+      if (width <= 390)
+        await mobileSizes(btn("Confirm", first), "Confirm", 14, 44);
       assert.equal(await btn("Confirm", first).isEnabled(), false);
       await noteBox.fill("another half-written note");
       await btn("Coral card", first).click();
       assert.equal(await noteBox.inputValue(), "another half-written note");
       await noteBox.fill("");
       await btn("Edit", first).click();
+      if (width <= 390)
+        await mobileSizes(
+          dialog.locator("input,select,textarea"),
+          "Draft editor controls",
+          16,
+        );
       await p
         .getByLabel("Tags, separated by commas")
         .fill("Delivery, Weekly, WEEKLY");
@@ -180,23 +515,55 @@ async function start() {
       ]);
       await nav("Dashboard");
       await checkFit();
-      assert.match(await p.locator(".metrics").innerText(), /6,150/);
-      const search = p.getByLabel("Search", { exact: true });
+      assert.equal(await search.isVisible(), false);
+      const balances = p.locator("details").filter({
+        has: p.locator("summary").filter({ hasText: /Current balances/i }),
+      });
+      assert.equal(await balances.getAttribute("open"), null);
+      await balances.locator("summary").click();
+      assert.match(await balances.innerText(), /6,150/);
+      await balances.locator("summary").click();
+      await assertOverview(selectedMonth, true);
+      if (width <= 390) {
+        await mobileSizes(period, "Month picker", 16, 44);
+        await mobileSizes(filtersButton, "Filters button", 14, 44);
+        await mobileSizes(
+          p.locator('[data-act="chart-detail"]'),
+          "Chart bars",
+          0,
+          44,
+        );
+      }
+      await advanced(true);
+      if (width <= 390)
+        await mobileSizes(
+          p.locator("[data-filter]"),
+          "Ledger filter fields",
+          16,
+        );
       await search.fill("WEEKLY");
-      assert.equal(await p.locator(".entry").count(), 1);
-      await p.locator(".entry").click();
+      assert.equal(await entries.count(), 1);
+      await entries.first().click();
       await btn("#weekly").click();
+      await advanced(true);
       assert.equal(await search.inputValue(), "weekly");
-      await btn("Clear").click();
-      await p.getByLabel("Period", { exact: true }).selectOption("2026-11");
-      await p
-        .getByLabel("Category", { exact: true })
-        .selectOption("Food & dining");
-      assert.equal(
-        await p.locator(".metrics .big").first().innerText(),
-        "₹1,590",
-      );
+      await period.selectOption("2026-10");
+      await p.getByRole("button", { name: /^Clear\b/i }).click();
+      assert.deepEqual((await state(p)).filters, {
+        ...selectedMonth,
+        period: "2026-10",
+      });
+      await period.selectOption("2026-11");
+      await advanced(true);
+      await category.selectOption("Food & dining");
+      await advanced(false);
+      assert.deepEqual((await state(p)).filters, {
+        ...selectedMonth,
+        cat: "Food & dining",
+      });
+      await p.evaluate(() => window.scrollTo(0, 0));
       await shot("dashboard");
+      await assertMerchantChart({ ...selectedMonth, cat: "Food & dining" });
       await p.getByRole("button", { name: "Explore this view" }).click();
       await btn("Which merchants?").click();
       assert.match(
@@ -218,15 +585,11 @@ async function start() {
       await p.keyboard.press("Escape");
       await checkFit();
       await btn("Back to dashboard").click();
-      assert.equal(
-        await p.getByLabel("Period", { exact: true }).inputValue(),
-        "2026-11",
-      );
-      assert.equal(
-        await p.getByLabel("Category", { exact: true }).inputValue(),
-        "Food & dining",
-      );
-      await nav("Explore");
+      assert.equal(await period.inputValue(), "2026-11");
+      await advanced(true);
+      assert.equal(await category.inputValue(), "Food & dining");
+      await advanced(false);
+      await btn("Saved conversations").click();
       await p.reload();
       assert.equal(await p.locator(".answer").count(), 4);
       await nav("Money chat");
@@ -235,8 +598,7 @@ async function start() {
         threadsBefore = (await state(p)).threads.length;
       const panel = p.locator(".companion"),
         reply = panel.locator(".inline-result"),
-        evidence = reply.locator(".evidence"),
-        entries = p.locator(".ledger-entries .entry");
+        evidence = reply.locator(".evidence");
       if (width < 1050) {
         assert.equal(await panel.getAttribute("open"), null);
         await panel.locator("summary").first().click();
@@ -252,9 +614,8 @@ async function start() {
       assert.deepEqual(await bars(reply), octoberMerchants);
       await inlineAsk("By category");
       assert.deepEqual(await bars(reply), [["Food & dining", "₹820"]]);
-      await p
-        .getByLabel("Account", { exact: true })
-        .selectOption("Everyday bank");
+      await advanced(true);
+      await account.selectOption("Everyday bank");
       await search.fill("lunch");
       const viewBefore = {
         period: "2026-11",
@@ -263,6 +624,7 @@ async function start() {
         q: "lunch",
       };
       assert.deepEqual((await state(p)).filters, viewBefore);
+      await assertMerchantChart(viewBefore);
       const filters = panel.locator(".scope-badges"),
         badges = await filters.innerText();
       for (const s of ["November", "Food & dining", "Everyday bank", "lunch"])
@@ -336,7 +698,10 @@ async function start() {
       assert.deepEqual((await state(p)).entries, ledgerBefore);
       await p.locator("#theme").click();
       await p.reload();
-      assert.ok(await p.locator("html").getAttribute("data-theme"));
+      assert.equal(
+        await p.locator("html").getAttribute("data-theme"),
+        theme === "light" ? "dark" : "light",
+      );
       await checkFit();
       assert.equal(
         await p.locator("vite-error-overlay, nextjs-portal").count(),
@@ -347,7 +712,10 @@ async function start() {
       assert.deepEqual(writes, []);
       console.log(
         width +
-          "px: capture, ambiguous payments, tagging, balances, samples, saved Explore, inline context, clarification, education, unsupported questions, exact evidence, no ledger writes, reload and viewport checks passed",
+          "px " +
+          theme +
+          ": capture, reviewed salary, scoped chart drill-down, " +
+          "filters, balances, saved conversations, evidence, no external calls or writes, reload and layout passed",
       );
       await ctx.close();
     }

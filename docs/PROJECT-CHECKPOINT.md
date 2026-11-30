@@ -7,7 +7,7 @@ the concise handoff between the user and Codex. Use the
 [sprint board](SPRINT-BOARD.md) for ordered sprint execution and
 [task list](TASKS.md) for the complete backlog.
 
-**Resume first:** Review the [expense-diary brief](artifacts/product/2026-11-30-money-chat-pilot.md) and the [fictional phone prototype](artifacts/ui/money-chat-pilot/README.md). Chat, dashboard and Explore share a browser-only sample ledger; production accounts and the live assistant were not connected. The [cost and agent contract](artifacts/architecture/2026-11-30-money-chat-agent-contract.md) distinguishes the preferred UI trial, SDK candidates, proposed model and private-data gates. Next action is an uncoached owner walkthrough, then measure the smallest integration that passes. The release status below is the last recorded production handoff, not a November service check.
+**Resume first:** Open the [Money Chat build checklist and five-minute phone test](MONEY-CHAT-BUILD.md). Test the fictional chat and dashboard **before** setting up the owner’s account. Both use the same browser-only sample ledger; saved conversations are secondary. Live sign-in, cross-device history and the model are not connected to this preview. The [cost and agent contract](artifacts/architecture/2026-11-30-money-chat-agent-contract.md) records proposed integration choices, not a deployed agent. The release status below is the last recorded production handoff, not a November service check.
 
 ## How to maintain this checkpoint
 

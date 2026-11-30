@@ -48,10 +48,10 @@ At statement time, paying a card bill is *not another purchase*. A difference be
 
 **Interaction rule:** use the current view first, ask one short question only when its answer changes the result, and offer choices plus a way to type. A question never becomes a write. On failure, keep the note; after a lost confirmation response, check for its receipt before offering a retry. Never say “Saved” because an animation finished.
 
-## Three surfaces; one notebook
+## Two destinations, with saved questions one level deeper
 
 - **Money Chat** is the default. Continuous, date-grouped notes and receipts. Enter sends. Tags are useful quietly: searchable, removable, never front and centre. A future home-screen shortcut should reopen capture, not a marketing page.
-- **Dashboard** is the index of confirmed activity. Show recorded spending, available funds and card debt as different measures. Inline **Ask about this view** carries the exact filter values. Keep results beside the entries on a laptop and behind a clearly labelled expandable control on a phone. A scope change is visible, never silent.
+- **Dashboard** is the index of confirmed activity. Compare recorded income and spending for the selected period; tap either for the source entries. Filter to a spending category for a merchant breakdown. **Current balances** is separate: it shows today's bank, cash, wallet and card outstanding, not a filtered period total. Inline **Ask about this view** starts with the visible filters and stays beside the entries on a laptop or under an expandable control on a phone.
 - **Explore** is optional space for a longer, saved question. Enter with a snapshot of dashboard filters; distinguish the question's updated time range from the starting view. Back restores the original filters. Store receipts and references as durable facts; raw chat/evaluation retention needs a separate, visible choice.
 - **Visual direction:** warm paper, dark ink, forest for actions/confirmed, amber for needs-review; dark mode uses charcoal surfaces and pale sage. Use labels as well as colour. Prefer one number, one explanation and the entries behind it to a wall of charts. No gradients, financial health scores or exposed agent jargon.
 

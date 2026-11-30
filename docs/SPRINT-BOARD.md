@@ -7,6 +7,8 @@ Updated: 30 November 2026
 
 ## Money Chat — product discovery track
 
+**Start here:** [Build checklist, owner test and gates for personal use](MONEY-CHAT-BUILD.md). Basic testing uses a fictional local workspace; personal account setup follows the connected-build acceptance checks.
+
 | Order | Status | Deliverable / decision |
 | --- | --- | --- |
 | 1 | Ready for owner review | [Brief, user stories, non-goals and diary test](artifacts/product/2026-11-30-money-chat-pilot.md); [clickable fictional preview](artifacts/ui/money-chat-pilot/README.md). |

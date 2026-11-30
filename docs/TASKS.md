@@ -7,6 +7,8 @@ Updated: 30 November 2026
 
 ## Money Chat pilot (product track, not a production deployment)
 
+The [Money Chat build checklist](MONEY-CHAT-BUILD.md) is the short working list: basic fictional phone test → connected build with test accounts → privacy and recovery acceptance → owner setup. The items below track the wider backlog.
+
 - [x] Document the owner problem, proposed phone flows, evidence requirements, non-goals, cost constraints and [seven-day success criteria](artifacts/product/2026-11-30-money-chat-pilot.md).
 - [x] Build a [fictional local UX prototype](artifacts/ui/money-chat-pilot/README.md) and a [like-for-like UI comparison](artifacts/product/2026-11-30-money-chat-options.md).
 - [ ] Owner tries the core journeys on a phone without coaching. Decide whether the next build starts with a diary or reconciled balances, and what raw chat is retained.

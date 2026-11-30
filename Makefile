@@ -13,6 +13,7 @@ dev-api:
 test:
 	npm run test:web
 	cd apps/api && uv run pytest
+	node --test scripts/tests/money-chat-income.cjs
 
 lint:
 	npm run lint:web

@@ -6,6 +6,9 @@ const TODAY = "2026-11-30",
   OCT = "2026-10";
 const accounts = ["Everyday bank", "Coral card", "Cash", "Pocket wallet"];
 const cats = ["Food & dining", "Groceries", "Transport", "Shopping", "Other"];
+const incomeCats = ["Salary", "Other income"];
+const receivingAccounts = accounts.filter((a) => a !== "Coral card");
+const accountsFor = (e) => (e.kind === "income" ? receivingAccounts : accounts);
 const openFunds = [3250000, 126000, 200000, 80000],
   creditLimit = 6000000;
 const baseFilter = () => ({ period: NOV, cat: "", acct: "", q: "" });
@@ -134,6 +137,18 @@ function init() {
     tags,
     source: "Sample note",
   }));
+  // Seed only new fictional ledgers. An existing v1 journal is loaded as-is below.
+  entries.push({
+    id: "sample-salary-nov",
+    kind: "income",
+    date: "2026-11-27",
+    merchant: "Paper Kite Studio",
+    amount: 4800000,
+    cat: "Salary",
+    account: accounts[0],
+    tags: ["payroll"],
+    source: "Sample salary note",
+  });
   return {
     v: 1,
     entries,
@@ -180,6 +195,9 @@ function theme() {
     (state.theme === "system" &&
       matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.querySelector('meta[name="theme-color"]').content = dark
+    ? "#191e1c"
+    : "#f8f8f4";
   $("#theme").innerHTML = icon(dark ? "sun" : "moon");
   $("#theme").setAttribute(
     "aria-label",
@@ -193,12 +211,15 @@ function funds() {
     if (i < 0) continue;
     if (e.kind === "snapshot") {
       a[i] += e.delta;
-    } else a[i] += (i === 1 ? 1 : -1) * e.amount;
+    } else if (e.kind === "expense") a[i] += (i === 1 ? 1 : -1) * e.amount;
+    else if (e.kind === "income" && i !== 1) a[i] += e.amount;
   }
   return a;
 }
 const total = (rs) =>
   rs.filter((r) => r.kind === "expense").reduce((n, r) => n + r.amount, 0);
+const incomeTotal = (rs) =>
+  rs.filter((r) => r.kind === "income").reduce((n, r) => n + r.amount, 0);
 function matches(f) {
   const q = f.q.trim().toLowerCase();
   return state.entries
@@ -224,7 +245,13 @@ const day = (d) =>
     timeZone: "Asia/Kolkata",
   }).format(new Date(d + "T12:00:00+05:30"));
 const month = (p) =>
-  p === NOV ? "November" : p === OCT ? "October" : "All months";
+  !p
+    ? "All months"
+    : new Intl.DateTimeFormat("en-IN", {
+        month: "long",
+        year: p.startsWith("2026-") ? undefined : "numeric",
+        timeZone: "Asia/Kolkata",
+      }).format(new Date(p + "-01T12:00:00+05:30"));
 function label(text) {
   return (
     '<div class="assistant-label"><span class="spark" aria-hidden="true">✳</span> Artha<span class="sr"> replies</span></div>' +
@@ -255,6 +282,7 @@ function items(rs) {
           " · " +
           esc(e.account) +
           '</span></span><strong class="num">' +
+          (e.kind === "income" ? "+" : "") +
           money(e.amount) +
           "</strong>",
         "detail",
@@ -265,16 +293,22 @@ function items(rs) {
     .join("");
 }
 function card(e, pending, id) {
+  const income = e.kind === "income";
   return (
     '<div class="card"><div class="between"><div class="row min"><span class="badge">' +
     icon(symbol(e)) +
     '</span><div class="min"><strong>' +
     esc(e.merchant) +
     '</strong><div class="meta">' +
-    esc(e.kind === "snapshot" ? "Outstanding balance" : e.cat) +
+    esc(
+      e.kind === "snapshot"
+        ? "Outstanding balance"
+        : (income ? "Income · " : "") + e.cat,
+    ) +
     " · " +
     day(e.date) +
     '</div></div></div><span class="price num">' +
+    (income ? "+" : "") +
     money(e.amount) +
     "</span></div>" +
     (e.kind === "snapshot"
@@ -283,6 +317,17 @@ function card(e, pending, id) {
         '</strong></div><div class="statline"><span>Available credit after confirmation</span><strong>' +
         money(creditLimit - e.amount) +
         "</strong></div>"
+      : "") +
+    (income
+      ? '<div class="wrap"><span class="tag">' +
+        (incomeCats.includes(e.merchant)
+          ? "Income source not named"
+          : "From: " + esc(e.merchant)) +
+        "</span>" +
+        (e.account
+          ? '<span class="tag">Into: ' + esc(e.account) + "</span>"
+          : "") +
+        "</div>"
       : "") +
     (e.tags.length
       ? '<div class="wrap">' +
@@ -293,8 +338,12 @@ function card(e, pending, id) {
       ? '<div class="foot"><span class="status pending">Draft · not saved</span> ' +
         (e.account
           ? '<span class="meta">' + esc(e.account) + "</span>"
-          : '<p class="small space"><strong>How did you pay?</strong> Choose an account so its balance is updated.</p><div class="wrap">' +
-            accounts
+          : '<p class="small space"><strong>' +
+            (income
+              ? "Which account received this income?"
+              : "How did you pay?") +
+            '</strong> Choose an account so its balance is updated.</p><div class="wrap">' +
+            accountsFor(e)
               .map((a) => b(esc(a), "pick", id + "|" + a, "chip"))
               .join("") +
             "</div>") +
@@ -360,7 +409,7 @@ function chat() {
     head(
       "PERSONAL LEDGER / 01",
       "Money chat",
-      "Jot down a purchase, review a sample receipt, or ask about your spending.",
+      "Jot down a purchase or money received, review the entry, or ask about your ledger.",
     ) +
     '<div class="workspace"><section class="conversation" aria-label="Money chat history"><div class="stream">' +
     msgs +
@@ -368,9 +417,15 @@ function chat() {
     b("275 Zepto", "example", "275 Zepto", "chip") +
     "</span>" +
     b("Where did my money go?", "example", "Where did my money go?", "chip") +
+    b(
+      "Try a salary credit",
+      "example",
+      "Salary ₹42,000 credited to Everyday bank",
+      "chip",
+    ) +
     b("Try a screenshot", "samples", "", "chip") +
     "</div>" +
-    composer("chat", "Add an expense or ask a question…", true) +
+    composer("chat", "Add an expense, income or question…", true) +
     "</section>" +
     context() +
     "</div>"
@@ -393,7 +448,7 @@ function composer(type, hint, attach) {
     '<input name="message" maxlength="240" aria-label="' +
     hint +
     '" placeholder="' +
-    hint +
+    (type === "chat" ? "Add a money note…" : hint) +
     '" autocomplete="off" required><button class="send" aria-label="Send message">' +
     icon("send") +
     "</button></form><small>" +
@@ -403,17 +458,6 @@ function composer(type, hint, attach) {
         ? "Fictional data · saved in this browser only"
         : "Storage unavailable · changes last only while this page is open") +
     "</small></div>"
-  );
-}
-function metric(k, v, sub) {
-  return (
-    '<div><div class="label">' +
-    k +
-    '</div><div class="big">' +
-    money(v) +
-    '</div><div class="meta">' +
-    sub +
-    "</div></div>"
   );
 }
 function select(label, key, val, values) {
@@ -463,7 +507,10 @@ function scopeBadges(f) {
 function companion() {
   const open = inline.open ?? matchMedia("(min-width: 1050px)").matches;
   const last = inline.turns.at(-1),
-    pending = inline.pending;
+    pending = inline.pending,
+    incomeView = incomeCats.includes(state.filters.cat),
+    discussingIncome =
+      ["income", "salary"].includes(last?.a?.grouping) || incomeView;
   const reply = pending
     ? '<div class="inline-result"><div class="bubble">' +
       esc(pending.q) +
@@ -484,16 +531,23 @@ function companion() {
   const suggestions =
     last && !pending
       ? '<div class="examples">' +
-        ["Which merchants?", "Compare both months"]
+        (discussingIncome
+          ? ["What about October?", "What is gross pay?"]
+          : ["Which merchants?", "Compare both months"]
+        )
           .map((q) => b(q, "inlineAsk", q, "chip"))
           .join("") +
         "</div>"
       : !pending
         ? '<div class="examples">' +
           [
-            ["Show spending", "Show my spending"],
+            incomeView
+              ? ["Show received income", questionForView(state.filters)]
+              : ["Show spending", "Show my spending"],
             ["How am I doing?", "How am I doing?"],
-            ["Explain card payments", "What is a card payment?"],
+            incomeView
+              ? ["Explain take-home pay", "What is take-home pay?"]
+              : ["Explain card payments", "What is a card payment?"],
           ]
             .map(([n, q]) => b(n, "inlineAsk", q, "chip"))
             .join("") +
@@ -515,82 +569,13 @@ function companion() {
     (open ? " open" : "") +
     ' aria-label="Dashboard companion"><summary><span class="companion-mark">' +
     icon("chat") +
-    '</span><span><span class="eyebrow">DASHBOARD COMPANION</span><strong>Ask about this view</strong></span><span class="chevron" aria-hidden="true"></span></summary><div class="companion-body">' +
+    '</span><strong>Ask about this view</strong><span class="chevron" aria-hidden="true"></span></summary><div class="companion-body">' +
     scopeBadges(state.filters) +
     reply +
     suggestions +
     composer("inline", "Ask about this view…", false) +
     deeper +
     "</div></details>"
-  );
-}
-function dashboard() {
-  const f = state.filters,
-    rs = matches(f),
-    a = funds();
-  let last = "";
-  const list = rs
-    .map((e) => {
-      const header =
-        e.date !== last
-          ? '<div class="group-head">' + day(e.date) + "</div>"
-          : "";
-      last = e.date;
-      return header + items([e]);
-    })
-    .join("");
-  const entries =
-    '<section class="sheet ledger-entries" aria-label="Confirmed ledger"><div class="between"><div><div class="eyebrow">CONFIRMED LEDGER</div><h2>All entries <small>(' +
-    rs.length +
-    ")</small></h2></div>" +
-    b("Explore this view " + icon("arrow"), "startExplore", "", "secondary") +
-    "</div>" +
-    (list || '<p class="empty">No entries match. Try clearing a filter.</p>') +
-    "</section>";
-  return (
-    head(
-      "PERSONAL LEDGER / 02",
-      "Dashboard",
-      "Everything you confirmed in chat, in one place.",
-    ) +
-    '<div class="metrics">' +
-    metric("FILTERED SPENDING", total(rs), "Expenses only") +
-    metric("AVAILABLE FUNDS", a[0] + a[2] + a[3], "Bank, cash & wallet · now") +
-    metric("CARD OUTSTANDING", a[1], "Across cards · now") +
-    '</div><section class="filters" aria-label="Filter entries">' +
-    select("Period", "period", f.period, [
-      ["", "All months"],
-      [NOV, "November 2026"],
-      [OCT, "October 2026"],
-    ]) +
-    select("Category", "cat", f.cat, [
-      ["", "All categories"],
-      ...cats.map((c) => [c, c]),
-    ]) +
-    select("Account", "acct", f.acct, [
-      ["", "All accounts"],
-      ...accounts.map((c) => [c, c]),
-    ]) +
-    '<label class="field grow">Search<input data-filter="q" value="' +
-    esc(f.q) +
-    '" placeholder="Merchant or tag"></label>' +
-    b("Clear", "clear", "", "ghost") +
-    '</section><div class="dashboard-grid">' +
-    companion() +
-    entries +
-    '</div><section class="sheet"><h2>Accounts</h2>' +
-    accounts
-      .map(
-        (n, i) =>
-          '<div class="statline"><span>' +
-          n +
-          (i === 1 ? " · outstanding" : "") +
-          "</span><strong>" +
-          money(a[i]) +
-          "</strong></div>",
-      )
-      .join("") +
-    "</section>"
   );
 }
 function aggregates(rs, key) {
@@ -616,6 +601,11 @@ function intent(question, grouping = "spending") {
     .replace(/[?!.,]+$/g, "")
     .trim();
   const basic = [
+    [
+      /^(?:(?:what(?: is|'s) (?:the )?difference between|explain|compare) (?:gross (?:salary|pay)|gross) (?:and|vs\.?|versus|with) (?:take[- ]home|net)(?: (?:salary|pay))?|(?:gross (?:salary|pay)|gross) (?:vs\.?|versus) (?:take[- ]home|net)(?: (?:salary|pay))?|what(?: is|'s) (?:gross (?:pay|salary)|take[- ]home (?:pay|salary)))$/,
+      "Gross pay and take-home pay",
+      "Gross pay is pay before deductions. Take-home (net) pay is what remains after deductions such as tax or employee contributions. A salary credit records money received; by itself it does not tell you gross pay or the deductions.",
+    ],
     [
       /^(?:what is|what's|explain) (?:a |an )?(?:credit )?card (?:bill )?(?:payment|payments)$/,
       "Card payments",
@@ -655,6 +645,7 @@ function intent(question, grouping = "spending") {
       ["cat", cats[1], /\bgrocer(?:y|ies)\b/g],
       ["cat", cats[2], /\btransport\b/g],
       ["cat", cats[3], /\bshopping\b/g],
+      ["cat", "Other income", /\bother(?= income\b)/g],
       ["cat", cats[4], /\bother\b/g],
       ...accounts.map((a) => [
         "acct",
@@ -674,12 +665,24 @@ function intent(question, grouping = "spending") {
   }
   q = q
     .replace(
-      /\b(?:in|on|for|from|using|with|during|by|at|of)\s+(?:the\s+)?scope\b/g,
+      /\b(?:in|on|for|from|using|with|during|by|at|of)\s+(?:(?:the|my)\s+)?scope\b/g,
       " scope ",
     )
     .replace(/\bscope\b/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+  if (
+    /^(?:(?:show(?: me)?|summarize|total)(?: my| the)?(?: recorded| confirmed)? salary(?: (?:credits?|received|income))?|how much (?:salary|salary income) (?:did i (?:receive|get)|was (?:received|credited))|(?:how much was|what is|what's|what was) my (?:recorded |confirmed )?salary(?: (?:income|credit))?|what salary (?:did i receive|was credited)|my (?:recorded |confirmed )?salary)$/.test(
+      q,
+    )
+  )
+    return { kind: "salary", overrides };
+  if (
+    /^(?:(?:show(?: me)?|summarize|total)(?: my| the)?(?: recorded| confirmed)? income|how much (?:income did i receive|did i receive in income)|what(?: is|'s| was) my (?:recorded |confirmed )?income)$/.test(
+      q,
+    )
+  )
+    return { kind: "income", overrides };
   if (
     /^(?:which merchants|show (?:my |the )?merchants|where did i shop|(?:show (?:my )?spending |spending |breakdown )?by merchant)$/.test(
       q,
@@ -695,18 +698,54 @@ function intent(question, grouping = "spending") {
   if (
     /^(?:(?:show |summarize )?(?:my |the |total )?(?:spend|spending|expenses|spending breakdown)|how much (?:did i spend|have i spent|was spent)|where did my money go|(?:spending |expense )?breakdown|how much was my spending|what did i spend)$/.test(
       q,
-    ) ||
-    (Object.keys(overrides).length && q === "what about")
+    )
   )
+    return {
+      kind: grouping === "merchants" ? grouping : "spending",
+      overrides,
+    };
+  if (Object.keys(overrides).length && q === "what about")
     return { kind: grouping, overrides };
   return { kind: "unsupported" };
 }
 function analyzeIntent(i, scope, apply = true) {
   if (i.kind === "education")
     return { education: true, title: i.title, note: i.note };
-  if (!["spending", "merchants", "compare"].includes(i.kind))
+  if (
+    !["spending", "merchants", "compare", "income", "salary"].includes(i.kind)
+  )
     return { unsupported: true, note: i.note };
   const f = { ...scope, ...(apply ? i.overrides : {}) };
+  if (i.kind === "salary" || i.kind === "income") {
+    const salary = i.kind === "salary",
+      rows = matches(f).filter(
+        (e) => e.kind === "income" && (!salary || e.cat === "Salary"),
+      ),
+      type = salary ? "salary" : "income";
+    return {
+      scope: f,
+      grouping: i.kind,
+      title:
+        money(incomeTotal(rows)) +
+        " recorded " +
+        type +
+        (f.period ? " in " + month(f.period) : " across all months"),
+      note:
+        "Confirmed " +
+        type +
+        " receipts only, grouped by source. These entries show money received, not expected or gross pay.",
+      bars: aggregates(
+        rows.map((e) => ({
+          payer: incomeCats.includes(e.merchant)
+            ? "Source not named"
+            : e.merchant,
+          amount: e.amount,
+        })),
+        "payer",
+      ),
+      ids: rows.map((e) => e.id),
+    };
+  }
   if (i.kind === "compare") {
     const curr = matches({ ...f, period: NOV }).filter(
         (e) => e.kind === "expense",
@@ -749,7 +788,7 @@ function answer(a) {
       '<div class="card small"><h3>Outside this preview</h3><p>' +
       esc(
         a?.note ||
-          "I can’t answer that from these entries. I can show confirmed spending by category or merchant, compare November and October, or explain a budget or card payment.",
+          "I can’t answer that from these entries. Try asking about confirmed spending or salary received, or ask “What is gross pay?” for a general explanation.",
       ) +
       "</p></div>"
     );
@@ -799,7 +838,13 @@ function answer(a) {
             .filter(Boolean),
         ) +
         "</details>"
-      : '<p class="empty">No confirmed expenses match.</p>') +
+      : '<p class="empty">No confirmed ' +
+        (a.grouping === "salary"
+          ? "salary receipts"
+          : a.grouping === "income"
+            ? "income receipts"
+            : "expenses") +
+        " match.</p>") +
     "</div>"
   );
 }
@@ -844,11 +889,16 @@ function askInline(q) {
     inline.pending = {
       q,
       title: "What would you like to understand?",
-      choices: [
-        ["Spending in this view", "Show my spending"],
-        ["Change from October", "Compare both months"],
-        ["What is a budget?", "What is a budget?"],
-      ],
+      choices: incomeCats.includes(f.cat)
+        ? [
+            ["Income in this view", questionForView(f)],
+            ["What is take-home pay?", "What is take-home pay?"],
+          ]
+        : [
+            ["Spending in this view", "Show my spending"],
+            ["Change from October", "Compare both months"],
+            ["What is a budget?", "What is a budget?"],
+          ],
     };
     showInline("Choose which question you meant.");
     return;
@@ -908,6 +958,13 @@ function saveInline() {
 function active() {
   return state.threads.find((t) => t.id === state.active);
 }
+function questionForView(f) {
+  return f.cat === "Salary"
+    ? "Show my recorded salary"
+    : f.cat === "Other income"
+      ? "Show my income"
+      : "Show my spending";
+}
 function startExplore(f) {
   const t = {
     id: uid(),
@@ -918,7 +975,7 @@ function startExplore(f) {
   };
   state.threads.unshift(t);
   state.active = t.id;
-  ask(t, "Show my spending");
+  ask(t, questionForView(f));
   state.view = "explore";
   save();
   render(true);
@@ -967,7 +1024,10 @@ function explore() {
           )
           .join("") +
         '<div class="examples">' +
-        ["Which merchants?", "What about October?", "Compare both months"]
+        (["salary", "income"].includes(lastGrouping(t.turns))
+          ? ["What about October?", "What is take-home pay?"]
+          : ["Which merchants?", "What about October?", "Compare both months"]
+        )
           .map((q) => b(q, "follow", q, "chip"))
           .join("") +
         "</div>" +
@@ -987,6 +1047,8 @@ function render(top = false) {
   if (oldComposer) unsentNote = oldComposer.value;
   for (const el of document.querySelectorAll("[data-view]")) {
     if (el.dataset.view === state.view) el.setAttribute("aria-current", "page");
+    else if (state.view === "explore" && el.dataset.view === "dashboard")
+      el.setAttribute("aria-current", "location");
     else el.removeAttribute("aria-current");
   }
   $("#crumb").textContent =
@@ -1011,7 +1073,141 @@ function render(top = false) {
 document
   .querySelectorAll("[data-icon]")
   .forEach((e) => (e.innerHTML = icon(e.dataset.icon)));
+function validPilotDate(value) {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
+    value < "2026-10-01" ||
+    value > TODAY
+  )
+    return false;
+  const d = new Date(value + "T12:00:00Z");
+  return (
+    Number.isFinite(d.valueOf()) && d.toISOString().startsWith(value + "T")
+  );
+}
+// Deliberately a tiny, closed grammar for offline examples, not a statement parser.
+// An account is a destination only when explicitly named as one. Keep unknown
+// qualifiers in the text so that the final anchored templates can reject them.
+function incomeDraft(text) {
+  if (
+    /\b(?:expect(?:ed|ing)?|will|soon|due|pending|advance|projected|scheduled|tomorrow|next|later|might|may|failed|rejected|reversed|if|when|not|never|less|minus|deduct\w*|gross|before|refund\w*|reimburs\w*|transfer\w*|withdr\w*|split|settle\w*|repa\w*|loan|borrow\w*|lent|owe\w*|spent|sent|paid|paying|debited|payable|bill|and|or|but|also|except)\b|[?;→]|->/i.test(
+      text,
+    )
+  )
+    return null;
+  let raw = text.trim().replace(/[.!]$/, ""),
+    date = TODAY,
+    account = "";
+  const tagSuffix = /(?:\s+#[\p{L}\p{N}_-]{1,25})+$/u.exec(raw);
+  const explicitTags = tagSuffix ? tagSuffix[0].trim().split(/\s+/) : [];
+  if (tagSuffix) raw = raw.slice(0, tagSuffix.index);
+  const dates = [
+    ...raw.matchAll(
+      /\b(?:on\s+)?(today|yesterday|\d{4}-\d{2}-\d{2}|\d{1,2}\s+(?:oct(?:ober)?|nov(?:ember)?)(?:\s+2026)?)\b/gi,
+    ),
+  ];
+  if (dates.length > 1) return null;
+  if (dates.length) {
+    const d = dates[0][1].toLowerCase();
+    const human = /^(\d{1,2})\s+(oct|nov)/.exec(d);
+    date =
+      d === "today"
+        ? TODAY
+        : d === "yesterday"
+          ? "2026-11-29"
+          : human
+            ? (human[2] === "oct" ? OCT : NOV) + "-" + human[1].padStart(2, "0")
+            : d;
+    if (!validPilotDate(date)) return null;
+    raw = raw.replace(dates[0][0], " ");
+  }
+  const dest =
+    /\b(?:to|in|into)\s+(?:my\s+)?(Everyday bank|Coral card|Cash|Pocket wallet)\b/i.exec(
+      raw,
+    );
+  if (dest) {
+    account = receivingAccounts.find(
+      (a) => a.toLowerCase() === dest[1].toLowerCase(),
+    );
+    if (!account) return null;
+    raw = raw.replace(dest[0], " ");
+  }
+  if (
+    /\b(?:bank|banks|account|accounts|card|cash|wallet|savings|upi|self)\b/i.test(
+      raw,
+    )
+  )
+    return null;
+  const numbers = [
+    ...raw.matchAll(
+      /(?:₹\s*|\brs\.?\s*|\binr\s*)?(\d[\d,]*(?:\.\d{1,2})?)\s*(k\b)?/gi,
+    ),
+  ];
+  if (numbers.length !== 1) return null;
+  const [number] = numbers,
+    amount = cashval(number[1]) * (number[2] ? 1000 : 1);
+  if (
+    !amount ||
+    amount > 9999999999 ||
+    (number[1].includes(",") &&
+      !/^(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.\d{1,2})?$/.test(
+        number[1],
+      ))
+  )
+    return null;
+  raw = raw.replace(number[0], " @ ").replace(/\s+/g, " ").trim();
+  let payer = "";
+  const from =
+    /\bfrom\s+([\p{L}][\p{L}.' -]{0,58}?)(?=\s+(?:(?:was\s+)?credited|received|@)|$)/iu.exec(
+      raw,
+    );
+  if (from) {
+    payer = from[1].trim();
+    if (
+      /\b(?:from|to|into|for|plus|less|in|via|with|about|without|spent|credited|received|yesterday|october|november)\b/i.test(
+        payer,
+      )
+    )
+      return null;
+    raw = raw.replace(from[0], " ");
+  }
+  const salary = /\bsalary\b/i.test(raw),
+    freelance = /\bfreelance income\b/i.test(raw);
+  raw = raw
+    .toLowerCase()
+    .replace(
+      /\b(?:my )?(?:salary(?: income)?|(?:other |freelance )?income)\b/g,
+      "receipt",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+  if (
+    !/^(?:(?:i )?(?:received|got) (?:receipt (?:of )?@|@ (?:as )?receipt)|receipt (?:of )?@ (?:was )?(?:credited|received)|receipt (?:was )?(?:credited|received) (?:for |of )?@|@ (?:as )?receipt (?:was )?(?:credited|received)|@ (?:was )?credited (?:as )?receipt|credited (?:receipt (?:of )?@|@ (?:as )?receipt))$/.test(
+      raw,
+    )
+  )
+    return null;
+  const cat = salary ? "Salary" : "Other income";
+  return {
+    id: uid(),
+    kind: "income",
+    date,
+    amount,
+    cat,
+    account,
+    merchant: payer || cat,
+    tags: tagify(
+      [
+        ...(salary ? ["payroll"] : freelance ? ["freelance"] : []),
+        ...explicitTags,
+      ].join(","),
+    ),
+    source: "Chat note",
+  };
+}
 function draftFrom(text) {
+  if (/\b(?:salary|income)\b/i.test(text)) return incomeDraft(text);
   if (
     /\b(transfer|refund|income|salary|owed|split|bill|payment|payments|to|repaid|repay|repayment|settle|settled|settlement|balance|emi|loan|borrowed|lent|received|withdrawal|deposit|last week|days? ago|monday|tuesday|wednesday|thursday|friday|saturday|sunday|october|november)\b|(?:\d[/\-]\d)|->|→/i.test(
       text,
@@ -1083,7 +1279,7 @@ function moneyTurn(q) {
   if (!q) return;
   const m = { id: uid(), text: q, day: TODAY };
   if (
-    /^(what|where|which|how|show|compare|breakdown|total|summar|by category|by merchant)/i.test(
+    /^(what|where|which|how|show|explain|compare|gross (?:pay|salary|vs)|breakdown|total|summar|by category|by merchant)/i.test(
       q,
     ) ||
     q.endsWith("?")
@@ -1104,7 +1300,7 @@ function moneyTurn(q) {
     } else {
       m.status = "note";
       m.note =
-        "I couldn’t safely turn that into a purchase in this preview. Try “275 Zepto” or “85 bhel from Cash”. Transfers, splits and bill payments are not interpreted here. Nothing was saved to the ledger.";
+        "I couldn’t safely identify one purchase or income receipt. Try “275 Zepto” or “Salary 25k credited to Everyday bank”. Expected pay, transfers, refunds, splits and bill payments aren’t recorded as income. Nothing was saved to the ledger.";
     }
   }
   state.chat.push(m);
@@ -1113,7 +1309,9 @@ function moneyTurn(q) {
   bottom();
   announce(
     m.status === "draft"
-      ? "Draft ready. Choose an account and confirm."
+      ? m.draft.account
+        ? "Draft ready. Review and confirm."
+        : "Draft ready. Choose an account and confirm."
       : "Reply added.",
   );
 }
@@ -1213,7 +1411,8 @@ function field(title, name, val, type = "text", extra = "") {
 }
 function edit(m) {
   const e = m.draft,
-    s = e.kind === "snapshot";
+    s = e.kind === "snapshot",
+    income = e.kind === "income";
   dlg(
     s ? "Review card balance" : "Edit draft",
     '<form id="edit-form" data-id="' +
@@ -1222,7 +1421,7 @@ function edit(m) {
       (s
         ? ""
         : field(
-            "Merchant or description",
+            income ? "Income source or description" : "Merchant or description",
             "merchant",
             e.merchant,
             "text",
@@ -1238,20 +1437,22 @@ function edit(m) {
       (s
         ? '<p class="hint">This updates the Coral card balance as of 30 Nov. It is not spending.</p>'
         : field(
-            "Purchase date",
+            income ? "Received on" : "Purchase date",
             "date",
             e.date,
             "date",
             'max="' + TODAY + '" min="2026-10-01"',
           ) +
-          '<label class="field">Payment account<select name="acct">' +
+          '<label class="field">' +
+          (income ? "Receiving account" : "Payment account") +
+          '<select name="acct">' +
           opts(
-            [["", "Choose account"], ...accounts.map((x) => [x, x])],
+            [["", "Choose account"], ...accountsFor(e).map((x) => [x, x])],
             e.account,
           ) +
           '</select></label><label class="field">Category<select name="cat">' +
           opts(
-            cats.map((c) => [c, c]),
+            (income ? incomeCats : cats).map((c) => [c, c]),
             e.cat,
           ) +
           '</select></label><label class="field wide">Tags, separated by commas<input name="tags" maxlength="140" value="' +
@@ -1268,13 +1469,29 @@ function detail(id) {
   dlg(
     "Entry details",
     '<div class="big">' +
+      (e.kind === "income" ? "+" : "") +
       money(e.amount) +
       "</div><h3>" +
       esc(e.merchant) +
       '</h3><hr class="rule">' +
       [
-        ["Type", e.kind === "snapshot" ? "Balance observation" : "Expense"],
-        ["Account", e.account],
+        [
+          "Type",
+          e.kind === "snapshot"
+            ? "Balance observation"
+            : e.kind === "income"
+              ? "Income"
+              : "Expense",
+        ],
+        ...(e.kind === "income"
+          ? [
+              [
+                "Income source",
+                incomeCats.includes(e.merchant) ? "Not specified" : e.merchant,
+              ],
+            ]
+          : []),
+        [e.kind === "income" ? "Receiving account" : "Account", e.account],
         ["Date", day(e.date) + " 2026"],
         ["Category", e.cat || "Not spending"],
         ["Source", e.source],
@@ -1296,7 +1513,21 @@ function detail(id) {
   );
 }
 function confirmDraft(m) {
-  if (!m || m.status !== "draft" || !accounts.includes(m.draft.account)) return;
+  if (
+    !m ||
+    m.status !== "draft" ||
+    !accountsFor(m.draft).includes(m.draft.account)
+  )
+    return;
+  if (
+    m.draft.kind === "income" &&
+    (!incomeCats.includes(m.draft.cat) ||
+      !Number.isSafeInteger(m.draft.amount) ||
+      m.draft.amount <= 0 ||
+      m.draft.amount > 9999999999 ||
+      !validPilotDate(m.draft.date))
+  )
+    return;
   const e = { ...m.draft, tags: [...m.draft.tags] };
   if (state.entries.some((x) => x.id === e.id)) return;
   if (e.kind === "snapshot") e.delta = e.amount - funds()[1];
@@ -1332,6 +1563,15 @@ document.addEventListener("click", (ev) => {
     val = el.dataset.val;
   const m = state.chat.find((x) => x.id === val);
   if (act === "go") view(val);
+  if (act === "toggle-filters") {
+    filtersExpanded = !filtersExpanded;
+    render();
+    document
+      .querySelector('[data-act="toggle-filters"]')
+      .focus({ preventScroll: true });
+  }
+  if (act === "chart-detail" || act === "merchant-detail")
+    openChartRows(act, val);
   if (act === "example") moneyTurn(val);
   if (act === "samples") samples();
   if (act === "sample") attachment(val);
@@ -1340,7 +1580,7 @@ document.addEventListener("click", (ev) => {
   if (act === "pick") {
     const [id, a] = val.split("|"),
       d = state.chat.find((m) => m.id === id);
-    if (d?.status === "draft" && accounts.includes(a)) {
+    if (d?.status === "draft" && accountsFor(d.draft).includes(a)) {
       d.draft.account = a;
       save();
       render();
@@ -1363,9 +1603,12 @@ document.addEventListener("click", (ev) => {
   }
   if (act === "clear") {
     resetInline();
-    state.filters = { period: "", cat: "", acct: "", q: "" };
+    state.filters = { ...baseFilter(), period: state.filters.period };
     save();
     render();
+    document
+      .querySelector('[data-act="toggle-filters"]')
+      ?.focus({ preventScroll: true });
   }
   if (act === "inlineAsk") askInline(val);
   if (act === "inlineChoice") chooseInline(Number(val));
@@ -1433,7 +1676,18 @@ document.addEventListener("submit", (ev) => {
       const merchant = fd.get("merchant").trim();
       if (!merchant) {
         form.querySelector(".form-error").textContent =
-          "Give this purchase a short name.";
+          e.kind === "income"
+            ? "Give this income receipt a short name."
+            : "Give this purchase a short name.";
+        return;
+      }
+      if (
+        !validPilotDate(fd.get("date")) ||
+        (fd.get("acct") && !accountsFor(e).includes(fd.get("acct"))) ||
+        !(e.kind === "income" ? incomeCats : cats).includes(fd.get("cat"))
+      ) {
+        form.querySelector(".form-error").textContent =
+          "Check your date, category and account.";
         return;
       }
       e.merchant = merchant;
