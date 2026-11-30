@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, LogOut, RefreshCw } from 'lucide-react'
 import { Shell } from './components/Shell'
 import { demoDashboard, demoTransactions } from './data/demo'
@@ -18,6 +18,7 @@ import { SettingsPage } from './pages/SettingsPage'
 import type { AccountSetupInput, CaptureCategory, Dashboard, EntityId, LedgerAccount, Transaction, TransactionDraft, UserProfile } from './types'
 
 const SETUP_KEY = 'artha.setup.complete'
+const MoneyChat = lazy(() => import('./pages/MoneyChatPage').then(m => ({ default: m.MoneyChatPage })))
 const PROFILE_KEY = 'artha.profile'
 const defaultProfile: UserProfile = { displayName: 'You', householdName: 'My household', members: [], isDemo: false }
 const emptyDashboard: Dashboard = {
@@ -185,8 +186,8 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
     }
   }, [profileKey])
 
-  const refreshLedger = useCallback(async () => {
-    setLoadingLedger(true)
+  const refreshLedger = useCallback(async (quiet = false) => {
+    if (!quiet) setLoadingLedger(true)
     setLedgerIssue(null)
     try {
       const [dashboardResponse, transactionsResponse, captureContext] = await Promise.all([getDashboard(), getTransactions(), getCaptureContext()])
@@ -271,12 +272,16 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
 
   if (checkingSetup) return <SessionLoadingPage />
   if (setupIssue) return <LedgerLoadError issue={setupIssue} onRetry={checkSetup} onSignOut={onSignOut} />
-  if (!setupComplete) return <OnboardingPage onSave={finishSetup} onExploreDemo={exploreDemo} onRestored={checkSetup} allowDemo={localDemo} />
+  if (!setupComplete) return <OnboardingPage ownerId={userKey} onSave={finishSetup} onExploreDemo={exploreDemo} onRestored={checkSetup} allowDemo={localDemo} />
   if (loadingLedger) return <SessionLoadingPage />
   if (ledgerIssue) return <LedgerLoadError issue={ledgerIssue} onRetry={refreshLedger} onSignOut={onSignOut} />
 
   const demoMode = isDemoExperience(localDemo, profile)
+  const moneyWorkspace = !localDemo && Boolean(userKey) && (path === '/money' || path === '/money/dashboard' || (path === '/' && import.meta.env.VITE_MONEY_CHAT_ENABLED === 'true'))
   let page = <HomePage dashboard={dashboard} demoMode={demoMode} profile={profile} />
+  if (moneyWorkspace) page = <Suspense fallback={<p role="status">Opening your money workspace…</p>}><MoneyChat
+    dashboard={path === '/money/dashboard'} members={profile.members} context={{ accounts: accounts.flatMap(a => a.id == null ? [] : [{...a, id:a.id}]), categories }}
+    onConfirmed={() => { void refreshLedger(true) }} /></Suspense>
   if (path === '/transactions') page = (
     <TransactionsPage
       transactions={transactions}
@@ -297,7 +302,7 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
   if (path === '/assistant') page = <AssistantPage initialHandoff={state as { initialQuestion?: string; handoffId?: string } | null} onOpenTransaction={(id) => navigate('/transactions', { selectedTransactionId: id })} />
   if (path === '/settings') page = <SettingsPage />
 
-  return <Shell userEmail={userEmail} onSignOut={onSignOut}>{page}</Shell>
+  return <Shell moneyWorkspace={moneyWorkspace} userEmail={userEmail} onSignOut={onSignOut}>{page}</Shell>
 }
 
 export function LedgerLoadError({ issue, onRetry, onSignOut }: { issue: LedgerLoadIssue; onRetry: () => Promise<void>; onSignOut?: () => Promise<void> }) {

@@ -64,9 +64,8 @@ TRANSACTION_ID = "00000000-0000-0000-0000-000000000106"
 
 
 @pytest.fixture(autouse=True)
-def approve_private_ai_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ARTHA_AI_DATA_POLICY", "private_approved")
-    monkeypatch.delenv("ARTHA_DEMO_ACCOUNT_USER_ID", raising=False)
+def use_fictional_identity_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ARTHA_DEMO_ACCOUNT_USER_ID", USER_ID)
 
 
 class FakeCaptureContextClient:
@@ -1505,7 +1504,10 @@ async def test_production_confirmation_trims_a_valid_description() -> None:
     assert fake.confirm_payload["p_merchant"] == "Family groceries"
 
 
-async def test_profile_hydrates_server_owned_household_and_participants() -> None:
+async def test_profile_hydrates_server_owned_household_and_participants(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ARTHA_DEMO_ACCOUNT_USER_ID")
     fake = FakeProductionClient()
 
     result = await profile(
@@ -1576,6 +1578,7 @@ async def test_sample_only_policy_blocks_personal_capture_before_model_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ARTHA_AI_DATA_POLICY", "sample_only")
+    monkeypatch.delenv("ARTHA_DEMO_ACCOUNT_USER_ID")
 
     def unexpected_assistant() -> None:
         raise AssertionError("personal text must not reach the configured model")
@@ -1635,6 +1638,7 @@ async def test_sample_only_policy_blocks_personal_chat_and_tag_before_model_call
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ARTHA_AI_DATA_POLICY", "sample_only")
+    monkeypatch.delenv("ARTHA_DEMO_ACCOUNT_USER_ID")
 
     def unexpected_assistant() -> None:
         raise AssertionError("personal text must not reach the configured model")

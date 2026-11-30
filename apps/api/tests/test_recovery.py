@@ -222,6 +222,51 @@ def valid_bundle() -> RecoveryBundle:
     return RecoveryBundle.model_validate(valid_bundle_payload())
 
 
+def v2_bundle_payload() -> dict[str, Any]:
+    row = {
+        "id": "00000000-0000-4000-8000-000000000091",
+        "status": "confirmed",
+        "version": 3,
+        "text": "Fictional saved purchase",
+        "draft": {"source_account_id": ACCOUNT_ID},
+        "receipt_id": EXPENSE_ID,
+        "reply": None,
+        "created_at": NOW,
+        "updated_at": NOW,
+    }
+    return {**valid_bundle_payload(), "schema_version": 2, "diary": [row]}
+
+
+def test_versioned_diary_validation_and_v1_fingerprint_compatibility() -> None:
+    assert "diary" not in valid_bundle().portable_payload()
+    payload = v2_bundle_payload()
+    bundle = RecoveryBundle.model_validate(payload)
+    assert bundle.summary()["diary"] == 1
+    assert bundle.portable_payload()["diary"][0]["receipt_id"] == EXPENSE_ID
+    for modified in (
+        {**payload, "schema_version": 1},
+        {**payload, "diary": None},
+        {**payload, "diary": payload["diary"] * 2},
+        {**payload, "diary": [{**payload["diary"][0], "receipt_id": ACCOUNT_ID}]},
+        {**payload, "diary": [{**payload["diary"][0], "status": "pending"}]},
+        {**payload, "diary": [{**payload["diary"][0], "created_at": "2027-01-01T00:00:00Z"}]},
+    ):
+        with pytest.raises(ValidationError):
+            RecoveryBundle.model_validate(modified)
+
+
+async def test_restore_v2_passes_complete_diary_to_atomic_rpc() -> None:
+    fake = FakeRecoveryClient(existing_household=False)
+    bundle = RecoveryBundle.model_validate(v2_bundle_payload())
+    result = await restore_recovery_bundle(
+        bundle, cast(SupabaseRestClient, fake), "fictional-v2-restore-key"
+    )
+    name, params = fake.rpc_calls[-1]
+    assert name == "restore_money_chat_bundle"
+    assert params and params["p_bundle"] == bundle.portable_payload()
+    assert result["sha256"] == bundle.summary()["sha256"]
+
+
 def test_bundle_summary_is_complete_and_canonical() -> None:
     first_payload = valid_bundle_payload()
     second_payload = deepcopy(first_payload)
@@ -381,9 +426,9 @@ class FakeRecoveryClient:
         self.rpc_calls.append((name, payload))
         if name == "get_current_household":
             return HOUSEHOLD_ID if self.existing_household else None
-        if name == "export_household_bundle":
-            return valid_bundle_payload()
-        if name == "restore_household_bundle":
+        if name == "export_money_chat_bundle":
+            return {**valid_bundle_payload(), "schema_version": 2, "diary": []}
+        if name in {"restore_household_bundle", "restore_money_chat_bundle"}:
             return {
                 "household_id": HOUSEHOLD_ID,
                 "restored": True,
@@ -416,10 +461,11 @@ async def test_export_requires_owner_and_validates_rpc_bundle() -> None:
         cast(SupabaseRestClient, fake), AuthContext(user_id=USER_ID)
     )
 
-    assert RecoveryBundle.model_validate(result).summary() == valid_bundle().summary()
+    assert result["schema_version"] == 2 and result["diary"] == []
+    assert RecoveryBundle.model_validate(result).summary()["diary"] == 0
     assert fake.rpc_calls == [
         ("get_current_household", None),
-        ("export_household_bundle", None),
+        ("export_money_chat_bundle", None),
     ]
 
     with pytest.raises(HTTPException) as error:

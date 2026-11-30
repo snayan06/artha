@@ -12,7 +12,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from .assistant_routes import router as assistant_router
 from .database import build_engine, create_schema, default_database_url
+from .drive_backup import router as drive_backup_router
 from .intent_routes import router as intent_router
+from .money_agent_routes import router as money_agent_router
+from .money_chat_routes import router as money_chat_router
 from .production_routes import router as production_router
 from .routes import router
 from .security import SecurityHeadersMiddleware
@@ -76,6 +79,9 @@ def create_app(database_url: str | None = None) -> FastAPI:
     app.add_middleware(SecurityHeadersMiddleware, production=is_production)
     app.include_router(intent_router)
     if is_production:
+        app.include_router(drive_backup_router)
+        app.include_router(money_chat_router)
+        app.include_router(money_agent_router)
         app.include_router(production_router)
     else:
         app.include_router(router)

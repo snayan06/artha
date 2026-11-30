@@ -1,13 +1,13 @@
 # Artha project checkpoint
 
-Updated: 30 November 2026 (product discovery; no production release)
+Updated: 30 November 2026 (fictional preview hosted; connected release awaiting hosted database acceptance)
 
 This is the first document to read when starting or resuming Artha work. It is
 the concise handoff between the user and Codex. Use the
 [sprint board](SPRINT-BOARD.md) for ordered sprint execution and
 [task list](TASKS.md) for the complete backlog.
 
-**Resume first:** Open the [Money Chat build checklist and five-minute phone test](MONEY-CHAT-BUILD.md). Test the fictional chat and dashboard **before** setting up the owner’s account. Both use the same browser-only sample ledger; saved conversations are secondary. Live sign-in, cross-device history and the model are not connected to this preview. The [cost and agent contract](artifacts/architecture/2026-11-30-money-chat-agent-contract.md) records proposed integration choices, not a deployed agent. The release status below is the last recorded production handoff, not a November service check.
+**Resume first:** [Connected release ledger and exact next steps](artifacts/qa/money-chat-2026-11-30/connected-release.md) · [five-minute phone test](MONEY-CHAT-BUILD.md). The fictional preview is on the public web origin. The connected branch is separate: don't turn on the new home or personal AI before its own acceptance. Use the production section below as historical evidence, not a claim that the new database migrations or Drive connection are live.
 
 ## How to maintain this checkpoint
 

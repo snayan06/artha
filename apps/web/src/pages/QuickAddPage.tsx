@@ -10,11 +10,12 @@ import { localDateOffset } from '../lib/date'
 import { useRouter } from '../lib/router'
 import type { CaptureCategory, CaptureChoice, CaptureClarification, CaptureContext, CaptureTransactionKind, HouseholdMember, LedgerAccount, Transaction, TransactionDraft } from '../types'
 
-export function QuickAddPage({ onConfirm, members }: { onConfirm: (draft: TransactionDraft, idempotencyKey?: string) => Promise<Transaction>; members: HouseholdMember[] }) {
+interface DiaryReview { initial: TransactionDraft; keep: (draft: TransactionDraft) => Promise<void>; close: () => void }
+export function QuickAddPage({ onConfirm, members, diaryReview }: { onConfirm: (draft: TransactionDraft, idempotencyKey?: string) => Promise<Transaction | void>; members: HouseholdMember[]; diaryReview?: DiaryReview }) {
   const { state, navigate, back } = useRouter()
-  const initialCapture = (state as { capture?: string } | null)?.capture ?? ''
+  const initialCapture = diaryReview ? diaryReview.initial.sourceText : (state as { capture?: string } | null)?.capture ?? ''
   const [capture, setCapture] = useState(initialCapture)
-  const [draft, setDraft] = useState<TransactionDraft | null>(null)
+  const [draft, setDraft] = useState<TransactionDraft | null>(diaryReview?.initial ?? null)
   const [clarification, setClarification] = useState<CaptureClarification | null>(null)
   const [parsing, setParsing] = useState(false)
   const [parseStatusIndex, setParseStatusIndex] = useState(0)
@@ -34,10 +35,12 @@ export function QuickAddPage({ onConfirm, members }: { onConfirm: (draft: Transa
 
   useEffect(() => {
     void loadContext()
+    // A diary editor is keyed by note ID. Refreshing its parent must not discard edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
-    if (initialCapture) void makeDraft(initialCapture)
+    if (initialCapture && !diaryReview) void makeDraft(initialCapture)
     // The initial route state is intentionally parsed once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -107,7 +110,7 @@ export function QuickAddPage({ onConfirm, members }: { onConfirm: (draft: Transa
         confirmationAttempt.current = { fingerprint, key: crypto.randomUUID() }
       }
       const transaction = await onConfirm(draft, confirmationAttempt.current.key)
-      setSuccess(transaction)
+      if (transaction) setSuccess(transaction)
     } catch (caught) {
       setError(userFacingFailure(caught, 'This draft was not saved. Please try again.'))
     } finally {
@@ -143,7 +146,7 @@ export function QuickAddPage({ onConfirm, members }: { onConfirm: (draft: Transa
       const loadedContext = await getCaptureContext()
       contextRef.current = loadedContext
       setContext(loadedContext)
-      setDraft((current) => current ? groundDraft(current, loadedContext) : current)
+      setDraft((current) => current ? groundDraft(current, loadedContext, !diaryReview) : current)
       setContextStatus('ready')
     } catch {
       contextRef.current = null
@@ -158,7 +161,7 @@ export function QuickAddPage({ onConfirm, members }: { onConfirm: (draft: Transa
     setDraft((current) => {
       if (!current) return current
       const loadedContext = contextRef.current
-      const source = accountForId(loadedContext, current.sourceAccountId) ?? loadedContext?.accounts[0]
+      const source = accountForId(loadedContext, current.sourceAccountId) ?? (diaryReview ? undefined : loadedContext?.accounts[0])
       if (kind === 'transfer') {
         return {
           ...current,
@@ -199,6 +202,10 @@ export function QuickAddPage({ onConfirm, members }: { onConfirm: (draft: Transa
   }
 
   function leaveDraft() {
+    if (diaryReview) {
+      if (!saving && (!draft || JSON.stringify(diaryReview.initial) === JSON.stringify(draft) || window.confirm('Leave without keeping these field edits? Your original chat note stays saved.'))) diaryReview.close()
+      return
+    }
     if ((capture.trim() || draft) && !window.confirm('Discard this unsaved transaction draft?')) return
     back()
   }
@@ -264,7 +271,7 @@ export function QuickAddPage({ onConfirm, members }: { onConfirm: (draft: Transa
   return (
     <div className="mx-auto max-w-2xl">
       <button onClick={leaveDraft} className="mb-5 inline-flex min-h-11 items-center gap-2 rounded-xl py-2 pr-3 text-sm font-semibold text-[#66736d] tone-muted transition hover:text-moss-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-moss-400"><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back</button>
-      <div className="mb-6">
+      {diaryReview ? <div className="mb-5"><h1 className="text-3xl font-semibold tracking-tight">Review this note</h1><p className="mt-2 break-words text-sm tone-muted">{initialCapture}</p></div> : <><div className="mb-6">
         <div className="flex items-center gap-2 text-sm font-semibold text-moss-700"><Sparkles className="h-4 w-4" aria-hidden="true" /> Quick add</div>
         <h1 className="font-display mt-2 text-balance text-3xl font-bold tracking-[-0.05em] sm:text-4xl">What would you like to do?</h1>
         <p className="mt-2 text-sm text-[#718078] tone-muted">Add a transaction or ask Artha about your ledger. Write naturally.</p>
@@ -293,7 +300,7 @@ export function QuickAddPage({ onConfirm, members }: { onConfirm: (draft: Transa
             </div>
           </div>
         )}
-      </Card>
+      </Card></>}
 
       {parsing && <p role="status" aria-live="polite" className="mt-4 rounded-2xl border border-moss-200 bg-moss-50 px-4 py-3 text-sm text-moss-900 dark:border-night-border dark:bg-night-raised dark:text-night-ink">✨ {parseStatuses[parseStatusIndex]}</p>}
 
@@ -377,9 +384,10 @@ export function QuickAddPage({ onConfirm, members }: { onConfirm: (draft: Transa
             </div>}
 
             <div className="border-t border-line bg-[#fbfcfa] p-5 dark:bg-night-raised">
-              <div className="mb-4 flex items-start gap-2 text-xs text-[#6f7b75] tone-muted"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-moss-700" aria-hidden="true" /><p><strong className="text-ink">Nothing has been saved yet.</strong> Confirm only after these details look right.{usedFallback && ' Parsed safely on this device while the API is unavailable.'}</p></div>
+              <div className="mb-4 flex items-start gap-2 text-xs text-[#6f7b75] tone-muted"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-moss-700" aria-hidden="true" /><p><strong className="text-ink">{diaryReview ? 'Your note is saved. No transaction yet.' : 'Nothing has been saved yet.'}</strong> Confirm only after these details look right.{usedFallback && ' Parsed safely on this device while the API is unavailable.'}</p></div>
               {confirmationBlocker && <p role="status" aria-live="polite" className="mb-3 text-xs text-amber-800">{confirmationBlocker}</p>}
               <Button onClick={() => void confirm()} loading={saving} disabled={confirmationDisabled} className="w-full" icon={<Check className="h-4 w-4" aria-hidden="true" />}>Confirm and add transaction</Button>
+              {diaryReview && <Button variant="ghost" className="mt-2 w-full" disabled={saving} onClick={async () => { setSaving(true); setError(''); try { await diaryReview.keep(draft) } catch (caught) { setError(userFacingFailure(caught, 'Draft changes could not be kept. Try again.')) } finally { setSaving(false) } }}>Keep draft for later</Button>}
             </div>
           </Card>
           {draft.confidence === 'review' && <div className="mt-3 flex items-start gap-2 text-xs text-amber-800"><Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><div><p>One or more fields need review. Please check them carefully.</p>{draft.warnings && draft.warnings.length > 0 && <ul className="mt-1 list-disc pl-4">{draft.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}</div></div>}
@@ -428,10 +436,10 @@ function sameEntityId(left: TransactionDraft['sourceAccountId'], right: Transact
   return left !== undefined && right !== undefined && String(left) === String(right)
 }
 
-function groundDraft(draft: TransactionDraft, context: CaptureContext | null): TransactionDraft {
+function groundDraft(draft: TransactionDraft, context: CaptureContext | null, fallback = true): TransactionDraft {
   if (!context) return draft
   const source = accountForId(context, draft.sourceAccountId)
-    ?? (draft.sourceAccountId === undefined ? context.accounts[0] : undefined)
+    ?? (fallback && draft.sourceAccountId === undefined ? context.accounts[0] : undefined)
   const destination = accountForId(context, draft.destinationAccountId)
   if (draft.kind === 'transfer') {
     return {
@@ -444,7 +452,7 @@ function groundDraft(draft: TransactionDraft, context: CaptureContext | null): T
     }
   }
   const category = matchingCategory(categoriesForKind(context, draft.kind), draft.category)
-    ?? (!draft.category ? categoriesForKind(context, draft.kind)[0] : undefined)
+    ?? (fallback && !draft.category ? categoriesForKind(context, draft.kind)[0] : undefined)
   return {
     ...draft,
     account: source?.name ?? draft.account,

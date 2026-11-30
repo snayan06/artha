@@ -32,7 +32,6 @@ class AiAccessPolicy:
         )
 
     def can_send_financial_text(self, user_id: str) -> bool:
-        return (
-            self.data_policy is AiDataPolicy.PRIVATE_APPROVED
-            or self.is_demo(user_id)
-        )
+        # Legacy Gemini endpoints operate only on the designated fictional account.
+        # Never reinterpret a historical global flag as individual private-data consent.
+        return self.is_demo(user_id)

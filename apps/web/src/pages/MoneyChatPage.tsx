@@ -1,0 +1,211 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Archive, ArrowUp, BookOpen, Check, MessageCircle, RefreshCw } from 'lucide-react'
+import { Button } from '../components/ui'
+import { ApiError } from '../lib/api'
+import { AppLink, useRouter } from '../lib/router'
+import { formatMoney } from '../lib/money'
+import { addDiary, confirmDiary, getDiary, getMoneyAgentStatus, indiaDate, isAnswer, listDiary, patchDiary, runMoneyAgent } from '../lib/moneyChat'
+import type { AgentDraft, AnswerCard, DiaryRow, DiaryView, Scope } from '../lib/moneyChat'
+import type { CaptureContext, HouseholdMember, TransactionDraft } from '../types'
+import { QuickAddPage } from './QuickAddPage'
+import { MoneyDashboard } from './MoneyDashboard'
+import './moneyWorkspace.css'
+
+type Props = { dashboard?: boolean; context: CaptureContext; members: HouseholdMember[]; onConfirmed: () => void }
+const stamp = (value: string) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(value))
+const initialScope = () => ({ month: indiaDate().slice(0, 7) })
+const merged = (rows: DiaryRow[], next: DiaryRow) => [next, ...rows.filter(r => r.id !== next.id)].sort((a,b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
+const emptyDraft = (row: DiaryRow): TransactionDraft => ({ kind: 'debit', sourceText: row.text, amountPaise: 0, occurredAt: indiaDate(), account: '', category: '', merchant: '', note: '', confidence: 'review', memberSplits: [] })
+
+// Restore only the editor fields that we produced; saved JSON is data, never UI/code.
+function resumeDraft(row: DiaryRow): TransactionDraft {
+  const blank = emptyDraft(row), d = row.draft
+  if (!d || typeof d !== 'object' || !('format' in d) || d.format !== 'review-v1' || !('value' in d) || !d.value || typeof d.value !== 'object') return blank
+  const v = d.value as Partial<TransactionDraft>
+  if (!['debit','credit','transfer'].includes(v.kind ?? '') || typeof v.merchant !== 'string' || !Number.isSafeInteger(v.amountPaise) ||
+      typeof v.category !== 'string' || typeof v.occurredAt !== 'string' || typeof v.account !== 'string') return blank
+  return { ...blank, kind: v.kind!, amountPaise: v.amountPaise!, merchant: v.merchant, category: v.category, occurredAt: v.occurredAt,
+    account: v.account, sourceAccountId: typeof v.sourceAccountId === 'string' ? v.sourceAccountId : undefined,
+    destinationAccountId: typeof v.destinationAccountId === 'string' ? v.destinationAccountId : undefined,
+    destinationAccount: typeof v.destinationAccount === 'string' ? v.destinationAccount : undefined,
+    platform: typeof v.platform === 'string' ? v.platform : undefined, subcategory: typeof v.subcategory === 'string' ? v.subcategory : undefined,
+    note: typeof v.note === 'string' ? v.note : '', memberSplits: (Array.isArray(v.memberSplits) ? v.memberSplits : []).filter(s => s && typeof s.memberId === 'string' && typeof s.memberName === 'string' && Number.isSafeInteger(s.amountPaise)),
+    tags: (Array.isArray(v.tags) ? v.tags : []).filter(t => t && typeof t.name === 'string' && typeof t.normalizedName === 'string' && typeof t.selected === 'boolean') }
+}
+function suggestedDraft(row: DiaryRow, result: AgentDraft, ctx: CaptureContext): TransactionDraft {
+  const d = result.draft, from = ctx.accounts.find(a => a.id === d.account_id), to = ctx.accounts.find(a => a.id === d.to_account_id)
+  return { ...emptyDraft(row), kind: d.kind === 'expense' ? 'debit' : d.kind === 'income' ? 'credit' : 'transfer',
+    amountPaise: d.amount_paise, merchant: d.description, occurredAt: d.occurred_on, account: from?.name ?? '',
+    sourceAccountId: from?.id, destinationAccountId: to?.id, destinationAccount: to?.name,
+    category: d.kind === 'transfer' ? 'Transfer' : ctx.categories.find(c => c.name.toLowerCase() === d.category?.toLowerCase())?.name ?? '',
+    tags: [...new Set((d.tags ?? []).map(t => t.toLocaleLowerCase().trim()).filter(Boolean))].map(name => ({ name, normalizedName: name, source: 'model_suggested', reviewStatus: 'needs_review', selected: true, confidence: .5 })) }
+}
+
+export function Answer({ card, open }: { card: AnswerCard; open: (id: string) => void }) {
+  return <div className="money-answer">
+    <h3>{card.title}</h3><p>{card.text}</p>
+    {typeof card.amount_paise === 'number' && <strong className="money-total">{formatMoney(card.amount_paise)}</strong>}
+    {card.rows.length > 0 && <details><summary>Supporting entries ({card.rows.length}{(card.source_count ?? 0) > card.rows.length ? ' of ' + card.source_count : ''})</summary>
+      {card.rows.map((r, i) => <button className="money-source" key={r.id + i} onClick={() => open(r.id)}><span>{r.label}</span><strong>{formatMoney(r.amount_paise)}</strong></button>)}
+    </details>}
+  </div>
+}
+
+export function MoneyChatPage({ dashboard = false, context, members, onConfirmed }: Props) {
+  const { navigate } = useRouter(), openReceipt = (id: string) => navigate('/transactions', { selectedTransactionId: id })
+  const [view, setView] = useState<DiaryView>('recent'), [query, setQuery] = useState(''), [typedQuery, setTypedQuery] = useState('')
+  const [rows, setRows] = useState<DiaryRow[]>([]), [more, setMore] = useState(false), [loading, setLoading] = useState(true)
+  const [text, setText] = useState(''), [posting, setPosting] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
+  const [scope, setScope] = useState<Scope>(initialScope), [inlineAnswer, setInlineAnswer] = useState<AnswerCard | null>(null)
+  const [clarification, setClarification] = useState(''), input = useRef<HTMLInputElement>(null), inlineQuestion = useRef('')
+  const [provider, setProvider] = useState(false), [consent, setConsent] = useState(false)
+  const [work, setWork] = useState<Record<string,string>>({}), controllers = useRef(new Map<string,AbortController>())
+  const [editing, setEditing] = useState<{row: DiaryRow; draft: TransactionDraft} | null>(null)
+  const [epoch, setEpoch] = useState(0), [changedLedger, setChangedLedger] = useState(0)
+  const gen = useRef(0), live = useRef(true), postingLock = useRef(false), sendAttempt = useRef<{id:string;text:string}|null>(null)
+  const activeView = useRef(view), activeQuery = useRef(query), scopeRef = useRef(scope)
+  useEffect(() => { activeView.current = view; activeQuery.current = query; scopeRef.current = scope }, [view, query, scope])
+  useEffect(() => {
+    live.current = true
+    const activeControllers = controllers.current
+    void getMoneyAgentStatus().then(s => { if (live.current) setProvider(s.configured) }).catch(() => undefined)
+    return () => { live.current = false; activeControllers.forEach(c => c.abort()); activeControllers.clear() }
+  }, [])
+  const reload = useCallback(() => setEpoch(n => n + 1), [])
+  useEffect(() => {
+    function resume() { if (!document.hidden) reload() }
+    document.addEventListener('visibilitychange', resume)
+    return () => document.removeEventListener('visibilitychange', resume)
+  }, [reload])
+  useEffect(() => {
+    const key = ++gen.current
+    setLoading(true); setRows([]); setMore(false)
+    void listDiary(view, query).then(p => { if (gen.current === key) { setRows(p.items); setMore(p.has_more) } })
+      .catch(() => { if (gen.current === key) setError('Your chat could not be loaded. No sample history is shown.') })
+      .finally(() => { if (gen.current === key) setLoading(false) })
+    return () => { gen.current = key + 1 }
+  }, [view, query, epoch])
+  function update(row: DiaryRow) {
+    if (!live.current) return
+    setRows(current => current.some(r => r.id === row.id) || (activeView.current === 'recent' && !activeQuery.current)
+      ? merged(current, row) : current)
+  }
+  async function moreRows() {
+    const key = gen.current
+    setLoading(true)
+    try {
+      const page = await listDiary(view, query, rows.at(-1))
+      if (gen.current === key) { setRows(current => page.items.reduce(merged, current)); setMore(page.has_more) }
+    } catch { if (gen.current === key) setError('Could not load older notes. Please retry.') }
+    finally { if (gen.current === key) setLoading(false) }
+  }
+  async function run(row: DiaryRow, askScope: Scope, fromDashboard: boolean) {
+    if (!consent || !provider || controllers.current.has(row.id)) return
+    const abort = new AbortController(); controllers.current.set(row.id, abort)
+    const timer = window.setTimeout(() => abort.abort(), 45000)
+    setWork(v => ({ ...v, [row.id]: 'Contacting Artha…' }))
+    try {
+      const result = await runMoneyAgent(row.id, row.text, askScope, abort.signal, s => { if (live.current) setWork(v => ({ ...v, [row.id]: s })) })
+      if (!live.current || abort.signal.aborted) return
+      if (result.kind === 'draft' && !fromDashboard) {
+        update(await patchDiary(row, 'pending', { format: 'review-v1', value: suggestedDraft(row, result, context) }, result.text))
+      } else if (result.kind !== 'draft') {
+        update(await patchDiary(row, 'answered', result, result.text))
+        if (live.current && fromDashboard && JSON.stringify(scopeRef.current) === JSON.stringify(askScope)) {
+          inlineQuestion.current = row.text; setInlineAnswer(result)
+        }
+      } else {
+        setNotice('This view is read-only. Open Money chat to review your note as a transaction.')
+      }
+    } catch {
+      if (live.current) setError('The assistant could not finish. Your note is saved; review it yourself or retry.')
+    } finally {
+      window.clearTimeout(timer); controllers.current.delete(row.id)
+      if (live.current) setWork(v => { const n = { ...v }; delete n[row.id]; return n })
+    }
+  }
+  async function send() {
+    const cleaned = text.trim()
+    if (!cleaned || postingLock.current) return
+    if (!sendAttempt.current || sendAttempt.current.text !== cleaned) sendAttempt.current = { id: crypto.randomUUID(), text: cleaned }
+    postingLock.current = true; setPosting(true); setError(''); setNotice('')
+    const id = sendAttempt.current.id
+    try {
+      const row = await addDiary(id, cleaned)
+      if (!live.current) return
+      sendAttempt.current = null; setText(current => current.trim() === cleaned ? '' : current); setClarification(''); update(row)
+      setNotice('Note saved to chat.'); setInlineAnswer(null)
+      if (consent && provider && row.status === 'pending') void run(row, dashboard ? scope : initialScope(), dashboard)
+    } catch {
+      if (live.current) setError('Could not verify that your note was saved. Retry the same message to check it without creating a duplicate.')
+    } finally { postingLock.current = false; if (live.current) setPosting(false) }
+  }
+  async function perform(action: () => Promise<DiaryRow>, original: DiaryRow, confirmed = false) {
+    try {
+      const saved = await action()
+      update(saved); setEditing(null); setNotice(confirmed ? 'Confirmed. Your dashboard is up to date.' : 'Draft saved for later.')
+      if (confirmed) { setChangedLedger(n => n + 1); onConfirmed() }
+    } catch (err) {
+      const latest = await getDiary(original.id).catch(() => null)
+      if (latest) update(latest)
+      if (latest?.status === 'confirmed' && confirmed) {
+        setEditing(null); setNotice('Already confirmed. No duplicate was added.'); setChangedLedger(n => n + 1); onConfirmed(); return
+      }
+      if (err instanceof ApiError && err.status === 409) { setEditing(null); setError('This note changed on another device. Open the latest version before confirming.'); reload() }
+      throw new Error('Could not verify this change. Check your connection and retry.')
+    }
+  }
+  function addDetail(previous: string, question: string) {
+    if (text.trim()) return
+    setText(previous.slice(0,1199) + ' '); setClarification(question)
+    input.current?.focus()
+  }
+  if (editing && !dashboard) return <QuickAddPage key={editing.row.id} members={members}
+    diaryReview={{ initial: editing.draft, close: () => setEditing(null), keep: d => perform(() => patchDiary(editing.row, 'pending', { format: 'review-v1', value: d }, null), editing.row) }}
+    onConfirm={d => perform(() => confirmDiary(editing.row, d), editing.row, true)} />
+  const optIn = <details className="money-permissions"><summary><span>Assistant settings</span> · {consent && provider ? 'On' : provider ? 'Off' : 'Manual entry'}</summary>
+    {provider ? <label><input type="checkbox" checked={consent} onChange={e => { if (!e.target.checked) controllers.current.forEach(c => c.abort()); setConsent(e.target.checked) }} /> Use Cloudflare-hosted Google Gemma on this screen. It receives my submitted text and selected month. For a draft it also receives account names, types and IDs, and category labels. My full ledger and balances are not sent.</label>
+      : <p>The private assistant is unavailable. Notes, manual review, and ledger reports still work.</p>}
+  </details>
+  const composer = <>{clarification && <p className="money-muted">Add the missing detail, then send: {clarification}</p>}<form className="money-compose" onSubmit={e => { e.preventDefault(); void send() }}>
+    <label className="sr-only" htmlFor="money-input">{dashboard ? 'Ask about this view' : 'Money note or question'}</label>
+    <input id="money-input" ref={input} placeholder={dashboard ? 'Ask about this view…' : 'Add a money note…'} value={text} autoComplete="off" maxLength={1200}
+      onKeyDown={e => { if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault() }} onChange={e => setText(e.target.value)} />
+    <button className="money-send" aria-label={dashboard ? 'Send question' : 'Send note'} disabled={posting || !text.trim() || (dashboard && !consent)}><ArrowUp size={20} aria-hidden="true"/></button>
+  </form></>
+  return <div className="money-workspace">
+    <nav className="money-tabs" aria-label="Money workspace"><AppLink to="/money" aria-current={!dashboard ? 'page' : undefined}><MessageCircle size={17}/>Money chat</AppLink>
+      <AppLink to="/money/dashboard" aria-current={dashboard ? 'page' : undefined}><BookOpen size={17}/>Dashboard</AppLink></nav>
+    <header className="money-heading"><h1>{dashboard ? 'Dashboard' : view === 'archive' ? 'Chat archive' : 'Money chat'}</h1>
+      <p>{dashboard ? 'Your confirmed entries, at a glance.' : view === 'archive' ? 'Older conversations stay here. Nothing is deleted after 30 days.' : 'Jot down a purchase, income, or a question. You decide what goes in your ledger.'}</p></header>
+    {error && <p role="alert" className="money-warning">{error} <button onClick={()=>{setError('');reload()}}>Refresh chat</button></p>}
+    <p role="status" className="sr-only">{notice}</p>
+    {dashboard ? <MoneyDashboard scope={scope} setScope={s => { setScope(s); setInlineAnswer(null) }} ctx={context} refresh={changedLedger} onOpen={openReceipt}>
+      {optIn}{!consent && <p>{provider ? 'Turn on the assistant above to ask a question.' : 'The assistant is unavailable. You can still explore all the figures below.'}</p>}
+      {composer}{Object.values(work).map((s,i) => <p role="status" key={i}>{s}</p>)}{inlineAnswer && <><Answer card={inlineAnswer} open={openReceipt}/>{inlineAnswer.kind === 'clarify' && <button disabled={!!text.trim()} onClick={()=>addDetail(inlineQuestion.current,inlineAnswer.text)}>Add a detail</button>}</>}
+    </MoneyDashboard> : <>
+      <div className="money-toolbar"><button onClick={() => { setView(view === 'recent' ? 'archive' : 'recent'); setQuery(''); setTypedQuery(''); setNotice('') }}><Archive size={16}/>{view === 'recent' ? 'Archive' : 'Recent chat'}</button>
+        <button onClick={()=>{setError('');reload()}} aria-label="Refresh chat history"><RefreshCw size={16}/></button></div>
+      {view === 'archive' && <form className="money-compose" onSubmit={e => { e.preventDefault(); setQuery(typedQuery.trim()) }}>
+        <input aria-label="Search archive" placeholder="Search older conversations…" value={typedQuery} onChange={e=>setTypedQuery(e.target.value)} maxLength={120}/><button>Search</button></form>}
+      {loading && <p role="status">Loading your notes…</p>}
+      {!rows.length && !loading && !error && <div className="money-empty"><span aria-hidden="true">✳</span><h2>{view === 'archive' ? 'No matching archived notes' : 'Your next purchase starts here.'}</h2><p>{view === 'archive' ? 'Resolved conversations older than 30 days move here. Pending notes stay in recent chat.' : 'Try “275 Zepto”. It stays a note until you review and confirm a transaction.'}</p></div>}
+      {more && <Button variant="ghost" disabled={loading} onClick={() => void moreRows()}>Load older notes</Button>}
+      <div className="money-stream">{[...rows].reverse().map(row => <article className="money-turn" key={row.id}>
+        <div className="money-user"><small>{stamp(row.created_at)}</small><p>{row.text}</p></div>
+        <div className="money-reply">
+          {row.status === 'confirmed' ? <><span className="money-state"><Check size={15}/> Confirmed</span>{row.receipt_id && <button onClick={() => openReceipt(row.receipt_id!)}>Open receipt →</button>}</>
+          : row.status === 'answered' && isAnswer(row.draft) ? <><Answer card={row.draft} open={openReceipt}/>
+            {view === 'recent' && row.draft.kind === 'clarify' && <button disabled={!!text.trim()} onClick={()=>addDetail(row.text,row.reply || 'What detail would you add?')}>Add a detail</button>}</>
+          : row.status === 'pending' ? <><div className="money-response"><strong>Not in the ledger</strong><p>{work[row.id] || row.reply || 'Review this note when you’re ready.'}</p></div>
+            <div className="money-actions"><button disabled={!!work[row.id]} onClick={() => { setError(''); setEditing({ row, draft: resumeDraft(row) }) }}>Review entry</button>
+            {consent && provider && !work[row.id] && !row.draft && <button onClick={() => void run(row, initialScope(), false)}>Ask assistant</button>}
+            <button disabled={!!work[row.id]} onClick={() => void patchDiary(row, 'cancelled', null, null).then(update).catch(() => setError('Could not dismiss the draft. Refresh and try again.'))}>Keep as note</button></div></>
+          : <p>{row.reply || 'Note kept. No transaction was added.'}</p>}
+        </div>
+      </article>)}</div>
+      {view === 'recent' && <div className="money-composer-area">{optIn}{composer}</div>}
+    </>}
+    <footer className="money-foot"><AppLink to="/dashboard">Classic dashboard</AppLink><AppLink to="/settings">Settings &amp; backups</AppLink></footer>
+  </div>
+}

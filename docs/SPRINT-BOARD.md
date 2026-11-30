@@ -5,7 +5,9 @@ handoff, release guard and exact resume sequence.
 
 Updated: 30 November 2026
 
-## Money Chat — product discovery track
+## Money Chat — hosted sample and connected release
+
+**Current execution:** [Connected release board](artifacts/qa/money-chat-2026-11-30/connected-release.md). The fictional phone test is hosted. Private history, full-period reports, assistant contracts and recovery have a release candidate; production database authorization and final-domain acceptance remain. The original discovery order follows for context.
 
 **Start here:** [Build checklist, owner test and gates for personal use](MONEY-CHAT-BUILD.md). Basic testing uses a fictional local workspace; personal account setup follows the connected-build acceptance checks.
 

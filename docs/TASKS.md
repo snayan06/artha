@@ -7,6 +7,8 @@ Updated: 30 November 2026
 
 ## Money Chat pilot (product track, not a production deployment)
 
+**Latest:** [Hosted preview, connected build and outstanding acceptance tasks](artifacts/qa/money-chat-2026-11-30/connected-release.md). The list below is the original discovery backlog.
+
 The [Money Chat build checklist](MONEY-CHAT-BUILD.md) is the short working list: basic fictional phone test → connected build with test accounts → privacy and recovery acceptance → owner setup. The items below track the wider backlog.
 
 - [x] Document the owner problem, proposed phone flows, evidence requirements, non-goals, cost constraints and [seven-day success criteria](artifacts/product/2026-11-30-money-chat-pilot.md).
