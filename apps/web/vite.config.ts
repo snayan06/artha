@@ -1,6 +1,7 @@
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { defineConfig } from 'vite'
+import { readFileSync } from 'node:fs'
 
 export default defineConfig({
   // Keep one root-level environment file for both the web app and API.
@@ -16,6 +17,17 @@ export default defineConfig({
     }
   },
   plugins: [
+    {
+      name: 'publish-reviewed-fictional-money-chat',
+      apply: 'build',
+      generateBundle() {
+        // Explicit public allow-list: never copy a workspace, user export, or environment file.
+        for (const file of ['index.html', 'style.css', 'dashboard.js', 'pilot.js']) {
+          const source = readFileSync(new URL('../../docs/artifacts/ui/money-chat-pilot/' + file, import.meta.url))
+          this.emitFile({ type: 'asset', fileName: 'money-chat-preview/' + file, source })
+        }
+      },
+    },
     react(),
     VitePWA({
       registerType: 'autoUpdate',
@@ -35,7 +47,7 @@ export default defineConfig({
         ]
       },
       workbox: {
-        navigateFallbackDenylist: [/^\/api/],
+        navigateFallbackDenylist: [/^\/api/, /^\/money-chat-preview(?:\/|$)/],
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/api/'),

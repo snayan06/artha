@@ -4,6 +4,8 @@ Status: V1 personal release; current product contract
 Date: 7 August 2026
 Product type: Private, shared money-tracking PWA with conversational capture
 
+**30 November design track:** The [Money Chat pilot brief](artifacts/product/2026-11-30-money-chat-pilot.md) defines the proposed expense-first experience, dashboard companion, validation plan and non-goals. It does not replace the shipped ledger contract below.
+
 ## 1. Product decision
 
 Build a mobile-first installable web app first. Its main interaction should feel

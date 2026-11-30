@@ -13,6 +13,9 @@ directory.
 
 ## Current artifacts
 
+- [Money Chat pilot: expense-first product brief and owner trial](2026-11-30-money-chat-pilot.md)
+- [Money Chat: interface alternatives and comparison plan](2026-11-30-money-chat-options.md)
+
 - [Senior product usability audit](2026-08-08-senior-product-usability-audit.md)
 - [Daily-use V1 senior product review](2026-08-10-daily-use-v1-senior-product-review.md)
 - [Private WhatsApp history import plan](2026-08-11-private-whatsapp-history-import-plan.md)

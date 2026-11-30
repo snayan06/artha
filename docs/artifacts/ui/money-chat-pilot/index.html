@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en-IN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#f8f8f4" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Artha · Money chat</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+    <script src="dashboard.js" defer></script>
+    <script src="pilot.js" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="shell">
+      <aside class="rail">
+        <div class="brand">
+          <span class="mark" aria-hidden="true">a.</span><span>Artha</span>
+        </div>
+        <div class="rail-label">WORKSPACE</div>
+        <nav aria-label="Workspace">
+          <button data-view="chat">
+            <span data-icon="chat"></span>Money chat
+          </button>
+          <button data-view="dashboard">
+            <span data-icon="ledger"></span>Dashboard
+          </button>
+        </nav>
+        <div class="rail-foot"><i></i> Fictional workspace</div>
+      </aside>
+      <div class="stage">
+        <header class="mast">
+          <span class="mobile-brand"><span class="mark">a.</span> Artha</span
+          ><span class="crumb" id="crumb"></span
+          ><span class="device"><i></i> Sample workspace</span
+          ><button id="theme" aria-label="Switch theme"></button>
+        </header>
+        <main id="main" tabindex="-1"></main>
+      </div>
+    </div>
+    <dialog id="dialog"><div id="dialog-body"></div></dialog>
+    <div class="sr" aria-live="polite" id="announcement"></div>
+    <noscript
+      >Enable JavaScript to try this local, fictional prototype.</noscript
+    >
+  </body>
+</html>

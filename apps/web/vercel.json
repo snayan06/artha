@@ -14,6 +14,10 @@
   ],
   "rewrites": [
     {
+      "source": "/money-chat-preview",
+      "destination": "/money-chat-preview/index.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

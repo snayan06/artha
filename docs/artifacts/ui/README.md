@@ -15,6 +15,8 @@ viewport and theme in the filename or adjacent Markdown note.
 
 Current interaction artifacts:
 
+- [Money Chat: clickable expense diary and dashboard companion](money-chat-pilot/README.md)
+
 - [Natural-language transfer review](v1-natural-language-transfer.md)
 - [Magic-link recovery states](v1-auth-recovery.md)
 - [Account activity filter](v1-account-activity-filter.md)

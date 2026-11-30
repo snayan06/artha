@@ -17,6 +17,9 @@ shared family expenses consistent.
 > real financial text out of AI features until paid-service privacy terms and
 > explicit owner approval are in place; manual entry remains the private path.
 
+**In design: [Money Chat, an expense diary for your phone](docs/artifacts/product/2026-11-30-money-chat-pilot.md).**
+Try the [five-minute phone test](docs/MONEY-CHAT-BUILD.md) with fictional data: jot down a purchase or salary, confirm it, then tap a dashboard total to see exactly which entries count. No account is needed. The [build checklist](docs/MONEY-CHAT-BUILD.md#2-build-board--in-delivery-order) tracks what must pass before using a private account; the [agent contract](docs/artifacts/architecture/2026-11-30-money-chat-agent-contract.md) explains how the connected assistant will work. This preview is separate from the live app.
+
 ## Product at a glance
 
 | | |
