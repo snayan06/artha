@@ -38,8 +38,9 @@ const newMoneyRow = (): MoneyRow => ({ id: nextRowId++, name: '', kind: 'bank', 
 const newCardRow = (): CardRow => ({ id: nextRowId++, name: '', outstanding: '', limit: '', statementDay: '', paymentDueDay: '' })
 const newMemberRow = (): MemberRow => ({ id: nextRowId++, name: '' })
 
-export function OnboardingPage({ onSave, onExploreDemo, onRestored, allowDemo = true }: { onSave: (accounts: AccountSetupInput[], profile: UserProfile) => Promise<void>; onExploreDemo: (profile: UserProfile) => Promise<void>; onRestored?: () => Promise<void>; allowDemo?: boolean }) {
-  const restoredDraft = useRef(readOnboardingDraft())
+export function OnboardingPage({ onSave, onExploreDemo, onRestored, allowDemo = true, ownerId }: { onSave: (accounts: AccountSetupInput[], profile: UserProfile) => Promise<void>; onExploreDemo: (profile: UserProfile) => Promise<void>; onRestored?: () => Promise<void>; allowDemo?: boolean; ownerId?: string }) {
+  const draftKey = ownerId ? ONBOARDING_DRAFT_KEY + '.' + ownerId : ONBOARDING_DRAFT_KEY
+  const restoredDraft = useRef(readOnboardingDraft(draftKey))
   const [step, setStep] = useState<'accounts' | 'review'>('accounts')
   const [moneyRows, setMoneyRows] = useState<MoneyRow[]>(() => restoredDraft.current?.moneyRows.map((row) => ({ ...row, id: nextRowId++ })) ?? [newMoneyRow()])
   const [cardRows, setCardRows] = useState<CardRow[]>(() => restoredDraft.current?.cardRows.map((row) => ({ ...row, id: nextRowId++ })) ?? [])
@@ -57,14 +58,14 @@ export function OnboardingPage({ onSave, onExploreDemo, onRestored, allowDemo = 
   }, [error])
 
   useEffect(() => {
-    writeOnboardingDraft({
+    writeOnboardingDraft(draftKey, {
       displayName,
       householdName,
       moneyRows: moneyRows.map(({ name, kind, balance }) => ({ name, kind, balance })),
       cardRows: cardRows.map(({ name, outstanding, limit, statementDay, paymentDueDay }) => ({ name, outstanding, limit, statementDay, paymentDueDay })),
       memberRows: memberRows.map(({ name }) => ({ name }))
     })
-  }, [cardRows, displayName, householdName, memberRows, moneyRows])
+  }, [cardRows, displayName, householdName, memberRows, moneyRows, draftKey])
 
   const preparedAccounts = useMemo<AccountSetupInput[]>(() => [
     ...moneyRows.map((row) => ({
@@ -135,7 +136,7 @@ export function OnboardingPage({ onSave, onExploreDemo, onRestored, allowDemo = 
     setError('')
     try {
       await onSave(preparedAccounts, { displayName: displayName.trim() || 'You', householdName: householdName.trim() || 'My household', members: memberRows.map((member) => ({ id: `draft-${member.id}`, name: member.name.trim() })), isDemo: false })
-      clearOnboardingDraft()
+      clearOnboardingDraft(draftKey)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Setup could not be saved. Try again or explore the sample demo.')
     } finally {
@@ -148,7 +149,7 @@ export function OnboardingPage({ onSave, onExploreDemo, onRestored, allowDemo = 
     setError('')
     try {
       await onExploreDemo({ displayName: displayName.trim() || 'You', householdName: householdName.trim() || 'My household', members: memberRows.map((member) => ({ id: `draft-${member.id}`, name: member.name.trim() })).filter((member) => member.name), isDemo: true })
-      clearOnboardingDraft()
+      clearOnboardingDraft(draftKey)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The demo could not be prepared. Please try again.')
     } finally {
@@ -161,7 +162,7 @@ export function OnboardingPage({ onSave, onExploreDemo, onRestored, allowDemo = 
       <div className="mx-auto max-w-2xl">
         <header className="flex items-center justify-between">
           <div className="flex min-h-11 items-center gap-3">
-            <span className="grid h-10 w-10 place-items-center rounded-[14px] bg-moss-900 font-display text-xl font-bold text-white dark:bg-[#27604e]">H</span>
+            <span className="grid h-10 w-10 place-items-center rounded-[14px] bg-moss-900 font-display text-xl font-bold text-white dark:bg-[#27604e]">A</span>
             <div><p className="font-display text-lg font-bold leading-none">Artha</p><p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#839089] tone-subtle">Private ledger</p></div>
           </div>
           <div className="flex items-center gap-2"><ThemeControl /><Badge tone="green">Step {step === 'accounts' ? '1' : '2'} of 2</Badge></div>
@@ -180,7 +181,7 @@ export function OnboardingPage({ onSave, onExploreDemo, onRestored, allowDemo = 
               <span className="mt-1 block">If a card or bank payment is still pending, wait for it to settle or add it after setup. Your unfinished setup is kept in this browser tab if you refresh.</span>
             </div>
 
-            {onRestored && <div className="mt-7"><RecoveryRestorePanel onRestored={async () => { await onRestored(); clearOnboardingDraft() }} /></div>}
+            {onRestored && <div className="mt-7"><RecoveryRestorePanel onRestored={async () => { await onRestored(); clearOnboardingDraft(draftKey) }} /></div>}
 
             {onRestored && <div className="my-7 flex items-center gap-3 text-xs font-semibold uppercase tracking-[0.12em] text-[#819088] tone-subtle"><span className="h-px flex-1 bg-line" />or create a new ledger<span className="h-px flex-1 bg-line" /></div>}
 
@@ -297,9 +298,9 @@ function isSupportedMoney(value: string): boolean {
   return Number.isFinite(rupees) && Number.isSafeInteger(Math.round(rupees * 100))
 }
 
-function readOnboardingDraft(): StoredOnboardingDraft | null {
+function readOnboardingDraft(key: string): StoredOnboardingDraft | null {
   try {
-    const raw = window.sessionStorage.getItem(ONBOARDING_DRAFT_KEY)
+    const raw = window.sessionStorage.getItem(key)
     if (!raw) return null
     const value: unknown = JSON.parse(raw)
     if (!isStoredOnboardingDraft(value)) return null
@@ -309,17 +310,17 @@ function readOnboardingDraft(): StoredOnboardingDraft | null {
   }
 }
 
-function writeOnboardingDraft(draft: StoredOnboardingDraft) {
+function writeOnboardingDraft(key: string, draft: StoredOnboardingDraft) {
   try {
-    window.sessionStorage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify(draft))
+    window.sessionStorage.setItem(key, JSON.stringify(draft))
   } catch {
     // Setup still works when storage is unavailable.
   }
 }
 
-function clearOnboardingDraft() {
+function clearOnboardingDraft(key: string) {
   try {
-    window.sessionStorage.removeItem(ONBOARDING_DRAFT_KEY)
+    window.sessionStorage.removeItem(key)
   } catch {
     // Nothing else is required when storage is unavailable.
   }

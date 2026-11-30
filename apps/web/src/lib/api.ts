@@ -52,6 +52,7 @@ export interface RecoverySummary {
     settlements: number
     merchantRules: number
     auditEvents: number
+    diary?: number
   }
 }
 
@@ -78,7 +79,7 @@ export class CaptureDraftUnavailableError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!API_URL) throw new Error('Demo mode')
   const accessToken = await accessTokenProvider()
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(init?.headers as Record<string, string> | undefined) }
@@ -516,7 +517,7 @@ export function isCaptureClarification(result: CaptureResult): result is Capture
   return 'outcome' in result && result.outcome === 'clarification'
 }
 
-function toApiDraft(draft: TransactionDraft): JsonObject {
+export function toApiDraft(draft: TransactionDraft): JsonObject {
   const memberTotalPaise = draft.memberSplits.reduce((sum, split) => sum + split.amountPaise, 0)
   const reviewedEvidence = draft.metadata
     ? Object.entries(draft.metadata.evidence).filter(([field]) => (
@@ -565,6 +566,21 @@ function toApiDraft(draft: TransactionDraft): JsonObject {
       review_status: 'reviewed'
     })) : []
   }
+}
+
+/** Streaming uses the same authenticated origin as JSON, never a model endpoint from the browser. */
+export async function openMoneyStream(body: object, signal: AbortSignal): Promise<Response> {
+  if (!API_URL) throw new Error('No connected API')
+  const token = await accessTokenProvider()
+  if (!token) throw new ApiError(401, 'Sign in again to continue.')
+  const response = await fetch(API_URL + '/api/v1/money-chat/agent/stream', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', Authorization: 'Bearer ' + token },
+    body: JSON.stringify(body), signal, cache: 'no-store'
+  })
+  if (!response.ok || !response.headers.get('content-type')?.includes('text/event-stream')) {
+    throw new ApiError(response.status, 'The assistant is unavailable. You can still enter details yourself.')
+  }
+  return response
 }
 
 function accountNameMap(raw: unknown): Map<string, string> {
@@ -658,7 +674,8 @@ function mapRecoverySummary(raw: JsonObject): RecoverySummary {
       transfers: numberValue(raw.transfers),
       settlements: numberValue(raw.settlements),
       merchantRules: numberValue(raw.merchant_rules),
-      auditEvents: numberValue(raw.audit_events)
+      auditEvents: numberValue(raw.audit_events),
+      ...(typeof raw.diary === 'number' ? { diary: numberValue(raw.diary) } : {})
     }
   }
 }

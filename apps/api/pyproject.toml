@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Artha V1 ledger API"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+  "cryptography>=46,<51",
   "aiosqlite>=0.21.0,<1",
   "asyncpg>=0.30.0,<1",
   "fastapi>=0.116.0,<1",

@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from .assistant import AssistantUnavailableError, LocalFinancialAssistant
 from .auth import AuthDependency
 from .intent_router import IntentRouteRequest, IntentRouteResponse
+from .production_routes import require_ai_access
 
 router = APIRouter(prefix="/api/v1/intents", tags=["assistant"])
 
@@ -23,10 +24,12 @@ IntentAssistantDependency = Annotated[
 @router.post("/route", response_model=IntentRouteResponse)
 async def route_intent(
     payload: IntentRouteRequest,
+    request: Request,
     auth: AuthDependency,
     assistant: IntentAssistantDependency,
 ) -> IntentRouteResponse:
-    del auth
+    if request.app.state.is_production:
+        require_ai_access(auth)
     try:
         return await assistant.route_intent(payload.message)
     except AssistantUnavailableError as error:

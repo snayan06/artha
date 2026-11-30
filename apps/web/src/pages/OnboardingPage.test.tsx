@@ -8,6 +8,13 @@ describe('OnboardingPage', () => {
     cleanup()
     sessionStorage.clear()
   })
+  it('keeps unfinished setup separate for different signed-in owners on one device',async()=>{
+    const user=userEvent.setup()
+    const show=(id:string)=>render(<OnboardingPage ownerId={id} onSave={vi.fn()} onExploreDemo={vi.fn()}/>)
+    const first=show('owner-a');await user.type(screen.getByLabelText('Money account 1 name'),'Sample bank');first.unmount()
+    const second=show('owner-b');expect(screen.getByLabelText('Money account 1 name')).toHaveValue('');second.unmount()
+    show('owner-a');expect(screen.getByLabelText('Money account 1 name')).toHaveValue('Sample bank')
+  })
   it('reviews and saves money plus credit-card opening balances', async () => {
     const user = userEvent.setup()
     const onSave = vi.fn().mockResolvedValue(undefined)

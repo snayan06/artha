@@ -7,7 +7,7 @@ from hashlib import sha256
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class RecoveryModel(BaseModel):
@@ -123,7 +123,7 @@ class RecoveryTransaction(RecoveryModel):
     amount_paise: int = Field(gt=0)
     currency: str = Field(pattern=r"^[A-Z]{3}$")
     occurred_at: datetime
-    merchant: str | None = Field(default=None, max_length=160)
+    merchant: str | None = Field(default=None, max_length=240)
     note: str | None = Field(default=None, max_length=1000)
     status: Literal["posted", "voided"]
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -197,9 +197,29 @@ class RecoveryAuditEvent(RecoveryModel):
     occurred_at: datetime
 
 
+class RecoveryDiaryRow(RecoveryModel):
+    id: UUID
+    text: str = Field(min_length=1, max_length=2000)
+    status: Literal["pending", "confirmed", "answered", "cancelled"]
+    version: int = Field(gt=0, le=2147483647)
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+    draft: dict[str, Any] | None
+    reply: str | None = Field(max_length=4000)
+    receipt_id: UUID | None
+
+    @model_validator(mode="after")
+    def valid_diary_row(self) -> RecoveryDiaryRow:
+        if (self.receipt_id is not None) != (self.status == "confirmed"):
+            raise ValueError("only confirmed messages have a receipt")
+        if self.updated_at < self.created_at or not self.text.strip():
+            raise ValueError("invalid diary row")
+        return self
+
+
 class RecoveryBundle(RecoveryModel):
     format: Literal["artha-recovery"]
-    schema_version: Literal[1]
+    schema_version: Literal[1, 2]
     exported_at: datetime
     household: RecoveryHousehold
     profile: RecoveryProfile
@@ -212,6 +232,7 @@ class RecoveryBundle(RecoveryModel):
     settlements: list[RecoverySettlement] = Field(max_length=50_000)
     merchant_rules: list[RecoveryMerchantRule] = Field(max_length=5_000)
     audit_events: list[RecoveryAuditEvent] = Field(max_length=100_000)
+    diary: list[RecoveryDiaryRow] | None = Field(default=None, max_length=50_000)
 
     @model_validator(mode="after")
     def references_are_closed(self) -> RecoveryBundle:
@@ -220,6 +241,16 @@ class RecoveryBundle(RecoveryModel):
         account_by_id = {item.source_id: item for item in self.accounts}
         category_by_id = {item.source_id: item for item in self.categories}
         transaction_by_id = {item.source_id: item for item in self.transactions}
+        if (self.schema_version == 2) != (self.diary is not None):
+            raise ValueError("v2 requires the diary array; v1 is ledger-only")
+        if self.diary is not None:
+            if len({row.id for row in self.diary}) != len(self.diary):
+                raise ValueError("duplicate diary message IDs")
+            receipts = {
+                tx.source_id for tx in self.transactions if tx.direction in {"income", "expense"}
+            } | {tx.source_id for tx in self.transfers}
+            if any(row.receipt_id and row.receipt_id not in receipts for row in self.diary):
+                raise ValueError("diary receipt is absent from this backup")
         self._validate_members()
         self._validate_active_names()
         self._validate_timestamps()
@@ -414,9 +445,15 @@ class RecoveryBundle(RecoveryModel):
         if any(value.tzinfo is None or value.utcoffset() is None for value in timestamps):
             raise ValueError("recovery timestamps must include a timezone")
 
+    def portable_payload(self) -> dict[str, Any]:
+        # Keep legacy file bytes and fingerprints compatible (no added null diary).
+        return self.model_dump(
+            mode="json", exclude={"diary"} if self.schema_version == 1 else set()
+        )
+
     def summary(self) -> dict[str, int | str]:
         canonical = json.dumps(
-            self.model_dump(mode="json", exclude_none=False),
+            self.portable_payload(),
             ensure_ascii=False,
             separators=(",", ":"),
             sort_keys=True,
@@ -432,4 +469,5 @@ class RecoveryBundle(RecoveryModel):
             "settlements": len(self.settlements),
             "merchant_rules": len(self.merchant_rules),
             "audit_events": len(self.audit_events),
+            **({"diary": len(self.diary)} if self.diary is not None else {}),
         }

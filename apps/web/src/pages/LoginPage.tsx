@@ -48,7 +48,7 @@ export function LoginPage({
       <div className="mx-auto w-full max-w-md">
         <header className="mb-8 flex items-center justify-between">
           <div className="flex min-h-11 items-center gap-3">
-            <span className="grid h-10 w-10 place-items-center rounded-[14px] bg-moss-900 font-display text-xl font-bold text-white dark:bg-[#27604e]">H</span>
+            <span className="grid h-10 w-10 place-items-center rounded-[14px] bg-moss-900 font-display text-xl font-bold text-white dark:bg-[#27604e]">A</span>
             <div><p className="font-display text-lg font-bold leading-none">Artha</p><p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#839089] tone-subtle">Private ledger</p></div>
           </div>
           <ThemeControl />

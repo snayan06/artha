@@ -1505,9 +1505,9 @@ async def export_recovery_bundle(
     household_id = await current_household(client)
     assert household_id is not None
     await owner_member(client, household_id, auth.user_id)
-    raw = await client.rpc("export_household_bundle")
+    raw = await client.rpc("export_money_chat_bundle")
     bundle = RecoveryBundle.model_validate(raw)
-    return bundle.model_dump(mode="json")
+    return bundle.portable_payload()
 
 
 @router.post("/api/v1/recovery/preview", tags=["recovery"])
@@ -1542,9 +1542,9 @@ async def restore_recovery_bundle(
     ],
 ) -> dict[str, Any]:
     result = await client.rpc(
-        "restore_household_bundle",
+        "restore_money_chat_bundle" if bundle.schema_version == 2 else "restore_household_bundle",
         {
-            "p_bundle": bundle.model_dump(mode="json"),
+            "p_bundle": bundle.portable_payload(),
             "p_idempotency_key": idempotency_key,
         },
     )
@@ -1911,8 +1911,8 @@ async def assistant_status(auth: AuthDependency) -> AssistantStatus:
     policy = AiAccessPolicy.from_env()
     return status_response.model_copy(
         update={
-            "data_policy": policy.data_policy.value,
-            "personal_data_enabled": policy.data_policy.value == "private_approved",
+            "data_policy": "sample_only",
+            "personal_data_enabled": False,
             "is_demo": policy.is_demo(auth.user_id),
         }
     )

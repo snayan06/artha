@@ -31,6 +31,16 @@ async function expectRecoveryError(promise: Promise<unknown>, code: RecoveryErro
 }
 
 describe('encrypted recovery bundles', () => {
+  it('round-trips a v2 diary including an archived note and an unfinished draft', async () => {
+    const bundle = { schema_version: 2, diary: [
+      { text: 'Fictional archived message', status: 'answered', reply: 'Fictional answer' },
+      { text: 'Fictional unfinished message', status: 'pending', draft: { amount_paise: 3651 } }
+    ] }
+    const encrypted = await encryptRecoveryBundle(bundle, passphrase)
+    expect(encrypted).not.toContain('Fictional')
+    await expect(decryptRecoveryBundle(encrypted, passphrase)).resolves.toEqual(bundle)
+  })
+
   it('round-trips a JSON ledger without exposing plaintext', async () => {
     const bundle = {
       schemaVersion: 1,

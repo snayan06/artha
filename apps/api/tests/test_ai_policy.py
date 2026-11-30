@@ -22,7 +22,7 @@ def test_sample_only_allows_only_configured_demo_uuid(
     assert policy.can_send_financial_text(PERSONAL_USER_ID) is False
 
 
-def test_private_approved_allows_authenticated_users(
+def test_legacy_private_flag_does_not_approve_nonfictional_gemini_use(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ARTHA_AI_DATA_POLICY", "private_approved")
@@ -31,7 +31,7 @@ def test_private_approved_allows_authenticated_users(
     policy = AiAccessPolicy.from_env()
 
     assert policy.is_demo(PERSONAL_USER_ID) is False
-    assert policy.can_send_financial_text(PERSONAL_USER_ID) is True
+    assert policy.can_send_financial_text(PERSONAL_USER_ID) is False
 
 
 @pytest.mark.parametrize("raw_policy", ["", "unknown", "PRIVATE", "free"])
