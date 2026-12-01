@@ -3,6 +3,7 @@ import { createManagedAccount, getManagedAccounts, reconcileAccountBalance, setM
 import { formatMoney } from '../lib/money'
 import type { EntityId, ManagedAccount } from '../types'
 import { AccountEditor } from './AccountEditor'
+import { snapshotInstant } from '../lib/balanceSnapshotTime'
 
 export function AccountManagementPanel({ onAccountChanged }: { onAccountChanged?: (account: ManagedAccount) => void }) {
   const [accounts, setAccounts] = useState<ManagedAccount[]>([])
@@ -45,7 +46,7 @@ export function AccountManagementPanel({ onAccountChanged }: { onAccountChanged?
       const updated = await reconcileAccountBalance(account.id, {
         actualBalancePaise: next,
         reason: reason.trim(),
-        occurredAt: new Date(`${date}T12:00:00+05:30`).toISOString()
+        occurredAt: snapshotInstant(date)
       })
       replace(updated)
       setEditingId(null)
@@ -196,13 +197,15 @@ function BulkBalanceReconciliation({
       setError('Nothing changed. Update at least one balance before continuing.')
       return
     }
+    try { snapshotInstant(date) } catch { setError('Choose today or an earlier balance date.'); return }
     setReviewing(true)
   }
 
   async function confirm() {
+    let occurredAt: string
+    try { occurredAt = snapshotInstant(date) } catch { setError('Choose today or an earlier balance date.'); return }
     setSaving(true)
     setError('')
-    const occurredAt = new Date(`${date}T12:00:00+05:30`).toISOString()
     const results = await Promise.allSettled(changes.map(({ account, nextBalancePaise }) => onReconcile(account, nextBalancePaise, occurredAt, reason.trim())))
     const failed = results.filter((result) => result.status === 'rejected')
     setSaving(false)
