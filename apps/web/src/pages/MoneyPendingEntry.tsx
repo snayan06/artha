@@ -45,7 +45,7 @@ export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, on
     <button disabled={busy || !connected} onClick={()=>void act(onKeep,'Couldn’t keep this note. Try again.')}>Keep as note</button></details>
   return <div className="money-entry" data-expense-note={id}>
     {valid ? <>
-      <div className="money-entry-heading"><h2>{draft.merchant}</h2><strong>{formatMoney(draft.amountPaise)}</strong></div>
+      <div className="money-entry-heading"><h2>{draft.merchant}</h2><strong>{formatMoney(draft.amountPaise)}</strong>{options}</div>
       <p className="money-muted">{draft.kind === 'debit' ? (category?.name ?? 'Expense') : draft.kind === 'credit' ? 'Income' : 'Transfer'} · <time dateTime={draft.occurredAt}>{date}</time></p>
       {simple && tags.length > 0 && <ul className="money-entry-tags" aria-label="Expense tags">{tags.map((tag,i)=><li key={i}>{tag}</li>)}</ul>}
       {simple ? <>
@@ -56,8 +56,8 @@ export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, on
         <div className="money-actions"><button className="money-entry-primary" disabled={!account || !category || busy || !connected} onClick={()=>{
           if (account && category) void act(()=>onSave({...edited,account:account.name,sourceAccountId:account.id,category:category.name}),'Couldn’t verify the save. Your choices are still here. Try saving again.')
         }}>{busy ? 'Please wait…' : account ? 'Save from '+account.name : 'Save expense'}</button>
-        <button className="money-entry-edit" disabled={busy} onClick={()=>onEdit(edited)}>Edit details</button>{options}</div>
-      </> : <div className="money-actions"><button className="money-entry-primary" disabled={busy} onClick={()=>onEdit(draft)}>Review {entryKinds[draft.kind]}</button>{options}</div>}
+        <button className="money-entry-edit" disabled={busy} onClick={()=>onEdit(edited)}>Edit details</button></div>
+      </> : <div className="money-actions"><button className="money-entry-primary" disabled={busy} onClick={()=>onEdit(draft)}>Review {entryKinds[draft.kind]}</button></div>}
     </> : <>
       <strong>Chat note</strong><p className="money-muted">To count this as a transaction, add the details.</p>
       <div className="money-actions"><button onClick={()=>onEdit(draft)} disabled={busy}>Add transaction details</button>
