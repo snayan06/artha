@@ -9,6 +9,7 @@ import { PastedBalanceSnapshot } from './PastedBalanceSnapshot'
 export function AccountManagementPanel({ onAccountChanged, initialBalanceReview=false }: { onAccountChanged?: (account: ManagedAccount) => void; initialBalanceReview?: boolean }) {
   const [accounts, setAccounts] = useState<ManagedAccount[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadedAccounts, setLoadedAccounts] = useState(false)
   const [error, setError] = useState('')
   const [editingId, setEditingId] = useState<EntityId | null>(null)
   const [actual, setActual] = useState<BalanceEntry>({ amount: '', credit: false })
@@ -23,7 +24,12 @@ export function AccountManagementPanel({ onAccountChanged, initialBalanceReview=
   async function load() {
     setLoading(true)
     setError('')
-    try { setAccounts(await getManagedAccounts()) } catch { setError('Artha could not load your accounts. Please try again.') } finally { setLoading(false) }
+    try {
+      const result = await getManagedAccounts()
+      setAccounts(result)
+      if (!result.some(account => !account.isArchived)) setPasteMode(true)
+      setLoadedAccounts(true)
+    } catch { setError('Artha could not load your accounts. Please try again.') } finally { setLoading(false) }
   }
 
   useEffect(() => { void load() }, [])
@@ -89,8 +95,8 @@ export function AccountManagementPanel({ onAccountChanged, initialBalanceReview=
         {!loading && !error && <button type="button" disabled={saving} onClick={() => { setShowBulkReconciliation((value) => !value); setPasteMode(activeAccounts.length===0);setShowAdd(false); setEditingId(null); setManageId(null) }} className="min-h-11 rounded-xl border border-line px-4 text-sm font-semibold text-moss-800 dark:border-night-border dark:text-moss-200">{showBulkReconciliation ? 'Cancel balance update' : 'Update all balances'}</button>}
       </div>
       {showAdd && <AccountEditor onCancel={() => setShowAdd(false)} onSave={async (input, key) => { replace(await createManagedAccount(input, key)); setShowAdd(false) }} />}
-      {showBulkReconciliation && !loading && <div className="mt-3 flex flex-wrap gap-2">{activeAccounts.length>0 && <button type="button" disabled={saving} aria-pressed={!pasteMode} onClick={()=>setPasteMode(false)} className="min-h-11 rounded-xl border border-line px-3 text-sm font-semibold aria-pressed:bg-moss-100 dark:aria-pressed:bg-night-raised">Enter individually</button>}<button type="button" disabled={saving} aria-pressed={pasteMode || activeAccounts.length===0} onClick={()=>setPasteMode(true)} className="min-h-11 rounded-xl border border-line px-3 text-sm font-semibold aria-pressed:bg-moss-100 dark:aria-pressed:bg-night-raised">Paste a list</button></div>}
-      {showBulkReconciliation && !loading && (pasteMode || activeAccounts.length===0) && <PastedBalanceSnapshot accounts={accounts} today={dateInIndia} onChanged={replace} onBusy={setSaving} onClose={()=>{setShowBulkReconciliation(false);setPasteMode(false)}}/>}
+      {showBulkReconciliation && loadedAccounts && <div className="mt-3 flex flex-wrap gap-2">{activeAccounts.length>0 && <button type="button" disabled={saving} aria-pressed={!pasteMode} onClick={()=>setPasteMode(false)} className="min-h-11 rounded-xl border border-line px-3 text-sm font-semibold aria-pressed:bg-moss-100 dark:aria-pressed:bg-night-raised">Enter individually</button>}<button type="button" disabled={saving} aria-pressed={pasteMode} onClick={()=>setPasteMode(true)} className="min-h-11 rounded-xl border border-line px-3 text-sm font-semibold aria-pressed:bg-moss-100 dark:aria-pressed:bg-night-raised">Paste a list</button></div>}
+      {showBulkReconciliation && loadedAccounts && pasteMode && <PastedBalanceSnapshot accounts={accounts} today={dateInIndia} onChanged={replace} onBusy={setSaving} onClose={()=>{setShowBulkReconciliation(false);setPasteMode(false)}}/>}
       {showBulkReconciliation && !loading && !pasteMode && activeAccounts.length > 0 && <BulkBalanceReconciliation
         accounts={activeAccounts}
         onCancel={() => setShowBulkReconciliation(false)}
@@ -113,7 +119,7 @@ export function AccountManagementPanel({ onAccountChanged, initialBalanceReview=
         </article>
       })}</div>}
       {!loading && accounts.some((account) => account.isArchived) && <details className="mt-5"><summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">Archived accounts</summary><div className="space-y-2">{accounts.filter((account) => account.isArchived).map((account) => <div key={String(account.id)} className="flex items-center justify-between gap-3 rounded-xl border border-line p-3"><span className="text-sm font-semibold">{account.name}</span><button type="button" disabled={saving} onClick={() => void archive(account, false)} className="min-h-11 rounded-xl border border-line px-4 text-sm font-semibold">Restore</button></div>)}</div></details>}
-      {!loading && <button type="button" onClick={() => void load()} className="mt-4 min-h-11 rounded-xl px-3 text-sm font-semibold text-moss-800">Refresh accounts</button>}
+      {!loading && <button type="button" disabled={saving} onClick={() => void load()} className="mt-4 min-h-11 rounded-xl px-3 text-sm font-semibold text-moss-800">Refresh accounts</button>}
     </section>
   )
 }
