@@ -2,10 +2,10 @@ import {useRef,useState} from 'react'
 import {createManagedAccount,getManagedAccounts,reconcileAccountBalance} from '../lib/api'
 import {formatMoney} from '../lib/money'
 import {snapshotInstant} from '../lib/balanceSnapshotTime'
-import {parsePastedBalances,type BalancePlanRow} from '../lib/pastedBalances'
+import {balanceNameKey,parsePastedBalances,type BalancePlanRow} from '../lib/pastedBalances'
 import type {ManagedAccount} from '../types'
 
-type Row=BalancePlanRow & {key:string; state:'ready'|'done'|'failed'|'unchanged'; message?:string}
+type Row=BalancePlanRow & {key:string; state:'ready'|'done'|'failed'|'unchanged'; attempted?:boolean; message?:string}
 const btn='min-h-11 rounded-xl border border-line px-4 text-sm font-semibold disabled:opacity-50'
 const primary='min-h-11 rounded-xl bg-moss-900 px-4 text-sm font-semibold text-white disabled:opacity-50'
 const describe=(r:BalancePlanRow,v:number)=>r.account?.kind==='credit_card'
@@ -37,6 +37,9 @@ export function PastedBalanceSnapshot({accounts,today,onChanged,onBusy,onClose}:
         if(row.state==='done' || row.state==='unchanged')continue
         try{
           const existing=row.account && fresh.find(a=>a.id===row.account?.id)
+          if(!row.account && !row.attempted && fresh.some(a=>balanceNameKey(a.name)===balanceNameKey(row.name))){
+            next[i]={...row,state:'failed',message:'That account name now exists. Refresh and review it again.'};continue
+          }
           if(row.account && (!existing || existing.isArchived || existing.kind!==row.account.kind || existing.name!==row.account.name)){
             next[i]={...row,state:'failed',message:'Account changed. Refresh and review it again.'};continue
           }
@@ -47,6 +50,7 @@ export function PastedBalanceSnapshot({accounts,today,onChanged,onBusy,onClose}:
             next[i]={...row,state:'failed',message:'Balance changed since review. Refresh and review it again.'};continue
           }
           // After an ambiguous result, replay the SAME key/payload. No duplicate create or adjustment.
+          next[i]={...row,attempted:true}
           const updated=existing
             ? await reconcileAccountBalance(existing.id,{actualBalancePaise:row.target,
               reason:'Balance snapshot reconciliation',occurredAt:when},row.key)
@@ -55,7 +59,7 @@ export function PastedBalanceSnapshot({accounts,today,onChanged,onBusy,onClose}:
           onChanged(updated)
           next[i]=updated.currentBalancePaise===row.target?{...row,state:'done'}:
             {...row,state:'failed',message:'Returned balance differs. Refresh before changing it again.'}
-        }catch{next[i]={...row,state:'failed',message:'Could not verify this row. Retry or refresh your accounts.'}}
+        }catch{next[i]={...next[i],state:'failed',message:'Could not verify this row. Retry or refresh your accounts.'}}
         finally{setPlan([...next])}
       }
     }catch{setError('Could not verify the saved accounts. No new updates were sent. Try again.')}

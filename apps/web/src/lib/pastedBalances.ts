@@ -1,7 +1,7 @@
 import type { ManagedAccount } from '../types'
 
 export type BalancePlanRow = {name:string; account?:ManagedAccount; target:number}
-const key=(value:string)=>value.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase()
+export const balanceNameKey=(value:string)=>value.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase()
 const amount=/^(credit\s+)?(-?)(?:₹\s*)?(\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.(\d{1,2}))?$/iu
 
 /** A deliberately strict input format. Never guess which saved account a name refers to. */
@@ -19,10 +19,10 @@ export function parsePastedBalances(text:string,accounts:ManagedAccount[]):Balan
     const create=/^new bank\s*:/iu.test(raw)
     const name=(create?raw.replace(/^new bank\s*:/iu,''):raw).trim().replace(/\s+/gu,' ')
     if(!name || name.length>80 || /[\p{Cc}\p{Cf}]/u.test(name))fail('enter a valid account name (up to 80 characters).')
-    const norm=key(name)
+    const norm=balanceNameKey(name)
     if(seen.has(norm))fail('this account already appears in your snapshot.')
     seen.add(norm)
-    const matches=accounts.filter(a=>key(a.name)===norm)
+    const matches=accounts.filter(a=>balanceNameKey(a.name)===norm)
     const active=matches.filter(a=>!a.isArchived)
     const existing=active[0]
     if(active.length>1)fail('more than one account matches. Rename the accounts first.')
