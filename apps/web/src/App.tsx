@@ -294,7 +294,7 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
   const handoffQuestion = path === '/assistant' ? (state as { initialQuestion?: unknown } | null)?.initialQuestion : null
   let page = <HomePage dashboard={dashboard} demoMode={demoMode} profile={profile} />
   if (moneyDestination) page = <Suspense fallback={<p role="status">Opening your money workspace…</p>}><MoneyChat
-    ownerId={userKey} dashboard={moneyDestination === '/money/dashboard'} initialQuestion={typeof handoffQuestion === 'string' ? handoffQuestion.trim().slice(0, 1000) : undefined} members={profile.members} context={{ accounts: accounts.flatMap(a => a.id == null ? [] : [{...a, id:a.id}]), categories }}
+    key={userKey} ownerId={userKey} dashboard={moneyDestination === '/money/dashboard'} initialQuestion={typeof handoffQuestion === 'string' ? handoffQuestion.trim().slice(0, 1000) : undefined} members={profile.members} context={{ accounts: accounts.flatMap(a => a.id == null ? [] : [{...a, id:a.id}]), categories }}
     onConfirmed={() => { void refreshLedger(true) }} /></Suspense>
   if (path === '/transactions') page = (
     <TransactionsPage

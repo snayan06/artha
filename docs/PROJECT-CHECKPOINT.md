@@ -11,6 +11,12 @@ the concise handoff between the user and Codex. Use the
 
 ## How to maintain this checkpoint
 
+**Chat composer (1 December):** The paperclip in recent chat stages a screenshot locally;
+Send reads it, and using its suggestion never confirms a transaction. Chat preferences live
+under the heading’s **⋯** menu, including on the dashboard. For the approved personal/practice
+pilot, Cloudflare can start on without a browser prompt; an explicit Off is remembered in this
+browser. Other owners/providers do not inherit that approval. [Configuration and controls](MONEY-ASSISTANT.md).
+
 **Provider check (30 November):** Google's free tier was verified for the local evaluation key. Hydrogen returned a high-demand 503; the same key with Flash-Lite passed a synthetic spending question and a generated ₹217 ticket image. This tests the backend adapter, not production access to personal data. [Repeat the two checks](MONEY-ASSISTANT.md#repeat-the-free-multimodal-check).
 
 **Money assistant handoff (30 November):** [User flows, provider gates, tests and activation](MONEY-ASSISTANT.md). Reports require only sign-in. Synthetic Gemini and personal free-form access have separate server gates; don't use a checkbox or a historical global flag to authorize a free-tier transfer of private data.

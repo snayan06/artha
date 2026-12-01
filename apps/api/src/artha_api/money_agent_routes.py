@@ -38,7 +38,13 @@ from .money_agent import (
 from .money_examples import ExampleId, example_result
 from .money_gemini import GEMINI_MODEL, GeminiPlanner, GeminiQuotaError, gemini_api_key
 from .money_image import NO_CACHE, REQUEST_BODY, ImageSuggestion, failure, interpret, read_image
-from .money_policy import LOCAL_MODEL, example_key, personal_planner, private_mode
+from .money_policy import (
+    LOCAL_MODEL,
+    assistant_default_on,
+    example_key,
+    personal_planner,
+    private_mode,
+)
 from .production_routes import ClientDependency, capture_context
 from .schemas import CaptureContextResponse
 from .supabase_rest import SupabaseRestClient
@@ -93,6 +99,7 @@ async def overview(query: OverviewQuery, client: ClientDependency) -> Overview:
 @router.get("/agent/status")
 async def agent_status(auth: AuthDependency, response: Response) -> dict[str, Any]:
     mode = private_mode(auth.user_id)
+    default_on = assistant_default_on(auth.user_id, mode)
     response.headers.update(NO_CACHE)
     return {
         "configured": mode is not None,
@@ -102,7 +109,8 @@ async def agent_status(auth: AuthDependency, response: Response) -> dict[str, An
         "model": {"cloudflare": cf.MODEL, "ollama_local": LOCAL_MODEL, "gemini": GEMINI_MODEL}.get(
             mode or "", ""
         ),
-        "requires_opt_in": True,
+        "requires_opt_in": not default_on,
+        "default_on": default_on,
         "image_preview": mode in {"gemini", "cloudflare"},
     }
 
@@ -273,7 +281,7 @@ def _read_card(view: Overview, plan: Plan, scope: Scope) -> dict[str, Any]:
     value = view.income_paise if income else view.spend_paise
     label = "income" if income else "spending"
     text = (
-        f"{_amount(value)} across {count} confirmed entries."
+        f"{_amount(value)} across {count} confirmed {'entry' if count == 1 else 'entries'}."
         if count
         else (
             "No matching income was recorded here."
