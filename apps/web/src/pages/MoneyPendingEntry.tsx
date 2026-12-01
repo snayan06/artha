@@ -1,0 +1,69 @@
+import { useRef, useState } from 'react'
+import { Ellipsis } from 'lucide-react'
+import { formatMoney } from '../lib/money'
+import { indiaDate } from '../lib/moneyChat'
+import { isValidTransactionDate } from '../lib/date'
+import { AppLink } from '../lib/router'
+import type { CaptureContext, TransactionDraft } from '../types'
+
+type Props = {
+  id: string; draft: TransactionDraft; stored: unknown; ctx: CaptureContext; connected: boolean
+  onEdit: (draft: TransactionDraft) => void; onSave: (draft: TransactionDraft) => Promise<void>
+  onKeep: () => Promise<void>; onRetry?: () => void
+}
+const dayLabel = new Intl.DateTimeFormat('en-IN', {day:'numeric', month:'short', year:'numeric', timeZone:'Asia/Kolkata'})
+const entryKinds = {debit:'expense', credit:'income', transfer:'transfer'} as const
+
+export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, onSave, onKeep, onRetry}: Props) {
+  const [chosen, setChosen] = useState(''), [categoryChoice, setCategory] = useState('')
+  const [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const locked = useRef(false)
+  const valid = Number.isSafeInteger(draft.amountPaise) && draft.amountPaise > 0 && !!draft.merchant.trim()
+    && draft.merchant.length <= 240 && isValidTransactionDate(draft.occurredAt)
+  // A compact review must not hide fields that change the meaning of a payment.
+  const value = stored && typeof stored === 'object' && 'value' in stored && stored.value && typeof stored.value === 'object'
+    ? stored.value as Partial<TransactionDraft> : null
+  const simple = valid && draft.kind === 'debit' && !!value && Array.isArray(value.memberSplits) && !value.memberSplits.length
+    && !value.warnings?.length && !value.note && !value.platform && !value.subcategory && !value.metadata && !value.categorySuggestion
+    && value.destinationAccountId == null && !value.destinationAccount
+  const accounts = ctx.accounts
+  const knownAccount = draft.sourceAccountId == null ? undefined : accounts.find(a => String(a.id) === String(draft.sourceAccountId))
+  const sole = accounts.length === 1 && !draft.account && draft.sourceAccountId == null ? accounts[0] : undefined
+  const account = accounts.find(a => String(a.id) === chosen) ?? knownAccount ?? sole
+  const categories = ctx.categories.filter(c => c.kind !== 'income')
+  const inferredCategory = categories.find(c => c.name.toLowerCase() === draft.category.trim().toLowerCase())
+  const category = categories.find(c => c.name === categoryChoice) ?? inferredCategory
+  const edited = {...draft, ...(account && (chosen || knownAccount) ? {account:account.name,sourceAccountId:account.id} : {}), ...(category ? {category:category.name} : {})}
+  const tags = (draft.tags ?? []).filter(t => t.selected).map(t => t.name)
+  const date = valid && (draft.occurredAt === indiaDate() ? 'Today' : dayLabel.format(new Date(draft.occurredAt+'T12:00:00Z')))
+  async function act(action: () => Promise<void>, failure: string) {
+    if (locked.current || !connected) return
+    locked.current = true; setBusy(true); setError('')
+    try { await action() } catch { setError(failure) } finally { locked.current = false; setBusy(false) }
+  }
+  const options = <details className="money-entry-options"><summary aria-label="Entry options" title="Entry options"><Ellipsis size={19} aria-hidden="true"/></summary>
+    <button disabled={busy || !connected} onClick={()=>void act(onKeep,'Couldn’t keep this note. Try again.')}>Keep as note</button></details>
+  return <div className="money-entry" data-expense-note={id}>
+    {valid ? <>
+      <div className="money-entry-heading"><h2>{draft.merchant}</h2><strong>{formatMoney(draft.amountPaise)}</strong></div>
+      <p className="money-muted">{draft.kind === 'debit' ? (category?.name ?? 'Expense') : draft.kind === 'credit' ? 'Income' : 'Transfer'} · <time dateTime={draft.occurredAt}>{date}</time></p>
+      {simple && tags.length > 0 && <ul className="money-entry-tags" aria-label="Expense tags">{tags.map((tag,i)=><li key={i}>{tag}</li>)}</ul>}
+      {simple ? <>
+        {!inferredCategory && (categories.length ? <label className="money-entry-field">Category<select name="expense-category" value={categoryChoice} onChange={e=>setCategory(e.target.value)} disabled={busy}>
+          <option value="">Choose a category</option>{categories.map(c=><option key={c.id} value={c.name}>{c.name}</option>)}</select></label> : <p>No expense categories are available.</p>)}
+        {!knownAccount && !sole && (accounts.length ? <label className="money-entry-field">Which account did you pay from?<select name="payment-account" value={chosen} onChange={e=>setChosen(e.target.value)} disabled={busy}>
+          <option value="">Choose an account or card</option>{accounts.map(a=><option key={a.id} value={String(a.id)}>{a.name}</option>)}</select></label> : <p><AppLink to="/settings">Add a payment account in Settings</AppLink> to save this expense.</p>)}
+        <div className="money-actions"><button className="money-entry-primary" disabled={!account || !category || busy || !connected} onClick={()=>{
+          if (account && category) void act(()=>onSave({...edited,account:account.name,sourceAccountId:account.id,category:category.name}),'Couldn’t verify the save. Your choices are still here. Try saving again.')
+        }}>{busy ? 'Please wait…' : account ? 'Save from '+account.name : 'Save expense'}</button>
+        <button className="money-entry-edit" disabled={busy} onClick={()=>onEdit(edited)}>Edit details</button>{options}</div>
+      </> : <div className="money-actions"><button className="money-entry-primary" disabled={busy} onClick={()=>onEdit(draft)}>Review {entryKinds[draft.kind]}</button>{options}</div>}
+    </> : <>
+      <strong>Chat note</strong><p className="money-muted">To count this as a transaction, add the details.</p>
+      <div className="money-actions"><button onClick={()=>onEdit(draft)} disabled={busy}>Add transaction details</button>
+        {onRetry && <button disabled={busy || !connected} onClick={onRetry}>Try assistant</button>}{options}</div>
+    </>}
+    {!connected && <p className="money-muted">Reconnect to save. Your note stays here.</p>}
+    {error && <p role="alert" className="money-warning">{error}</p>}
+  </div>
+}

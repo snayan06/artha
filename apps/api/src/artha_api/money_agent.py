@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from .transaction_metadata import grounded_chat_tags
+
 IST = ZoneInfo("Asia/Kolkata")
 Month = Annotated[str, Field(pattern=r"^(?:19|20)\d{2}-(?:0[1-9]|1[0-2])$")]
 Short = Annotated[str, Field(min_length=1, max_length=100)]
@@ -341,5 +343,9 @@ def checked_draft(
         draft.to_account_id = None
     if not draft.category or categories.get(draft.category) not in (draft.kind, "both"):
         draft.category = None
-    draft.tags = list(dict.fromkeys(t.casefold() for t in draft.tags if t.strip()))
+    draft.tags = (
+        list(grounded_chat_tags(message, draft.description, draft.category))
+        if draft.kind == "expense"
+        else []
+    )
     return draft

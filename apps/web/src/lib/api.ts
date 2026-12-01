@@ -339,7 +339,7 @@ function mapMetadataEvidence(raw: unknown): NonNullable<TransactionDraft['metada
   }
 }
 
-function mapDraftMetadata(raw: JsonObject): Pick<TransactionDraft, 'platform' | 'subcategory' | 'categorySuggestion' | 'metadata' | 'tags'> {
+export function mapDraftMetadata(raw: JsonObject): Pick<TransactionDraft, 'platform' | 'subcategory' | 'categorySuggestion' | 'metadata' | 'tags'> {
   const platform = raw.platform === null || raw.platform === undefined ? undefined : safeText(raw.platform, '', 100) || undefined
   const subcategory = raw.subcategory === null || raw.subcategory === undefined ? undefined : safeText(raw.subcategory, '', 80) || undefined
 

@@ -1,8 +1,24 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import * as api from './api'
-import { getPrivateReport, indiaDate, runMoneyAgent } from './moneyChat'
+import { confirmDiary, getPrivateReport, indiaDate, runMoneyAgent, type DiaryRow } from './moneyChat'
+import type { TransactionDraft } from '../types'
 
 const turn = '30000000-0000-4000-8000-000000000001'
+describe('saving a reviewed chat expense', () => {
+  afterEach(() => vi.restoreAllMocks())
+  it('includes the reviewed envelope for selected tags only', async () => {
+    const call = vi.spyOn(api,'request').mockResolvedValue({})
+    const row: DiaryRow = {id:turn,text:'145 office lunch',status:'pending',version:2,created_at:'2026-12-01T08:30:00Z',updated_at:'2026-12-01T08:30:00Z',reply:null,draft:null,receipt_id:null}
+    const draft: TransactionDraft = {kind:'debit',merchant:'Paratha',amountPaise:14500,occurredAt:'2026-12-01',
+      account:'Practice bank',sourceAccountId:'account',category:'Food & Dining',sourceText:row.text,note:'',memberSplits:[],confidence:'review',
+      tags:[{name:'Work Meal',normalizedName:'work meal',selected:true,confidence:.5,source:'model_suggested',reviewStatus:'needs_review'}]}
+    await confirmDiary(row,draft)
+    await confirmDiary(row,{...draft,tags:[]})
+    const bodies = call.mock.calls.map(([,init])=>JSON.parse(String(init?.body)))
+    expect(bodies[0]).toMatchObject({version:2,draft:{amount_paise:14500,metadata:{version:1,evidence:{},attributes:[]},tags:[{normalized_name:'work meal',review_status:'reviewed'}]}})
+    expect(bodies[1].draft.metadata).toBeNull()
+  })
+})
 const scope = { month: '2026-11' }
 const event = (type: string, data: object) => 'event: ' + type + '\r\ndata: ' + JSON.stringify({turn_id: turn, ...data}) + '\r\n\r\n'
 function stream(s: string) {

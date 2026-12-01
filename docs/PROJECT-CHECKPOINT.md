@@ -11,6 +11,8 @@ the concise handoff between the user and Codex. Use the
 
 ## How to maintain this checkpoint
 
+**Everyday purchase journey (1 December):** Reproduced a short meal entry on the isolated practice login: the model found the amount and category but the chat hid both. The compact [expense review](MONEY-ASSISTANT.md#save-a-purchase-in-chat) shows the recognized fields, requests only missing choices and uses the existing explicit-confirm endpoint. Pending notes work without retyping or a migration. Account selection alone cannot save money. Desktop/mobile acceptance uses only the practice account.
+
 **Chat composer (1 December):** The paperclip in recent chat stages a screenshot locally;
 Send reads it, and using its suggestion never confirms a transaction. Chat preferences live
 under the heading’s **⋯** menu, including on the dashboard. For the approved personal/practice

@@ -1,11 +1,15 @@
 from collections.abc import AsyncIterator
+from copy import deepcopy
+from datetime import date
 from typing import Any
+from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from artha_api.money_chat_routes import router
+from artha_api.money_agent import Draft, checked_draft
+from artha_api.money_chat_routes import router, rpc_row
 from artha_api.production_routes import production_client
 
 ID = "00000000-0000-4000-8000-000000000001"
@@ -145,3 +149,103 @@ async def test_production_diary_cannot_be_used_without_bearer() -> None:
     async with AsyncClient(transport=ASGITransport(app), base_url="https://test") as client:
         assert (await client.get(PATH)).status_code == 401
         assert (await client.post(PATH, json={"id": ID, "text": "synthetic"})).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("note", "description", "expected"),
+    [
+        ("165 poha", "Poha", []),
+        ("165 poha for office lunch", "Poha", ["work meal"]),
+        ("165 poha on a retreat", "Poha", []),  # Not the standalone word "treat".
+        ("165 work meal", "Work Meal", []),  # Never duplicate a main field.
+    ],
+)
+async def test_suggested_tags_do_not_prevent_reviewed_expense_confirmation(
+    api: tuple[AsyncClient, RecordingDB],
+    note: str,
+    description: str,
+    expected: list[str],
+) -> None:
+    today = date(2026, 11, 30)
+    checked = checked_draft(
+        Draft(
+            kind="expense",
+            description=description,
+            amount_paise=16500,
+            occurred_on=today,
+            category="Food & Dining",
+            tags=["food", "work meal", "spicy"],
+        ),
+        note,
+        {UUID(ID): "Practice bank"},
+        {"Food & Dining": "expense"},
+        today,
+    )
+    assert checked and checked.tags == expected and checked.account_id is None
+    client, db = api
+    assert not db.calls
+    reviewed_tags = [
+        {
+            "name": tag,
+            "normalized_name": tag,
+            "source": "user_corrected",
+            "confidence": 0.5,
+            "review_status": "reviewed",
+        }
+        for tag in checked.tags
+    ]
+    reviewed = {
+        "source_account_id": ID,
+        "description": checked.description,
+        "kind": checked.kind,
+        "amount_paise": checked.amount_paise,
+        "category": checked.category,
+        "personal_share_paise": checked.amount_paise,
+        "occurred_at": AT,
+        "tags": reviewed_tags,
+        "metadata": {"version": 1, "evidence": {}, "attributes": []} if reviewed_tags else None,
+    }
+    res = await client.post(PATH + "/" + ID + "/confirm", json={"version": 1, "draft": reviewed})
+    assert res.status_code == 200
+    assert [name for name, _ in db.calls] == ["money_chat_confirm"]
+    assert db.calls[0][1]["p_draft"]["tags"] == reviewed_tags
+
+
+def test_old_draft_tag_repair_changes_only_its_pending_review_projection() -> None:
+    raw_tags = [
+        {
+            "name": name,
+            "normalizedName": name.lower(),
+            "selected": selected,
+            "confidence": confidence,
+        }
+        for name, selected, confidence in (
+            ("Spicy", True, 0.5),
+            ("Work Meal", True, 99),
+            ("Work Meal", False, 0.5),
+            ("WORK MEAL", True, 0.5),
+            ("Treat", True, 0.5),
+        )
+    ]
+    raw = {
+        **ROW,
+        "text": "165 poha for office lunch",
+        "draft": {
+            "format": "review-v1",
+            "value": {
+                "kind": "debit",
+                "merchant": "Poha",
+                "category": "Food & Dining",
+                "amountPaise": 16500,
+                "tags": raw_tags,
+            },
+        },
+    }
+    original = deepcopy(raw)
+    reviewed = rpc_row(raw)
+    assert reviewed.draft and reviewed.draft["value"]["tags"] == [
+        {"name": "Work Meal", "normalizedName": "work meal", "selected": False, "confidence": 0.5}
+    ]
+    assert raw == original
+    for status in ("answered", "cancelled", "confirmed"):
+        assert rpc_row({**raw, "status": status}).draft == raw["draft"]

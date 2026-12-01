@@ -174,6 +174,19 @@ SAFE_TAG_PHRASES: dict[str, tuple[str, ...]] = {
     "Work Meal": ("work meal", "client meal", "office lunch"),
 }
 
+
+def grounded_chat_tags(source_text: str, *reserved_labels: str | None) -> dict[str, str]:
+    """Chat tags are optional: only offer ledger-supported labels evidenced in the note."""
+    text = normalize_key(source_text)
+    reserved = {normalize_key(label) for label in reserved_labels if label}
+    return {
+        normalize_key(name): name
+        for name, phrases in SAFE_TAG_PHRASES.items()
+        if normalize_key(name) not in reserved
+        and any(re.search(rf"\b{re.escape(phrase)}\b", text) for phrase in phrases)
+    }
+
+
 CANONICAL_ATTRIBUTE_VALUES: dict[AttributeKey, dict[str, str]] = {
     "meal_occasion": {
         "breakfast": "Breakfast",

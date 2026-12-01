@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .production_routes import ClientDependency, ProductionDraft
+from .transaction_metadata import grounded_chat_tags, normalize_key
 
 router = APIRouter(prefix="/api/v1/money-chat/messages", tags=["money-chat"])
 View = Literal["recent", "archive"]
@@ -92,7 +93,36 @@ def rpc_row(result: Any) -> DiaryRow:
         result = result[0]
     if not isinstance(result, dict):
         raise HTTPException(503, "diary result unavailable")
-    return DiaryRow.model_validate(result)
+    row = DiaryRow.model_validate(result)
+    # Older chat clients saved arbitrary model labels on drafts. Adapt the review
+    # view, not the stored row or any confirmed transaction. Never reselect a tag.
+    if row.status == "pending" and row.draft and row.draft.get("format") == "review-v1":
+        value = row.draft.get("value")
+        if isinstance(value, dict) and isinstance(value.get("tags"), list):
+            labels = (value.get(k) for k in ("merchant", "category", "platform", "subcategory"))
+            allowed = (
+                grounded_chat_tags(row.text, *(s for s in labels if isinstance(s, str)))
+                if value.get("kind") == "debit"
+                else {}
+            )
+            tags = []
+            for tag in value["tags"]:
+                if not isinstance(tag, dict) or not isinstance(tag.get("name"), str):
+                    continue
+                confidence = tag.get("confidence")
+                if (
+                    not isinstance(confidence, (int, float))
+                    or isinstance(confidence, bool)
+                    or not 0 <= confidence <= 1
+                    or not isinstance(tag.get("selected"), bool)
+                ):
+                    continue
+                key = normalize_key(tag["name"])
+                name = allowed.pop(key, None)
+                if name:
+                    tags.append({**tag, "name": name, "normalizedName": key})
+            row.draft = {**row.draft, "value": {**value, "tags": tags}}
+    return row
 
 
 async def read_page(client: ClientDependency, params: Search) -> Page:

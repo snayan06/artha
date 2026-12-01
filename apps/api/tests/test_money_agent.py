@@ -158,7 +158,7 @@ def test_draft_validation_does_not_guess_amount_account_or_day():
     checked = checked_draft(
         Draft(**fields), "25k groceries", {ID: "Bank"}, {"Groceries": "expense"}, today
     )
-    assert checked and checked.account_id is None and checked.tags == ["food"]
+    assert checked and checked.account_id is None and checked.tags == []
     for note in (
         "25 groceries",
         "25k groceries 120 petrol",
