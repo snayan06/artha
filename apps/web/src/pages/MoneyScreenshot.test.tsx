@@ -27,7 +27,7 @@ describe('Screenshot review',()=>{
     expect(await screen.findByRole('img')).toBeVisible();expect(server).not.toHaveBeenCalled()
     expect(screen.getByText(/Send the image to Cloudflare Workers AI/)).toBeVisible()
     await user.click(screen.getByRole('button',{name:'Send screenshot'}));expect(await screen.findByText('Paid ₹50 for lunch')).toBeVisible()
-    expect(onUse).not.toHaveBeenCalled();await user.click(screen.getByRole('button',{name:'Use as editable note'}))
+    expect(onUse).not.toHaveBeenCalled();await user.click(screen.getByRole('button',{name:'Use these details'}))
     expect(onUse).toHaveBeenCalledExactlyOnceWith('Paid ₹50 for lunch');expect(screen.queryByRole('img')).toBeNull()
   })
   it.each(['balances','clarify','transaction'] as const)('does not overwrite an existing note for %s',async(kind)=>{
@@ -37,10 +37,10 @@ describe('Screenshot review',()=>{
     await user.click(await screen.findByRole('button',{name:'Send screenshot'}));await screen.findByText('Fixture suggestion')
     if(kind==='transaction'){
       expect(onUse).not.toHaveBeenCalled()
-      await user.click(screen.getByRole('button',{name:'Add to my note'}))
+      await user.click(screen.getByRole('button',{name:'Add to message'}))
       expect(onUse).toHaveBeenCalledExactlyOnceWith('My note · Fixture suggestion')
     }
-    else expect(screen.queryByRole('button',{name:'Use as editable note'})).toBeNull()
+    else expect(screen.queryByRole('button',{name:'Use these details'})).toBeNull()
     if(kind==='balances')expect(screen.getByRole('link',{name:/Accounts & cards/})).toHaveAttribute('href','/settings')
     if(kind!=='transaction')expect(onUse).not.toHaveBeenCalled()
   })
