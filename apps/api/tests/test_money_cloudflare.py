@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from artha_api import money_cloudflare as cf
-from artha_api.money_agent import Plan, PlannerError, PlannerQuotaError
+from artha_api.money_agent import Draft, Plan, PlannerError, PlannerQuotaError
 from artha_api.money_agent_routes import _check_recipient
 from artha_api.money_image import ImageFacts
 from artha_api.money_policy import personal_planner, private_mode
@@ -35,10 +35,18 @@ async def test_exact_destination_text_and_inline_jpeg_are_separate_and_validated
             == f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions"
         )
         assert req.headers["authorization"] == "Bearer sample-token"
+        assert req.headers["accept"] == "application/json"
+        assert req.headers["accept-encoding"] == "identity"
         body = json.loads(req.content)
         assert body["model"] == cf.MODEL and body["stream"] is False and "tools" not in body
-        assert body["response_format"] == {"type": "json_object"}
+        assert body["chat_template_kwargs"] == {"enable_thinking": False}
+        assert 0 < body["max_completion_tokens"] < 1024
         payload = body["messages"][1]["content"]
+        shape = Plan if isinstance(payload, str) else ImageFacts
+        assert body["response_format"] == {
+            "type": "json_schema",
+            "json_schema": {"name": shape.__name__, "schema": shape.model_json_schema()},
+        }
         if isinstance(payload, str):
             assert json.loads(payload) == {"message": "sample"}
             return httpx.Response(200, json=reply({"action": "spending"}))
@@ -59,6 +67,20 @@ async def test_exact_destination_text_and_inline_jpeg_are_separate_and_validated
     assert (await planner.choose(Plan, "select", {"message": "sample"})).action == "spending"
     assert (await planner.choose_jpeg(ImageFacts, "read", "ZmFrZQ==")).amount_paise == 21700
     assert planner.calls_used == 2
+
+
+async def test_capture_uses_the_draft_schema_and_rejects_an_invalid_money_type():
+    def respond(req):
+        fmt = json.loads(req.content)["response_format"]["json_schema"]
+        assert fmt == {"name": "Draft", "schema": Draft.model_json_schema()}
+        return httpx.Response(200, json=reply({
+            "kind": "expense", "description": "Practice ticket", "occurred_on": "2026-12-01",
+            "amount_paise": "21700",
+        }))
+
+    planner = cf.WorkersPlanner(ACCOUNT, "test", transport=httpx.MockTransport(respond))
+    with pytest.raises(PlannerError):
+        await planner.choose(Draft, "draft", {"message": "Practice ticket"})
 
 
 @pytest.mark.parametrize(

@@ -26,6 +26,16 @@ Disable model use by unsetting the tier and private-provider settings and redepl
 
 ## Evidence and next gate
 
+**1 December — Cloudflare pilot.** The production API is configured for the two authorized
+owners only, after verifying Workers Free. In the separate practice ledger, the deployed
+image reader returned “Paid ₹217 for transport” on a generated ticket; a non-enabled login
+could not use either hosted feature. The initial text planner timed out on an ordinary bus
+expense. Money Chat now requests a small, schema-constrained answer without a separate
+thinking pass and still validates every field server-side. A timeout never creates a
+transaction. To test, open [Money Chat](https://artha-web-one.vercel.app/money?login=test),
+sign in to the practice ledger and enable Cloudflare under **Assistant settings**.
+Only an explicit confirmation should change the dashboard.
+
 - The fixed-example and free-form paths use the same turn orchestration. Only the former is bound to in-memory, immutable fictional tools. Ledger tools are always authenticated and server-owned; the model never gets credentials, SQL, a write tool or the ability to choose another owner.
 - [Why direct Gemini transport and a separate real ADK eval?](artifacts/architecture/money-chat-planner-transport.md) One model decides what to do. Application code calculates the money. The optional ADK smoke test runs a real agent event loop with simulated provider responses; it is not a model benchmark.
 - Run `make check` from the repo root. To inspect the synthetic eval suite with **zero** provider calls: `cd apps/api && uv run python -m artha_api.money_examples_eval`. It covers 17 cases, including Hinglish, dates, transfers, card repayments and ambiguous notes. To measure real accuracy, verify the free-project key, supply it only to that process, then run with `--hosted --free-tier-confirmed --case transfer-arrow` before running the full suite. Report exact passes and failed cases, not just whether the model returned JSON.
