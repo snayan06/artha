@@ -4,7 +4,25 @@ const MiB = 1024 * 1024
 export const READABLE_IMAGE_TYPES = 'image/jpeg,image/png'
 const invalid = () => new Error('Choose a PNG or JPEG screenshot under 10 MB.')
 const tooBig = () => new Error('This image is too large. Crop it to the payment or balance you want to read.')
-export type ImageSuggestion = { kind: 'transaction' | 'balances' | 'clarify'; suggestion: string }
+type ReceiptCheck = { paid_on:string; amount_paise:number; matches?:Array<{id:string;label:string}> }
+export type ImageSuggestion = { kind: 'transaction' | 'balances' | 'clarify'; suggestion: string; receipt?:ReceiptCheck }
+
+function checkedReceipt(value:unknown):ReceiptCheck {
+  if (!value || typeof value!=='object' || !('paid_on' in value) || typeof value.paid_on!=='string' ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value.paid_on) || !('amount_paise' in value) ||
+    typeof value.amount_paise!=='number' || !Number.isSafeInteger(value.amount_paise) || value.amount_paise<=0) throw new Error('Unverified receipt.')
+  const check:ReceiptCheck={paid_on:value.paid_on,amount_paise:value.amount_paise}
+  if ('matches' in value) {
+    if (!Array.isArray(value.matches) || value.matches.length>3) throw new Error('Unverified matches.')
+    check.matches=value.matches.map((match:unknown)=>{
+      if (!match || typeof match!=='object' || !('id' in match) || typeof match.id!=='string' ||
+        !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(match.id) || !('label' in match) ||
+        typeof match.label!=='string' || !match.label.trim() || match.label.length>160) throw new Error('Unverified match.')
+      return {id:match.id,label:match.label}
+    })
+  }
+  return check
+}
 
 // Bound decoded pixel count before decoding. A tiny compressed PNG can represent a huge canvas.
 function dimensions(bytes: ArrayBuffer, type: string): [number, number] {
@@ -58,5 +76,6 @@ export async function readScreenshot(blob: Blob, signal: AbortSignal, provider?:
     body:JSON.stringify({mime_type:'image/jpeg', image_base64:btoa(binary), consent:true})})
   if (!data || typeof data !== 'object' || !('kind' in data) || !['transaction','balances','clarify'].includes(String(data.kind))
     || !('suggestion' in data) || typeof data.suggestion !== 'string' || !data.suggestion.trim() || data.suggestion.length > 220 || /[\r\n]/.test(data.suggestion)) throw new Error('Unverified suggestion.')
-  return {kind:data.kind as ImageSuggestion['kind'],suggestion:data.suggestion.trim()}
+  return {kind:data.kind as ImageSuggestion['kind'],suggestion:data.suggestion.trim(),
+    ...(data.kind==='transaction' && 'receipt' in data ? {receipt:checkedReceipt(data.receipt)} : {})}
 }

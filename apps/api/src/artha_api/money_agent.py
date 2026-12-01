@@ -439,8 +439,14 @@ def checked_draft(
         or (card_repayment and draft.to_account_id not in credit_card_ids)
     ):
         draft.to_account_id = None
-    if not draft.category or categories.get(draft.category) not in (draft.kind, "both"):
-        draft.category = None
+    # Return the household's exact spelling. Model capitalization alone should
+    # never discard a good suggestion, and a label from another direction is invalid.
+    category_key = " ".join((draft.category or "").split()).casefold()
+    eligible = [
+        label for label, kind in categories.items()
+        if kind in (draft.kind, "both") and " ".join(label.split()).casefold() == category_key
+    ]
+    draft.category = eligible[0] if len(eligible) == 1 and draft.kind != "transfer" else None
     draft.tags = (
         list(grounded_chat_tags(message, draft.description, draft.category))
         if draft.kind == "expense"

@@ -749,7 +749,7 @@ branch, companions, or arbitrary attributes. attributes may use only meal_occasi
 order_channel. meal_occasion values must be exactly Breakfast, Brunch, Lunch, Dinner, or Snack.
 order_channel values must be exactly Delivery, Pickup, Dine In, In Store, or Online; never put a
 merchant or platform name there. Tags may only be these canonical names: Date Night, Work Meal,
-On Vacation, or Treat, and the matching phrase must be explicit in the utterance. Office lunch is
+Work Trip, Lodging, On Vacation, or Treat, and the matching phrase must be explicit. Office lunch is
 an explicit Work Meal phrase. Model-created
 evidence sources may only be user_explicit or model_suggested.
 The response root is an object with a result property. Inside result, include every field required

@@ -390,6 +390,7 @@ describe('QuickAddPage', () => {
 
     await user.type(screen.getByLabelText('Amount in rupees'), '250')
     await user.type(screen.getByLabelText('Description'), 'Manual transfer')
+    await user.selectOptions(screen.getByLabelText('Category'), 'Other')
     await user.click(screen.getByRole('button', { name: /confirm and add transaction/i }))
 
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1))
@@ -429,6 +430,7 @@ describe('QuickAddPage', () => {
       categories: [{ id: 'other', name: 'Other', kind: 'both' }]
     })
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Paid from account' })).toHaveDisplayValue('ICICI'))
+    await user.selectOptions(screen.getByLabelText('Category'), 'Other')
     expect(confirmButton).toBeEnabled()
     await user.click(confirmButton)
 
@@ -479,6 +481,7 @@ describe('QuickAddPage', () => {
     expect(screen.getByRole('combobox', { name: 'Paid from account' })).toHaveDisplayValue('HDFC')
     await user.type(screen.getByLabelText('Amount in rupees'), '450')
     await user.type(screen.getByLabelText('Description'), 'Lunch')
+    await user.selectOptions(screen.getByLabelText('Category'), 'Other')
     const confirmButton = screen.getByRole('button', { name: /confirm and add transaction/i })
     expect(confirmButton).toBeEnabled()
     await user.click(confirmButton)
@@ -502,6 +505,7 @@ describe('QuickAddPage', () => {
     await user.click(screen.getByRole('button', { name: 'Enter details manually' }))
     await user.type(screen.getByLabelText('Amount in rupees'), '123')
     await user.type(screen.getByLabelText('Description'), 'Coffee')
+    await user.selectOptions(screen.getByLabelText('Category'), 'Other')
     const confirmButton = screen.getByRole('button', { name: /confirm and add transaction/i })
     await user.dblClick(confirmButton)
 
@@ -530,6 +534,7 @@ describe('QuickAddPage', () => {
     await user.click(screen.getByRole('button', { name: 'Enter details manually' }))
     await user.type(screen.getByLabelText('Amount in rupees'), '123')
     await user.type(screen.getByLabelText('Description'), 'Coffee')
+    await user.selectOptions(screen.getByLabelText('Category'), 'Other')
     const confirmButton = screen.getByRole('button', { name: /confirm and add transaction/i })
     await user.click(confirmButton)
     expect(await screen.findByText(/nothing was saved/i)).toBeInTheDocument()
@@ -625,6 +630,7 @@ describe('QuickAddPage', () => {
     await user.click(screen.getByRole('radio', { name: label }))
     await user.type(screen.getByLabelText('Amount in rupees'), '125')
     await user.type(screen.getByLabelText('Description'), `${label} correction`)
+    if (label === 'Expense') await user.selectOptions(screen.getByLabelText('Category'), expectedCategory)
     if (label === 'Transfer') {
       await user.selectOptions(screen.getByRole('combobox', { name: 'Transfer to account' }), '1')
     }
@@ -640,19 +646,36 @@ describe('QuickAddPage', () => {
     }))
   })
 
+  it('updates an unconfirmed manual hint as the description changes but honors an explicit override', async () => {
+    const user=userEvent.setup(), onConfirm=vi.fn()
+    vi.mocked(api.getCaptureContext).mockResolvedValue({...context, categories:[...context.categories,{id:'t',name:'Travel',kind:'expense'}]})
+    render(<RouterProvider><QuickAddPage onConfirm={onConfirm} members={[]} /></RouterProvider>)
+    await user.click(screen.getByRole('button',{name:'Enter details manually'}))
+    const description=screen.getByLabelText('Description')
+    const category=screen.getByRole('combobox',{name:'Category'})
+    await user.type(description,'Hotel room')
+    expect(category).toHaveValue('Travel')
+    await user.clear(description);await user.type(description,'Fern')
+    expect(category).toHaveValue('')
+    await user.selectOptions(category,'Other')
+    await user.clear(description);await user.type(description,'Hotel stay')
+    expect(category).toHaveValue('Other')
+    expect(onConfirm).not.toHaveBeenCalled()
+  })
+
   it('filters server-owned categories by transaction direction', async () => {
     const user = userEvent.setup()
     render(<RouterProvider><QuickAddPage onConfirm={vi.fn()} members={[]} /></RouterProvider>)
     await user.click(screen.getByRole('button', { name: 'Enter details manually' }))
 
     const category = screen.getByRole('combobox', { name: 'Category' })
-    expect(category).toHaveDisplayValue('Food & Dining')
+    expect(category).toHaveValue('')
     expect(screen.getByRole('option', { name: 'Food & Dining' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'Salary' })).not.toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'Other' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('radio', { name: 'Income' }))
-    expect(category).toHaveDisplayValue('Salary')
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveDisplayValue('Salary')
     expect(screen.getByRole('option', { name: 'Salary' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'Food & Dining' })).not.toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'Other' })).toBeInTheDocument()

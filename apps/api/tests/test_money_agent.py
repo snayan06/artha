@@ -263,6 +263,34 @@ def test_generic_or_duplicate_card_nickname_never_supplies_an_account(message, a
     assert draft and draft.account_id is None
 
 
+@pytest.mark.parametrize("prediction,expected", [
+    ("TRAVEL", "Travel"), ("dining   out", "Dining Out"), ("lodging", None), ("Salary", None),
+])
+def test_category_choice_uses_household_spelling_and_expense_scope(prediction, expected):
+    today = date(2026, 11, 30)
+    candidate = Draft(
+        kind="expense", description="Guesthouse", amount_paise=85000,
+        occurred_on=today, category=prediction,
+    )
+    result = checked_draft(
+        candidate, "850 guesthouse", {},
+        {"Travel": "expense", "Dining Out": "both", "Salary": "income"}, today,
+    )
+    assert result and result.category == expected
+
+
+@pytest.mark.parametrize("message,expected", [
+    ("850 hotel room on a business trip", ["lodging", "work trip"]),
+    ("850 dinner at the hotel", []),
+    ("850 monthly room rent", []),
+])
+def test_travel_tags_are_grounded_not_assumed_from_a_location(message, expected):
+    today = date(2026, 11, 30)
+    draft = Draft(kind="expense", description="Example", amount_paise=85000, occurred_on=today)
+    result = checked_draft(draft, message, {}, {}, today)
+    assert result and result.tags == expected
+
+
 @pytest.mark.parametrize(
     "message",
     [

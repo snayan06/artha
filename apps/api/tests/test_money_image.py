@@ -133,6 +133,71 @@ async def test_worker_at_capacity_rejects_without_read(ready, monkeypatch):
         assert (await c.post(URL, content=MARKER)).status_code == 429
 
 
+@pytest.mark.parametrize("lookup_works", [True, False])
+async def test_dated_expense_checks_only_own_posted_purchases_on_india_day(
+    ready, monkeypatch, lookup_works
+):
+    from fastapi import HTTPException
+
+    from artha_api.money_image import ImageFacts
+
+    class FakePlanner:
+        async def choose_jpeg(self, *_):
+            return ImageFacts(
+                subject="expense",
+                currency="INR",
+                amount_paise=25235,
+                category="travel",
+                paid_on="2026-01-02",
+            )
+
+    match_id = "00000000-0000-4000-8000-000000000616"
+    household = "00000000-0000-4000-8000-000000000808"
+    calls = []
+
+    class Ledger:
+        async def rpc(self, name):
+            assert name == "get_current_household"
+            return household
+
+        async def request(self, method, table, *, params):
+            assert method == "GET" and params["household_id"] == "eq." + household
+            if table == "household_members":
+                return [{"profile_id": OWNER, "role": "owner"}]
+            assert table == "transactions"
+            calls.append(params)
+            if not lookup_works:
+                raise HTTPException(503, MARKER)
+            return [{"id": match_id, "merchant": "Sample Inn"}]
+
+    monkeypatch.setattr(routes, "GeminiPlanner", lambda key: FakePlanner())
+    monkeypatch.setattr(routes, "rest_client_for_request", lambda *args: Ledger())
+    async with client(ready) as c:
+        r = await c.post(URL, json=payload())
+    assert r.status_code == 200
+    assert r.json()["suggestion"] == "Paid ₹252.35 for travel on 2026-01-02"
+    review = r.json()["receipt"]
+    assert review["amount_paise"] == 25235 and review["paid_on"] == "2026-01-02"
+    if lookup_works:
+        assert review["matches"] == [{"id": match_id, "label": "Sample Inn"}]
+    else:
+        assert "matches" not in review and MARKER not in r.text
+    assert calls == [
+        {
+            "select": "id,merchant",
+            "household_id": "eq." + household,
+            "direction": "eq.expense",
+            "status": "eq.posted",
+            "currency": "eq.INR",
+            "amount_paise": "eq.25235",
+            "and": "(occurred_at.gte.2026-01-02T00:00:00+05:30,"
+            "occurred_at.lt.2026-01-03T00:00:00+05:30)",
+            "order": "occurred_at.desc,id.desc",
+            "limit": "3",
+        }
+    ]
+
+
 @pytest.mark.parametrize(
     ("change", "code"),
     [

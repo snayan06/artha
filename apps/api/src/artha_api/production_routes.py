@@ -72,6 +72,43 @@ async def production_client(
 ClientDependency = Annotated[SupabaseRestClient, Depends(production_client)]
 
 
+class ExpenseCategoryName(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def clean_name(cls, value: Any) -> Any:
+        return " ".join(value.split()) if isinstance(value, str) else value
+
+
+class ExpenseCategoryChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    category_id: UUID
+    expected_category_id: UUID | None = None
+
+
+@router.post("/api/v1/expense-categories", tags=["transactions"])
+async def create_expense_category(
+    payload: ExpenseCategoryName, client: ClientDependency,
+) -> CaptureContextCategory:
+    return CaptureContextCategory.model_validate(
+        await client.rpc("ensure_expense_category", {"p_name": payload.name})
+    )
+
+
+@router.patch("/api/v1/transactions/{transaction_id}/expense-category", tags=["transactions"])
+async def change_expense_category(
+    transaction_id: UUID, payload: ExpenseCategoryChange, client: ClientDependency,
+) -> CaptureContextCategory:
+    return CaptureContextCategory.model_validate(await client.rpc("set_expense_category", {
+        "p_transaction_id": str(transaction_id),
+        "p_category_id": str(payload.category_id),
+        "p_expected_category_id": str(payload.expected_category_id)
+        if payload.expected_category_id is not None else None,
+    }))
+
+
 CAPTURE_MISSING_PRIORITY = (
     "amount_paise",
     "kind",

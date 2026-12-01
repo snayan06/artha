@@ -19,6 +19,11 @@ the concise handoff between the user and Codex. Use the
 
 ## How to maintain this checkpoint
 
+**Pilot candidate, not a production sign-off:** Draft capture now offers category suggestions
+with editable household choices and explicit label creation. An audited category-only change
+keeps saved receipts and balances intact. Mobile and desktop journeys used synthetic expenses.
+Release requires migration 20261202010000 in the verified live project before UI rollout.
+
 **Current handoff — everyday accounts and cards:** The provisioned username opens the same private, persistent ledger; it is no longer a disposable test identity. Keep both everyday owners out of write tests. Do not clean, combine or seed their accounts. An explicit credit-card purchase keeps its pending amount and asks for a saved card or lets the owner add one in chat. An absent card is never replaced by the sole bank. Creating a card and confirming the purchase are separate actions. Dashboard → Current balances → Manage accounts & cards opens setup. Single and bulk balance updates distinguish money owed from a credit in the owner's favor. The repeatable phone/laptop acceptance case uses fictional amounts; perform only read-only checks in the owner workspace. [User guide](MONEY-ASSISTANT.md#save-a-purchase-in-chat).
 
 **Expense-first copy (1 December):** A saved purchase now tells you the amount, what it was for and the known payment account. Recent chat hides skipped entries by default, including older messages with a stored “Note kept” reply. Skipping does not write a transaction or delete history. Payment confirmation, dashboard totals and existing balances are unchanged. See the [daily capture flow](MONEY-ASSISTANT.md#save-a-purchase-in-chat).

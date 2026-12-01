@@ -11,6 +11,8 @@ from .auth import AuthContext
 
 GENERIC_DATABASE_CONFLICT = "database write conflicts with existing data"
 SAFE_DATABASE_CONFLICT_DETAILS = {
+    "category name unavailable for expenses": "That name is already used for another category.",
+    "expense category has changed; refresh it first": "The category changed. Please refresh.",
     "an active account with this name already exists": (
         "An active account with this name already exists."
     ),
