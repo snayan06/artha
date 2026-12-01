@@ -13,7 +13,7 @@ export type AnswerCard = { kind: 'answer' | 'clarify'; title: string; text: stri
 export type AgentDraft = { kind: 'draft'; title: string; text: string; draft: { kind: 'expense' | 'income' | 'transfer'; amount_paise: number; description: string; occurred_on: string; account_id?: string | null; to_account_id?: string | null; category?: string | null; tags?: string[] }}
 export type AgentResult = AnswerCard | AgentDraft
 export type ReportQuestion = 'spending' | 'income' | 'merchants' | 'compare'
-export type AgentStatus = { configured: boolean; private_reports: boolean; provider: string; model: string; image_preview?: boolean }
+export type AgentStatus = { configured: boolean; private_reports: boolean; provider: string; model: string; image_preview?: boolean; default_on?: boolean }
 export type Overview = {
   month: string; income_paise: number; spend_paise: number; income_count: number; expense_count: number
   merchants: Array<{ label: string; amount_paise: number; source_count: number }>

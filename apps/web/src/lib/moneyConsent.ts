@@ -10,20 +10,21 @@ export function moneyConsentKey(owner: string | undefined, provider: string | un
     : null
 }
 
-export function moneyConsentEnabled(key: string | null) {
+export function moneyConsentEnabled(key: string | null, defaultOn = false) {
   if (!key || denied.has(key)) return false
-  try { return window.localStorage.getItem(key) === 'true' } catch { return false }
+  try {
+    const saved = window.localStorage.getItem(key)
+    return saved === 'true' || (saved === null && defaultOn)
+  } catch { return false }
 }
 
 export function setMoneyConsent(key: string | null, on: boolean) {
   if (!key) return false
   denied.add(key)
   try {
-    if (on) window.localStorage.setItem(key, 'true')
-    else {
-      try { window.localStorage.removeItem(key) } catch { window.localStorage.setItem(key, 'false') }
-    }
-    if (on && window.localStorage.getItem(key) !== 'true') return false
+    const choice = String(on)
+    window.localStorage.setItem(key, choice)
+    if (window.localStorage.getItem(key) !== choice) return false
     denied.delete(key)
     return true
   } catch { return false }
@@ -36,6 +37,6 @@ function subscribe(notify: () => void) {
   return () => { window.removeEventListener('storage', notify); window.removeEventListener(changed, notify) }
 }
 
-export function useMoneyConsent(key: string | null) {
-  return useSyncExternalStore(subscribe, () => moneyConsentEnabled(key), () => false)
+export function useMoneyConsent(key: string | null, defaultOn = false) {
+  return useSyncExternalStore(subscribe, () => moneyConsentEnabled(key, defaultOn), () => false)
 }

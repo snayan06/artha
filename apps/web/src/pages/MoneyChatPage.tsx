@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { Archive, ArrowUp, BookOpen, Check, MessageCircle, RefreshCw } from 'lucide-react'
+import { Archive, ArrowUp, BookOpen, Check, Ellipsis, MessageCircle, RefreshCw } from 'lucide-react'
 import { Button } from '../components/ui'
 import { ApiError } from '../lib/api'
 import { AppLink, useRouter } from '../lib/router'
@@ -10,7 +10,7 @@ import type { CaptureContext, HouseholdMember, TransactionDraft } from '../types
 import { QuickAddPage } from './QuickAddPage'
 import { MoneyDashboard } from './MoneyDashboard'
 import { MoneyAnswer as Answer, MoneyAssistantPanel } from './MoneyAssistantPanel'
-import { MoneyScreenshot } from './MoneyScreenshot'
+import { MoneyScreenshot, type AttachmentControls } from './MoneyScreenshot'
 import { ConnectionContext } from '../lib/network'
 import './moneyWorkspace.css'
 
@@ -55,7 +55,8 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   // Do not enable arbitrary user text on an older server that lacks this release's capabilities.
   const consentKey = moneyConsentKey(ownerId, agentStatus?.private_reports === true && agentStatus.configured ? agentStatus.provider : undefined)
   const provider = consentKey !== null
-  const consent = useMoneyConsent(consentKey)
+  const defaultOn = agentStatus?.default_on === true && agentStatus.provider === 'Cloudflare Workers AI'
+  const consent = useMoneyConsent(consentKey, defaultOn)
   const connected = useContext(ConnectionContext) === 'online'
   const [statusFailed, setStatusFailed] = useState(false)
   const [work, setWork] = useState<Record<string,string>>({}), controllers = useRef(new Map<string,AbortController>())
@@ -102,13 +103,13 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     finally { if (gen.current === key) setLoading(false) }
   }
   async function run(row: DiaryRow, askScope: Scope, fromDashboard: boolean) {
-    if (!consent || !moneyConsentEnabled(consentKey) || controllers.current.has(row.id)) return
+    if (!consent || !moneyConsentEnabled(consentKey, defaultOn) || controllers.current.has(row.id)) return
     const abort = new AbortController(); controllers.current.set(row.id, abort)
     const timer = window.setTimeout(() => abort.abort(), 45000)
     setWork(v => ({ ...v, [row.id]: 'Contacting Artha…' }))
     try {
       const result = await runMoneyAgent(row.id, row.text, askScope, abort.signal, s => { if (live.current) setWork(v => ({ ...v, [row.id]: s })) }, agentStatus?.provider)
-      if (!live.current || abort.signal.aborted || !moneyConsentEnabled(consentKey)) return
+      if (!live.current || abort.signal.aborted || !moneyConsentEnabled(consentKey, defaultOn)) return
       if (result.kind === 'draft' && !fromDashboard) {
         update(await patchDiary(row, 'pending', { format: 'review-v1', value: suggestedDraft(row, result, context) }, result.text))
       } else if (result.kind !== 'draft') {
@@ -165,29 +166,33 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   if (editing && !dashboard) return <QuickAddPage key={editing.row.id} members={members}
     diaryReview={{ initial: editing.draft, close: () => setEditing(null), keep: d => perform(() => patchDiary(editing.row, 'pending', { format: 'review-v1', value: d }, null), editing.row) }}
     onConfirm={d => perform(() => confirmDiary(editing.row, d), editing.row, true)} />
-  const optIn = provider && <details className="money-permissions"><summary><span>Assistant settings</span> · {consent ? 'On' : 'Off'}</summary>
+  const optIn = provider && <details className="money-options" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open=false}} onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus()}}}>
+    <summary title="Chat options" aria-label="Chat options"><Ellipsis size={22} aria-hidden="true"/></summary>
+    <div className="money-options-panel"><strong>Chat preferences</strong>
     <label><input type="checkbox" checked={consent} onChange={e => {
       if (!e.target.checked) controllers.current.forEach(c => c.abort())
       if (!setMoneyConsent(consentKey, e.target.checked)) setError('This browser couldn’t save your assistant preference. The assistant is off on this page.')
-    }} /> Use {agentStatus?.provider || 'the configured model'} for my typed messages. Remember this choice for my account in this browser. The model receives my text and selected month. Drafts also share account names, types, IDs and category labels. It cannot save transactions.</label>
+    }} /> Use the assistant in this browser</label>
+    <p>{agentStatus?.provider} reads messages you send and the selected month. For drafts, it also receives account names, types, IDs and category labels. Only you can confirm a transaction.</p></div>
   </details>
   const tools = <MoneyAssistantPanel scope={dashboard ? scope : initialScope()} openReceipt={openReceipt}
     chatState={provider ? 'available' : statusFailed ? 'unknown' : agentStatus ? 'disabled' : 'checking'} version={changedLedger}/>
-  const composer = <>{clarification && <p className="money-muted">Add the missing detail, then send: {clarification}</p>}<form className="money-compose" onSubmit={e => { e.preventDefault(); void send() }}>
+  const composer = (attachment?: AttachmentControls) => <>{clarification && <p className="money-muted">Add the missing detail, then send: {clarification}</p>}<form className="money-compose" onSubmit={e => { e.preventDefault(); if (posting || attachment?.busy) return; if(attachment?.send) attachment.send(); else void send() }}>
+    {attachment?.picker}
     <label className="sr-only" htmlFor="money-input">{dashboard ? 'Ask about this view' : provider && consent ? 'Money note or question' : 'Money note'}</label>
     <input id="money-input" ref={input} placeholder={dashboard ? 'Ask about this view…' : provider && consent ? 'Add a note or ask a question…' : 'Add a money note…'} value={text} autoComplete="off" maxLength={1200}
       onKeyDown={e => { if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault() }} onChange={e => setText(e.target.value)} />
-    <button className="money-send" aria-label={dashboard ? 'Send question' : 'Send note'} disabled={posting || !text.trim() || (dashboard && !consent)}><ArrowUp size={20} aria-hidden="true"/></button>
+    <button className="money-send" aria-label={attachment?.send ? 'Send screenshot' : dashboard ? 'Send question' : 'Send note'} disabled={posting || attachment?.busy || (!attachment?.send && !text.trim()) || (dashboard && !consent)}><ArrowUp size={20} aria-hidden="true"/></button>
   </form></>
   return <div className="money-workspace">
     <nav className="money-tabs" aria-label="Money workspace"><AppLink to="/money" aria-current={!dashboard ? 'page' : undefined}><MessageCircle size={17}/>Money chat</AppLink>
       <AppLink to="/money/dashboard" aria-current={dashboard ? 'page' : undefined}><BookOpen size={17}/>Dashboard</AppLink></nav>
-    <header className="money-heading"><h1>{dashboard ? 'Dashboard' : view === 'archive' ? 'Chat archive' : 'Money chat'}</h1>
-      <p>{dashboard ? 'Your confirmed entries, at a glance.' : view === 'archive' ? 'Older conversations stay here. Nothing is deleted after 30 days.' : 'Jot down a purchase or income. Check your spending and income. Only confirmed entries change your ledger.'}</p></header>
+    <header className="money-heading"><div className="money-heading-row"><h1>{dashboard ? 'Dashboard' : view === 'archive' ? 'Chat archive' : 'Money chat'}</h1>{optIn}</div>
+      <p>{dashboard ? 'Your confirmed entries, at a glance.' : view === 'archive' ? 'Older conversations stay here. Nothing is deleted after 30 days.' : 'Log a payment or ask about your money.'}</p></header>
     {error && <p role="alert" className="money-warning">{error} <button onClick={()=>{setError('');reload()}}>Refresh chat</button></p>}
     <p role="status" className="sr-only">{notice}</p>
     {dashboard ? <MoneyDashboard scope={scope} setScope={s => { setScope(s); setInlineAnswer(null) }} ctx={context} refresh={changedLedger} onOpen={openReceipt}>
-      {tools}{optIn}{provider && consent && composer}{Object.values(work).map((s,i) => <p role="status" key={i}>{s}</p>)}{inlineAnswer && <><Answer card={inlineAnswer} open={openReceipt}/>{inlineAnswer.kind === 'clarify' && <button disabled={!!text.trim()} onClick={()=>addDetail(inlineQuestion.current,inlineAnswer.text)}>Add a detail</button>}</>}
+      {tools}{provider && consent && composer()}{Object.values(work).map((s,i) => <p role="status" key={i}>{s}</p>)}{inlineAnswer && <><Answer card={inlineAnswer} open={openReceipt}/>{inlineAnswer.kind === 'clarify' && <button disabled={!!text.trim()} onClick={()=>addDetail(inlineQuestion.current,inlineAnswer.text)}>Add a detail</button>}</>}
     </MoneyDashboard> : <>
       <div className="money-toolbar"><button onClick={() => { setView(view === 'recent' ? 'archive' : 'recent'); setQuery(''); setTypedQuery(''); setNotice('') }}><Archive size={16}/>{view === 'recent' ? 'Archive' : 'Recent chat'}</button>
         <button onClick={()=>{setError('');reload()}} aria-label="Refresh chat history"><RefreshCw size={16}/></button></div>
@@ -210,9 +215,9 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
           : <p>{row.reply || 'Note kept. No transaction was added.'}</p>}
         </div>
       </article>)}</div>
-      {view === 'recent' && connected && consentKey && consent && agentStatus?.image_preview === true &&
-        <MoneyScreenshot key={consentKey} consentKey={consentKey} provider={agentStatus.provider} hasText={!!text} onUse={s=>{setText(existing=>existing || s);input.current?.focus()}}/>}
-      {view === 'recent' && <div className="money-composer-area">{optIn}{composer}</div>}
+      {view === 'recent' && <div className="money-composer-area">{connected && consentKey && consent && agentStatus?.image_preview === true
+        ? <MoneyScreenshot key={consentKey} consentKey={consentKey} defaultOn={defaultOn} provider={agentStatus.provider} text={text} onUse={s=>{setText(s);input.current?.focus()}}>{composer}</MoneyScreenshot>
+        : composer()}</div>}
     </>}
     <footer className="money-foot"><AppLink to="/transactions">All transactions</AppLink><AppLink to="/shared">Shared balances</AppLink><AppLink to="/add">Add a transaction</AppLink><AppLink to="/settings">Settings &amp; backups</AppLink></footer>
   </div>

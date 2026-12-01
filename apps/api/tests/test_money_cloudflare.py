@@ -7,10 +7,20 @@ from artha_api import money_cloudflare as cf
 from artha_api.money_agent import Draft, Plan, PlannerError, PlannerQuotaError
 from artha_api.money_agent_routes import _check_recipient
 from artha_api.money_image import ImageFacts
-from artha_api.money_policy import personal_planner, private_mode
+from artha_api.money_policy import assistant_default_on, personal_planner, private_mode
 
 ACCOUNT = "a" * 32
 OWNER = "00000000-0000-4000-8000-000000000181"
+
+
+def test_default_is_separate_from_access_and_bound_to_the_approved_recipient(monkeypatch):
+    monkeypatch.delenv("ARTHA_MONEY_CHAT_CLOUDFLARE_DEFAULT_ON_OWNERS", raising=False)
+    assert not assistant_default_on(OWNER, "cloudflare")
+    monkeypatch.setenv("ARTHA_MONEY_CHAT_CLOUDFLARE_DEFAULT_ON_OWNERS", OWNER)
+    assert assistant_default_on(OWNER, "cloudflare")
+    assert not assistant_default_on("00000000-0000-4000-8000-000000000182", "cloudflare")
+    assert not assistant_default_on(OWNER, None)
+    assert not assistant_default_on(OWNER, "gemini")
 
 
 def reply(value, finish="stop"):

@@ -63,8 +63,8 @@ describe('Private Money Chat', () => {
     const patch=vi.spyOn(service,'patchDiary').mockImplementation(async(r,status,draft,reply)=>({...r,status,draft,reply,version:r.version+1}))
     const confirm=vi.spyOn(service,'confirmDiary')
     show();await screen.findByText('Your next purchase starts here.')
-    await user.click(screen.getByText('Assistant settings'))
-    await user.click(screen.getByRole('checkbox',{name:/Use Gemini for my typed messages/}))
+    await user.click(screen.getByLabelText('Chat options'))
+    await user.click(screen.getByRole('checkbox',{name:/Use the assistant/}))
     await user.type(screen.getByLabelText(/^Money note/),pending.text+'{enter}')
     await waitFor(()=>expect(patch).toHaveBeenCalledTimes(1))
     expect(model).toHaveBeenCalledWith(pending.id,pending.text,{month:service.indiaDate().slice(0,7)},expect.any(AbortSignal),expect.any(Function),'Gemini')
@@ -183,8 +183,8 @@ describe('Private Money Chat', () => {
     vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,provider:'Ollama on this server',model:'test'})
     const model=vi.spyOn(service,'runMoneyAgent')
     show();await screen.findByText('Your next purchase starts here.')
-    await user.click(screen.getByText('Assistant settings'))
-    const checkbox=screen.getByRole('checkbox',{name:/Use Ollama on this server/})
+    await user.click(screen.getByLabelText('Chat options'))
+    const checkbox=screen.getByRole('checkbox',{name:/Use the assistant/})
     expect(checkbox).not.toBeChecked()
     expect(screen.getByRole('textbox',{name:'Money note'})).toBeEnabled()
     await user.click(checkbox)
@@ -195,7 +195,7 @@ describe('Private Money Chat', () => {
   it('remembers opt-in only for the same owner and provider; revocation also survives the next visit',async()=>{
     const user=userEvent.setup(), model=vi.spyOn(service,'runMoneyAgent')
     let page=show()
-    async function preference(){await user.click(await screen.findByText('Assistant settings'));return screen.getByRole('checkbox')}
+    async function preference(){await user.click(await screen.findByLabelText('Chat options'));return screen.getByRole('checkbox')}
     await user.click(await preference())
     expect(localStorage.length).toBe(1); expect(localStorage.getItem(localStorage.key(0)!)).toBe('true')
     page.unmount();page=show(false,'owner-B');expect(await preference()).not.toBeChecked()
@@ -208,11 +208,25 @@ describe('Private Money Chat', () => {
     expect(model).not.toHaveBeenCalled()
   })
 
+  it('starts the approved pilot in chat mode, but remembers an explicit Off on reload',async()=>{
+    const user=userEvent.setup()
+    vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,image_preview:true,default_on:true,provider:'Cloudflare Workers AI',model:'hosted'})
+    let page=show()
+    expect(await screen.findByRole('button',{name:'Attach screenshot'})).toBeVisible()
+    expect(screen.getByLabelText('Money note or question')).toBeEnabled()
+    expect(screen.getByText('Chat preferences')).not.toBeVisible()
+    await user.click(screen.getByLabelText('Chat options'));await user.click(screen.getByRole('checkbox'))
+    page.unmount();page=show()
+    await screen.findByLabelText('Chat options')
+    expect(screen.queryByRole('button',{name:'Attach screenshot'})).toBeNull()
+    expect(screen.getByLabelText('Money note')).toBeEnabled()
+  })
+
   it('does not send an in-flight saved note if another tab revoked access before the diary write returned',async()=>{
     const user=userEvent.setup()
     let finish!: (row:service.DiaryRow)=>void
     const save=vi.spyOn(service,'addDiary').mockImplementation(()=>new Promise(resolve=>{finish=resolve})), model=vi.spyOn(service,'runMoneyAgent')
-    show();await user.click(await screen.findByText('Assistant settings'))
+    show();await user.click(await screen.findByLabelText('Chat options'))
     await user.click(screen.getByRole('checkbox'))
     await user.type(screen.getByRole('textbox',{name:'Money note or question'}),'my note{enter}')
     await waitFor(()=>expect(save).toHaveBeenCalledTimes(1))
@@ -224,7 +238,7 @@ describe('Private Money Chat', () => {
 
   it('defaults to off if the browser will not save or read a permission',async()=>{
     const user=userEvent.setup(), model=vi.spyOn(service,'runMoneyAgent')
-    show();await user.click(await screen.findByText('Assistant settings'))
+    show();await user.click(await screen.findByLabelText('Chat options'))
     vi.spyOn(localStorage,'setItem').mockImplementation(()=>{throw Error('storage unavailable')})
     const box=screen.getByRole('checkbox');await user.click(box)
     expect(await screen.findByRole('alert')).toHaveTextContent('couldn’t save your assistant preference')
@@ -234,12 +248,12 @@ describe('Private Money Chat', () => {
   it.each(['Google Gemini','Cloudflare Workers AI'])('exposes image reading only for the opted-in %s owner in recent chat; leaving discards the panel',async(provider)=>{
     const user=userEvent.setup()
     vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,image_preview:true,provider,model:'hosted'})
-    show();await user.click(await screen.findByText('Assistant settings'))
-    expect(screen.queryByText('Read a screenshot')).toBeNull();await user.click(screen.getByRole('checkbox'))
-    await user.click(screen.getByText('Read a screenshot'));expect(screen.getByLabelText('Choose screenshot')).toBeVisible()
-    await user.click(screen.getByRole('button',{name:'Archive'}));expect(screen.queryByText('Read a screenshot')).toBeNull()
-    await user.click(screen.getByRole('button',{name:'Recent chat'}));expect(screen.getByText('Read a screenshot')).toBeVisible()
-    await user.click(screen.getByText('Assistant settings'));await user.click(screen.getByRole('checkbox'))
-    expect(screen.queryByText('Read a screenshot')).toBeNull()
+    show();await user.click(await screen.findByLabelText('Chat options'))
+    expect(screen.queryByRole('button',{name:'Attach screenshot'})).toBeNull();await user.click(screen.getByRole('checkbox'))
+    await user.click(screen.getByRole('button',{name:'Attach screenshot'}));expect(screen.getByLabelText('Choose screenshot')).toBeInTheDocument()
+    await user.click(screen.getByRole('button',{name:'Archive'}));expect(screen.queryByRole('button',{name:'Attach screenshot'})).toBeNull()
+    await user.click(screen.getByRole('button',{name:'Recent chat'}));expect(screen.getByRole('button',{name:'Attach screenshot'})).toBeVisible()
+    await user.click(screen.getByLabelText('Chat options'));await user.click(screen.getByRole('checkbox'))
+    expect(screen.queryByRole('button',{name:'Attach screenshot'})).toBeNull()
   })
 })

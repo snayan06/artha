@@ -17,6 +17,14 @@ from .money_gemini import GeminiPlanner, gemini_api_key
 LOCAL_MODEL = "qwen3:4b-instruct"
 
 
+def assistant_default_on(owner: str, mode: str | None) -> bool:
+    """A separate, explicit owner approval, never inherited by another provider."""
+    if mode != "cloudflare":
+        return False
+    approved = getenv("ARTHA_MONEY_CHAT_CLOUDFLARE_DEFAULT_ON_OWNERS", "").split(",")
+    return bool(owner) and owner.lower() in {v.strip().lower() for v in approved if v.strip()}
+
+
 def example_key() -> str | None:
     # The operator must verify the project's free/billing-disabled status in AI Studio.
     if getenv("ARTHA_MONEY_CHAT_GEMINI_TIER") != "free_verified":
