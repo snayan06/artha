@@ -16,7 +16,7 @@ There are no fictional controls in the signed-in chat or dashboard. Developer ex
 
 Send **65 chai**. Artha shows the amount, description, category and purchase date together. If you did not say how you paid, it asks for a bank, card, wallet or cash account. When there is just one account, its name is on the Save button. **Sending and choosing an account never post an expense.** Tap **Save from [account]** to count it. **Expense saved → View receipt** shows what was recorded.
 
-Use **Edit details** for a wrong date, category or suggested tag. Transfers and shared expenses need the fuller review. An older pending purchase opens the same way, without sending the text again. If Artha could not interpret a message, **Add transaction details** lets you finish it yourself. **Entry options → Keep as note** leaves it out of spending.
+Use **Edit details** for a wrong date, category or suggested tag. Transfers and shared expenses need the fuller review. An older pending purchase opens the same way, without sending the text again. If Artha could not interpret a message, **Add transaction details** lets you finish it yourself. **Entry options → Skip this entry** hides an unwanted message without adding spending. To see it again, open **⋯ → Show skipped messages** in recent chat; it also remains in the archive when old enough.
 
 ## Activate without surprises
 

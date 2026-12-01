@@ -9,12 +9,12 @@ import type { CaptureContext, TransactionDraft } from '../types'
 type Props = {
   id: string; draft: TransactionDraft; stored: unknown; ctx: CaptureContext; connected: boolean
   onEdit: (draft: TransactionDraft) => void; onSave: (draft: TransactionDraft) => Promise<void>
-  onKeep: () => Promise<void>; onRetry?: () => void
+  onSkip: () => Promise<void>; onRetry?: () => void
 }
 const dayLabel = new Intl.DateTimeFormat('en-IN', {day:'numeric', month:'short', year:'numeric', timeZone:'Asia/Kolkata'})
 const entryKinds = {debit:'expense', credit:'income', transfer:'transfer'} as const
 
-export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, onSave, onKeep, onRetry}: Props) {
+export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, onSave, onSkip, onRetry}: Props) {
   const [chosen, setChosen] = useState(''), [categoryChoice, setCategory] = useState('')
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const locked = useRef(false)
@@ -42,7 +42,7 @@ export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, on
     try { await action() } catch { setError(failure) } finally { locked.current = false; setBusy(false) }
   }
   const options = <details className="money-entry-options"><summary aria-label="Entry options" title="Entry options"><Ellipsis size={19} aria-hidden="true"/></summary>
-    <button disabled={busy || !connected} onClick={()=>void act(onKeep,'Couldn’t keep this note. Try again.')}>Keep as note</button></details>
+    <button disabled={busy || !connected} onClick={()=>void act(onSkip,'Couldn’t skip this entry. Try again.')}>Skip this entry</button></details>
   return <div className="money-entry" data-expense-note={id}>
     {valid ? <>
       <div className="money-entry-heading"><h2>{draft.merchant}</h2><strong>{formatMoney(draft.amountPaise)}</strong>{options}</div>
@@ -59,11 +59,10 @@ export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, on
         <button className="money-entry-edit" disabled={busy} onClick={()=>onEdit(edited)}>Edit details</button></div>
       </> : <div className="money-actions"><button className="money-entry-primary" disabled={busy} onClick={()=>onEdit(draft)}>Review {entryKinds[draft.kind]}</button></div>}
     </> : <>
-      <strong>Chat note</strong><p className="money-muted">To count this as a transaction, add the details.</p>
       <div className="money-actions"><button onClick={()=>onEdit(draft)} disabled={busy}>Add transaction details</button>
         {onRetry && <button disabled={busy || !connected} onClick={onRetry}>Try assistant</button>}{options}</div>
     </>}
-    {!connected && <p className="money-muted">Reconnect to save. Your note stays here.</p>}
+    {!connected && <p className="money-muted">Reconnect to save this entry.</p>}
     {error && <p role="alert" className="money-warning">{error}</p>}
   </div>
 }

@@ -45,16 +45,16 @@ export function MoneyScreenshot({ consentKey, defaultOn = false, provider, text,
     {phase==='preparing' && <p role="status">Preparing your screenshot…</p>}
     {prepared && <div className="money-attachment-chip">
       <img src={prepared.url} width={48} height={48} alt="Attached screenshot"/>
-      <div><strong>Screenshot attached</strong><small>{phase==='reading'?'Reading your screenshot…':result?'Preview ready':`Send the image to ${provider} to read it. Your note stays here.`}</small></div>
+      <div><strong>Screenshot attached</strong><small>{phase==='reading'?'Reading your screenshot…':result?'Preview ready':`Send the image to ${provider} to read it. Your message stays here.`}</small></div>
       <button aria-label="Remove image" title="Remove image" type="button" onClick={reset}><X size={18} aria-hidden="true"/></button>
     </div>}
     {error && <p role="alert">{error}</p>}
-    {result && <div className="money-tool-result" aria-live="polite"><h3>{result.kind==='balances'?'Balance details to check':result.kind==='transaction'?'Suggested money note':'More detail needed'}</h3>
+    {result && <div className="money-tool-result" aria-live="polite"><h3>{result.kind==='balances'?'Balance details to check':result.kind==='transaction'?'Payment details':'More detail needed'}</h3>
       <p>{result.suggestion}</p>
-      {result.kind==='transaction' && <>{note.length>1200 && <p>Shorten your note before adding the suggestion.</p>}
-        <div className="money-actions"><button type="button" disabled={note.length>1200} onClick={()=>{if(note.length<=1200 && allowed()){onUse(note);reset()}}}>{text.trim()?'Add to my note':'Use as editable note'}</button></div></>}
+      {result.kind==='transaction' && <>{note.length>1200 && <p>Shorten your message before adding the suggestion.</p>}
+        <div className="money-actions"><button type="button" disabled={note.length>1200} onClick={()=>{if(note.length<=1200 && allowed()){onUse(note);reset()}}}>{text.trim()?'Add to message':'Use these details'}</button></div></>}
       {result.kind==='balances' && <><p>This is a balance, not a purchase. In Accounts &amp; cards, choose <strong>Update all balances</strong> and review the amounts before saving.</p><AppLink to="/settings">Open Accounts &amp; cards →</AppLink></>}
-      {result.kind==='clarify' && <p>Choose another image or type the details in your note.</p>}
+      {result.kind==='clarify' && <p>Choose another image or type the details in your message.</p>}
     </div>}
     {children({picker:attach,send:prepared && !result ? ()=>void read() : undefined,busy:phase!=='idle'})}
   </div>

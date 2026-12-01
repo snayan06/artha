@@ -11,6 +11,8 @@ the concise handoff between the user and Codex. Use the
 
 ## How to maintain this checkpoint
 
+**Expense-first copy (1 December):** A saved purchase now tells you the amount, what it was for and the known payment account. Recent chat hides skipped entries by default, including older messages with a stored “Note kept” reply. Skipping does not write a transaction or delete history. Payment confirmation, dashboard totals and existing balances are unchanged. See the [daily capture flow](MONEY-ASSISTANT.md#save-a-purchase-in-chat).
+
 **Everyday purchase journey (1 December):** Reproduced a short meal entry on the isolated practice login: the model found the amount and category but the chat hid both. The compact [expense review](MONEY-ASSISTANT.md#save-a-purchase-in-chat) shows the recognized fields, requests only missing choices and uses the existing explicit-confirm endpoint. Pending notes work without retyping or a migration. Account selection alone cannot save money. Desktop/mobile acceptance uses only the practice account.
 
 **Live acceptance ([#72](https://github.com/snayan06/artha/pull/72)):** Verified the same previously pending purchase on desktop and phone widths, one explicit save from the practice bank, its receipt and its matching dashboard entry. A fresh message with a supported optional tag was kept as a chat note without a ledger write. On a narrow phone the secondary menu wrapped below Save; it now belongs beside the amount so the action row stays focused.

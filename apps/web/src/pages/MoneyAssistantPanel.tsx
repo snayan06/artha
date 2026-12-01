@@ -49,7 +49,7 @@ export function MoneyAssistantPanel({ scope, openReceipt, version, chatState }: 
 }) {
   return <div className="money-assistant-tools">
     <PrivateReports key={JSON.stringify([scope.month, scope.category, scope.account_id, scope.search, version])} scope={scope} openReceipt={openReceipt}/>
-    {chatState === 'disabled' && <p className="money-assistant-note">Custom questions aren’t enabled for this account. You can still use the reports above or add a money note.</p>}
+    {chatState === 'disabled' && <p className="money-assistant-note">Custom questions aren’t enabled for this account. You can still use the reports above or add a payment.</p>}
     {chatState === 'unknown' && <p className="money-assistant-note">We couldn’t check whether custom questions are available. You can still use these reports.</p>}
   </div>
 }

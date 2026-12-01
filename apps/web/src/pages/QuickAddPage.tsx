@@ -203,7 +203,7 @@ export function QuickAddPage({ onConfirm, members, diaryReview }: { onConfirm: (
 
   function leaveDraft() {
     if (diaryReview) {
-      if (!saving && (!draft || JSON.stringify(diaryReview.initial) === JSON.stringify(draft) || window.confirm('Leave without keeping these field edits? Your original chat note stays saved.'))) diaryReview.close()
+      if (!saving && (!draft || JSON.stringify(diaryReview.initial) === JSON.stringify(draft) || window.confirm('Leave without saving these edits? Your original message will still be in chat.'))) diaryReview.close()
       return
     }
     if ((capture.trim() || draft) && !window.confirm('Discard this unsaved transaction draft?')) return
@@ -271,7 +271,7 @@ export function QuickAddPage({ onConfirm, members, diaryReview }: { onConfirm: (
   return (
     <div className="mx-auto max-w-2xl">
       <button onClick={leaveDraft} className="mb-5 inline-flex min-h-11 items-center gap-2 rounded-xl py-2 pr-3 text-sm font-semibold text-[#66736d] tone-muted transition hover:text-moss-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-moss-400"><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back</button>
-      {diaryReview ? <div className="mb-5"><h1 className="text-3xl font-semibold tracking-tight">Review this note</h1><p className="mt-2 break-words text-sm tone-muted">{initialCapture}</p></div> : <><div className="mb-6">
+      {diaryReview ? <div className="mb-5"><h1 className="text-3xl font-semibold tracking-tight">Review transaction</h1><p className="mt-2 break-words text-sm tone-muted">{initialCapture}</p></div> : <><div className="mb-6">
         <div className="flex items-center gap-2 text-sm font-semibold text-moss-700"><Sparkles className="h-4 w-4" aria-hidden="true" /> Quick add</div>
         <h1 className="font-display mt-2 text-balance text-3xl font-bold tracking-[-0.05em] sm:text-4xl">What would you like to do?</h1>
         <p className="mt-2 text-sm text-[#718078] tone-muted">Add a transaction or ask Artha about your ledger. Write naturally.</p>
@@ -384,7 +384,7 @@ export function QuickAddPage({ onConfirm, members, diaryReview }: { onConfirm: (
             </div>}
 
             <div className="border-t border-line bg-[#fbfcfa] p-5 dark:bg-night-raised">
-              <div className="mb-4 flex items-start gap-2 text-xs text-[#6f7b75] tone-muted"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-moss-700" aria-hidden="true" /><p><strong className="text-ink">{diaryReview ? 'Your note is saved. No transaction yet.' : 'Nothing has been saved yet.'}</strong> Confirm only after these details look right.{usedFallback && ' Parsed safely on this device while the API is unavailable.'}</p></div>
+              <div className="mb-4 flex items-start gap-2 text-xs text-[#6f7b75] tone-muted"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-moss-700" aria-hidden="true" /><p><strong className="text-ink">{diaryReview ? 'Check the amount and payment account.' : 'Nothing has been saved yet.'}</strong> Confirm only after these details look right.{usedFallback && ' Parsed safely on this device while the API is unavailable.'}</p></div>
               {confirmationBlocker && <p role="status" aria-live="polite" className="mb-3 text-xs text-amber-800">{confirmationBlocker}</p>}
               <Button onClick={() => void confirm()} loading={saving} disabled={confirmationDisabled} className="w-full" icon={<Check className="h-4 w-4" aria-hidden="true" />}>Confirm and add transaction</Button>
               {diaryReview && <Button variant="ghost" className="mt-2 w-full" disabled={saving} onClick={async () => { setSaving(true); setError(''); try { await diaryReview.keep(draft) } catch (caught) { setError(userFacingFailure(caught, 'Draft changes could not be kept. Try again.')) } finally { setSaving(false) } }}>Keep draft for later</Button>}
