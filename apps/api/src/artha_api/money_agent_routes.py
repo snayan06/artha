@@ -367,6 +367,9 @@ async def run_with_tools(
             yield "result", _clarify()
             return
         accounts = {UUID(str(a.id)): a.name for a in context.accounts}
+        credit_card_ids = frozenset(
+            UUID(str(a.id)) for a in context.accounts if a.kind == "credit_card"
+        )
         categories: dict[str, str] = {c.name: c.kind for c in context.categories}
         yield "progress", {"text": "Preparing an unsaved draft"}
         candidate = await planner.choose(
@@ -374,7 +377,10 @@ async def run_with_tools(
             ROOT_PROMPT + " Propose one review-only draft. "
             "Amounts are integer paise. If not named, leave account IDs null. Use only listed "
             "accounts/categories. Today and relative days mean India time. Distinguish a "
-            "merchant from the payment account. Transfers have two ordered accounts.",
+            "merchant from the payment account. For a credit-card purchase, use kind expense "
+            "and only identify a specifically named credit_card, never a bank with the same "
+            "issuer. If the card isn't named or saved, leave account_id null; still prepare "
+            "the purchase. Paying a card bill is a transfer with two ordered accounts.",
             {
                 "message": req.message,
                 "today": today.isoformat(),
@@ -382,7 +388,9 @@ async def run_with_tools(
                 "categories": categories,
             },
         )
-        draft = checked_draft(candidate, req.message, accounts, categories, today)
+        draft = checked_draft(
+            candidate, req.message, accounts, categories, today, credit_card_ids=credit_card_ids
+        )
         yield (
             "result",
             _card(

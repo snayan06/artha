@@ -1,17 +1,20 @@
 import { ArrowLeft, Check, ChevronRight, Info, RotateCcw, ShieldCheck, Sparkles, UsersRound } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { Badge, Button, Card } from '../components/ui'
 import { CaptureClarificationCard } from '../components/CaptureClarificationCard'
 import { TransactionMetadataReview } from '../components/TransactionMetadataReview'
 import { UnifiedEntryComposer } from '../components/UnifiedEntryComposer'
+import { NewPurchaseCard } from '../components/AccountEditor'
+import { isCardPurchase } from '../lib/cardPurchase'
+import { ConnectionContext } from '../lib/network'
 import { CaptureDraftUnavailableError, getCaptureContext, isCaptureClarification, parseDraft } from '../lib/api'
 import { formatMoney, rupeesToPaise } from '../lib/money'
 import { isValidTransactionDate, localDateOffset } from '../lib/date'
 import { useRouter } from '../lib/router'
-import type { CaptureCategory, CaptureChoice, CaptureClarification, CaptureContext, CaptureTransactionKind, HouseholdMember, LedgerAccount, Transaction, TransactionDraft } from '../types'
+import type { CaptureCategory, CaptureChoice, CaptureClarification, CaptureContext, CaptureTransactionKind, HouseholdMember, LedgerAccount, ManagedAccount, Transaction, TransactionDraft } from '../types'
 
 interface DiaryReview { initial: TransactionDraft; keep: (draft: TransactionDraft) => Promise<void>; close: () => void }
-export function QuickAddPage({ onConfirm, members, diaryReview }: { onConfirm: (draft: TransactionDraft, idempotencyKey?: string) => Promise<Transaction | void>; members: HouseholdMember[]; diaryReview?: DiaryReview }) {
+export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged }: { onConfirm: (draft: TransactionDraft, idempotencyKey?: string) => Promise<Transaction | void>; members: HouseholdMember[]; diaryReview?: DiaryReview; onAccountChanged?: (card: ManagedAccount) => void }) {
   const { state, navigate, back } = useRouter()
   const initialCapture = diaryReview ? diaryReview.initial.sourceText : (state as { capture?: string } | null)?.capture ?? ''
   const [capture, setCapture] = useState(initialCapture)
@@ -20,6 +23,8 @@ export function QuickAddPage({ onConfirm, members, diaryReview }: { onConfirm: (
   const [parsing, setParsing] = useState(false)
   const [parseStatusIndex, setParseStatusIndex] = useState(0)
   const [saving, setSaving] = useState(false)
+  const [addingCard, setAddingCard] = useState(false)
+  const connected = useContext(ConnectionContext) === 'online'
   const [success, setSuccess] = useState<Transaction | null>(null)
   const [error, setError] = useState('')
   const [usedFallback, setUsedFallback] = useState(false)
@@ -131,7 +136,7 @@ export function QuickAddPage({ onConfirm, members, diaryReview }: { onConfirm: (
   function startManualEntry(sourceText = '') {
     invalidatePendingParse()
     const loadedContext = contextRef.current
-    const firstAccount = loadedContext?.accounts[0]
+    const firstAccount = isCardPurchase({kind:'debit',sourceText}) ? undefined : loadedContext?.accounts[0]
     const firstCategory = categoriesForKind(loadedContext, 'debit')[0]
     setDraft({ kind: 'debit', amountPaise: 0, merchant: '', category: firstCategory?.name ?? '', account: firstAccount?.name ?? '', sourceAccountId: firstAccount?.id, occurredAt: localDateOffset(0), note: '', memberSplits: [], confidence: 'review', sourceText })
     setClarification(null)
@@ -158,10 +163,12 @@ export function QuickAddPage({ onConfirm, members, diaryReview }: { onConfirm: (
 
   function changeKind(kind: CaptureTransactionKind) {
     invalidatePendingParse()
+    setAddingCard(false)
     setDraft((current) => {
       if (!current) return current
       const loadedContext = contextRef.current
-      const source = accountForId(loadedContext, current.sourceAccountId) ?? (diaryReview ? undefined : loadedContext?.accounts[0])
+      const eligible = sourceAccount(loadedContext, {...current,kind})
+      const source = eligible ?? (diaryReview || isCardPurchase({...current,kind}) ? undefined : loadedContext?.accounts[0])
       if (kind === 'transfer') {
         return {
           ...current,
@@ -225,6 +232,16 @@ export function QuickAddPage({ onConfirm, members, diaryReview }: { onConfirm: (
     setDraft(nextDraft)
   }
 
+  function cardAdded(card: ManagedAccount) {
+    const updated = contextRef.current
+    if (!updated) return
+    const item = {id:card.id,kind:card.kind,name:card.name}
+    const next = {...updated,accounts:[...updated.accounts.filter(a=>!sameEntityId(a.id,card.id)),item]}
+    contextRef.current = next; setContext(next); onAccountChanged?.(card)
+    setDraft(current=>current ? {...current,sourceAccountId:card.id,account:card.name} : current)
+    setAddingCard(false)
+  }
+
   function chooseClarification(choice: CaptureChoice) {
     if (!clarification || parsing) return
     const continuedText = `${clarification.sourceText}; ${choice.answer}`
@@ -253,10 +270,11 @@ export function QuickAddPage({ onConfirm, members, diaryReview }: { onConfirm: (
     )
   }
 
-  const accounts = context?.accounts ?? []
+  const cardOnly = draft != null && isCardPurchase(draft)
+  const accounts = cardOnly ? context?.accounts.filter(a=>a.kind === 'credit_card') ?? [] : context?.accounts ?? []
   const categoryOptions = draft ? categoriesForKind(context, draft.kind) : []
   const selectedCategory = draft ? matchingCategory(categoryOptions, draft.category) : undefined
-  const confirmationDisabled = !draft || !canConfirmDraft(draft, context, contextStatus)
+  const confirmationDisabled = addingCard || !draft || !canConfirmDraft(draft, context, contextStatus)
   const confirmationBlocker = draft ? confirmationBlockerFor(draft, context, contextStatus) : ''
   const showsMetadataReview = Boolean(
     draft?.kind === 'debit'
@@ -364,6 +382,9 @@ export function QuickAddPage({ onConfirm, members, diaryReview }: { onConfirm: (
                     } : draft.metadata
                   })} />}
               <AccountField label={draft.kind === 'transfer' ? 'Transfer from' : draft.kind === 'credit' ? 'Received in' : 'Paid from'} ariaLabel={draft.kind === 'transfer' ? 'Transfer from account' : draft.kind === 'credit' ? 'Received in account' : 'Paid from account'} accounts={accounts} selectedId={draft.sourceAccountId} onChange={(account) => editDraft({ ...draft, account: account.name, sourceAccountId: account.id })} />
+              {cardOnly && contextStatus === 'ready' && <div className="sm:col-span-2">{addingCard
+                ? <NewPurchaseCard connected={connected} onCancel={()=>setAddingCard(false)} onCreated={cardAdded}/>
+                : <button type="button" disabled={saving || !connected} className="min-h-11 text-sm font-semibold underline" onClick={()=>setAddingCard(true)}>Add a credit card</button>}</div>}
               {draft.kind === 'transfer' && <AccountField label="Transfer to" ariaLabel="Transfer to account" accounts={accounts} selectedId={draft.destinationAccountId} onChange={(account) => editDraft({ ...draft, destinationAccount: account.name, destinationAccountId: account.id })} />}
               <DateField value={draft.occurredAt} onChange={(value) => editDraft({ ...draft, occurredAt: value })} />
               {draft.kind === 'transfer' && (!draft.destinationAccountId || sameEntityId(draft.destinationAccountId, draft.sourceAccountId)) && <p className="mb-4 text-xs text-amber-800 sm:col-span-2">Choose a destination account that is different from the source.</p>}
@@ -438,8 +459,9 @@ function sameEntityId(left: TransactionDraft['sourceAccountId'], right: Transact
 
 function groundDraft(draft: TransactionDraft, context: CaptureContext | null, fallback = true): TransactionDraft {
   if (!context) return draft
-  const source = accountForId(context, draft.sourceAccountId)
-    ?? (fallback && draft.sourceAccountId === undefined ? context.accounts[0] : undefined)
+  const cardOnly = isCardPurchase(draft)
+  const source = sourceAccount(context,draft)
+    ?? (!cardOnly && fallback && draft.sourceAccountId === undefined ? context.accounts[0] : undefined)
   const destination = accountForId(context, draft.destinationAccountId)
   if (draft.kind === 'transfer') {
     return {
@@ -455,10 +477,15 @@ function groundDraft(draft: TransactionDraft, context: CaptureContext | null, fa
     ?? (fallback && !draft.category ? categoriesForKind(context, draft.kind)[0] : undefined)
   return {
     ...draft,
-    account: source?.name ?? draft.account,
-    sourceAccountId: source?.id ?? draft.sourceAccountId,
+    account: source?.name ?? (cardOnly ? '' : draft.account),
+    sourceAccountId: source?.id ?? (cardOnly ? undefined : draft.sourceAccountId),
     category: category?.name ?? draft.category
   }
+}
+
+function sourceAccount(context: CaptureContext | null, draft: TransactionDraft) {
+  const source = accountForId(context, draft.sourceAccountId)
+  return source && (!isCardPurchase(draft) || source.kind === 'credit_card') ? source : undefined
 }
 
 function canConfirmDraft(
@@ -469,7 +496,7 @@ function canConfirmDraft(
   if (contextStatus !== 'ready' || !context) return false
   if (draft.amountPaise <= 0 || !draft.merchant.trim() || draft.merchant.length > 240) return false
   if (!isValidTransactionDate(draft.occurredAt)) return false
-  if (!accountForId(context, draft.sourceAccountId)) return false
+  if (!sourceAccount(context, draft)) return false
   if (draft.kind === 'transfer') {
     return draft.category === 'Transfer'
       && draft.memberSplits.length === 0
@@ -491,7 +518,7 @@ function confirmationBlockerFor(
   if (!draft.merchant.trim()) return 'Enter a description.'
   if (draft.merchant.length > 240) return 'Description must be 240 characters or fewer.'
   if (!isValidTransactionDate(draft.occurredAt)) return 'Enter a valid transaction date.'
-  if (!accountForId(context, draft.sourceAccountId)) return 'Choose an active source account.'
+  if (!sourceAccount(context, draft)) return isCardPurchase(draft) ? 'Choose the credit card you used, or add it.' : 'Choose an active source account.'
   if (draft.kind === 'transfer') {
     if (!accountForId(context, draft.destinationAccountId) || sameEntityId(draft.sourceAccountId, draft.destinationAccountId)) {
       return 'Choose a different active destination account.'

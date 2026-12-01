@@ -51,13 +51,15 @@ describe('LoginPage', () => {
     expect(screen.getByRole('alert')).not.toHaveTextContent('wrong-value')
   })
 
-  it('opens the private test link without an email field and signs in through normal password auth', async () => {
-    window.history.replaceState(null, '', '/money?login=test')
+  it.each(['username', 'test'])('opens ?login=%s on the same saved ledger through normal password auth', async (login) => {
+    window.history.replaceState(null, '', `/money?login=${login}`)
     const user = userEvent.setup()
     const onPasswordSignIn = vi.fn().mockResolvedValue(undefined)
     const onSendLink = vi.fn()
     render(<LoginPage onSendLink={onSendLink} onPasswordSignIn={onPasswordSignIn} />)
-    expect(screen.getByRole('heading', { name: 'Sign in to your test ledger' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Sign in to Artha' })).toBeVisible()
+    expect(screen.getByText(/open your saved accounts, cards and transactions/i)).toBeVisible()
+    expect(document.body).not.toHaveTextContent(/test ledger|practice|demo ledger/i)
     expect(screen.queryByLabelText('Email address')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Username')).toHaveAttribute('autocomplete', 'username')
     await user.type(screen.getByLabelText('Username'), '  ARTHA-Test  ')
@@ -73,8 +75,7 @@ describe('LoginPage', () => {
     const onPasswordSignIn = vi.fn().mockRejectedValue(new Error('internal account: private@host.invalid'))
     const onSendLink = vi.fn()
     render(<LoginPage onSendLink={onSendLink} onPasswordSignIn={onPasswordSignIn} />)
-    await user.click(screen.getByRole('button', { name: 'Use a password instead' }))
-    await user.click(screen.getByRole('button', { name: 'Use a test username' }))
+    await user.click(screen.getByRole('button', { name: 'Sign in with a username' }))
     await user.type(screen.getByLabelText('Username'), 'somebody-else')
     await user.type(screen.getByLabelText('Password'), 'fixture-secret{Enter}')
     expect(onPasswordSignIn).not.toHaveBeenCalled()

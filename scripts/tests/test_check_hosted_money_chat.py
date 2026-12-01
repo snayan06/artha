@@ -40,6 +40,9 @@ class HostedMoneyChatTests(unittest.TestCase):
         for email_a, email_b in (
             ("ordinary@example.org", "artha-qa-test01-b@example.invalid"),
             ("artha-qa-test01-a@example.invalid", "ordinary@example.org"),
+            # The persistent username owner is never a disposable QA household.
+            ("artha-personal-test-01@example.invalid", "artha-qa-test01-b@example.invalid"),
+            ("artha-qa-test01-a@example.invalid", "artha-personal-test-01@example.invalid"),
             ("artha-qa-test01-a@example.invalid", "artha-qa-test02-b@example.invalid"),
             ("artha-qa-test01-a@example.invalid", "artha-qa-test01-a@example.invalid"),
         ):

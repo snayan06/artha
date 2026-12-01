@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RouterProvider } from '../lib/router'
 import * as api from '../lib/api'
@@ -22,7 +23,7 @@ function expenseNote(overrides: Partial<TransactionDraft> = {}): service.DiaryRo
 }
 function show(dashboard=false,ownerId='owner-A', captureContext=context) {
   const onConfirmed = vi.fn()
-  const result = render(<RouterProvider><MoneyChatPage ownerId={ownerId} dashboard={dashboard} context={captureContext} members={[]} onConfirmed={onConfirmed}/></RouterProvider>)
+  const result = render(<RouterProvider><MoneyChatPage ownerId={ownerId} dashboard={dashboard} context={captureContext} members={[]} onConfirmed={onConfirmed} onAccountChanged={vi.fn()}/></RouterProvider>)
   return {...result, onConfirmed}
 }
 describe('Private Money Chat', () => {
@@ -35,14 +36,91 @@ describe('Private Money Chat', () => {
   })
   afterEach(() => {cleanup(); vi.restoreAllMocks()})
 
+  const cedar = {id:'credit-a',name:'Cedar',kind:'credit_card'} as const
+  const bank = {id:'bank-only',name:'Cedar Savings',kind:'bank'} as const
+  it.each([
+    ['850 guesthouse by credit card',cedar.id], // old draft guessed the only saved card
+    ['850 guesthouse via Fern credit card',bank.id],
+    ['850 at Cedar paid by credit card',cedar.id], // merchant, not the card name
+    ['850 guesthouse via Cedar or Fern credit card',cedar.id],
+  ])('asks for a card on an ambiguous or unknown payment, including older drafts: %s', async(sourceText,sourceAccountId)=>{
+    const user=userEvent.setup(),row=expenseNote({sourceText,sourceAccountId,account:'Old selection'})
+    const ctx={...mealContext,accounts:[bank,cedar]}
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    vi.mocked(api.getCaptureContext).mockResolvedValue(ctx)
+    const confirm=vi.spyOn(service,'confirmDiary')
+    show(false,'owner-A',ctx)
+    const select=await screen.findByRole('combobox',{name:'Which credit card did you use?'})
+    expect(select).toHaveValue('')
+    expect(within(select).getByRole('option',{name:'Cedar'})).toBeVisible()
+    expect(within(select).queryByRole('option',{name:bank.name})).toBeNull()
+    expect(screen.getByRole('button',{name:'Save expense'})).toBeDisabled()
+    expect(screen.getByRole('button',{name:'Add a credit card'})).toBeEnabled()
+    await user.click(screen.getByRole('button',{name:'Edit details'}))
+    const paid=await screen.findByRole('combobox',{name:'Paid from account'})
+    expect(paid).toHaveValue('')
+    expect(within(paid).queryByRole('option',{name:bank.name})).toBeNull()
+    expect(screen.getByRole('button',{name:'Confirm and add transaction'})).toBeDisabled()
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('recognizes a unique named card but never confirms a purchase automatically',async()=>{
+    const row=expenseNote({sourceText:'850 for a guesthouse via Cedar credit-card',sourceAccountId:cedar.id,account:cedar.name})
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    const confirm=vi.spyOn(service,'confirmDiary')
+    show(false,'owner-A',{...mealContext,accounts:[bank,cedar]})
+    expect(await screen.findByRole('button',{name:'Save from Cedar'})).toBeEnabled()
+    expect(screen.queryByRole('combobox',{name:'Which credit card did you use?'})).toBeNull()
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('adds a missing card without losing the purchase or charging it; reuses the create key after a lost reply',async()=>{
+    const user=userEvent.setup(), first=expenseNote({sourceText:'850 for a room on Fern credit card'}),
+      second={...expenseNote({sourceText:'700 for a lamp by credit card'}),id:'another-draft'}
+    vi.mocked(service.listDiary).mockResolvedValue({items:[first,second],has_more:false})
+    const created={...cedar,id:'card-fern',name:'Fern',isArchived:false,currency:'INR',openingBalancePaise:-30025,currentBalancePaise:-30025,creditLimitPaise:null,statementDay:null,paymentDueDay:null}
+    const create=vi.spyOn(api,'createManagedAccount').mockRejectedValueOnce(new Error('Could not verify the new card.')).mockResolvedValueOnce(created)
+    const confirm=vi.spyOn(service,'confirmDiary').mockImplementation(async(row,draft)=>({...row,status:'confirmed',draft:api.toApiDraft(draft),receipt_id:'new-receipt',version:3}))
+    function Harness() {
+      const [ctx,set]=useState<CaptureContext>({...mealContext,accounts:[bank]})
+      return <RouterProvider><MoneyChatPage ownerId="owner-forms" members={[]} context={ctx} onConfirmed={()=>{}} onAccountChanged={c=>set(v=>({...v,accounts:[...v.accounts,c]}))}/></RouterProvider>
+    }
+    render(<Harness/>)
+    const row=within((await screen.findByText(first.text)).closest('article')!)
+    const other=within(screen.getByText(second.text).closest('article')!)
+    expect(row.getByText('No credit cards added yet.')).toBeVisible()
+    expect(row.queryByRole('button',{name:/save from cedar savings/i})).toBeNull()
+    await user.click(row.getByRole('button',{name:'Add a credit card'}))
+    const form=row.getByRole('form',{name:'New credit card'})
+    await user.type(within(form).getByLabelText('Card nickname'),created.name)
+    const submit=within(form).getByRole('button',{name:'Add card'})
+    await user.click(submit)
+    expect(create).not.toHaveBeenCalled() // no zero silently supplied
+    await user.type(within(form).getByLabelText(/amount owed before this purchase/i),'300.25')
+    await user.click(submit)
+    expect(await within(form).findByRole('alert')).toBeVisible()
+    expect(confirm).not.toHaveBeenCalled()
+    await user.click(submit)
+    expect(create.mock.calls[0]).toEqual([{name:'Fern',kind:'credit_card',opening_balance_paise:-30025,credit_limit_paise:null,statement_day:null,payment_due_day:null},expect.any(String)])
+    expect(create.mock.calls[1]).toEqual(create.mock.calls[0])
+    const save=await row.findByRole('button',{name:'Save from Fern'})
+    expect(row.queryByRole('form')).toBeNull()
+    expect(other.getByRole('combobox',{name:'Which credit card did you use?'})).toHaveValue('')
+    expect(other.getByRole('option',{name:'Fern'})).toBeVisible()
+    expect(confirm).not.toHaveBeenCalled()
+    await user.click(save)
+    expect(await row.findByText('Expense saved')).toBeVisible()
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(first,expect.objectContaining({sourceAccountId:created.id,account:'Fern'}))
+  })
+
   it('preserves an assistant handoff as editable, unsent text and links to supporting ledger tools', async () => {
     const add=vi.spyOn(service,'addDiary'), model=vi.spyOn(service,'runMoneyAgent')
-    render(<RouterProvider><MoneyChatPage ownerId="owner-A" initialQuestion="What changed this month?" context={context} members={[]} onConfirmed={vi.fn()}/></RouterProvider>)
+    render(<RouterProvider><MoneyChatPage ownerId="owner-A" initialQuestion="What changed this month?" context={context} members={[]} onConfirmed={vi.fn()} onAccountChanged={vi.fn()}/></RouterProvider>)
     await screen.findByText('Your next purchase starts here.')
     expect(screen.getByLabelText(/^Payment/)).toHaveValue('What changed this month?')
     expect(add).not.toHaveBeenCalled(); expect(model).not.toHaveBeenCalled()
     const footer=within(screen.getByRole('contentinfo'))
-    for (const [name, path] of [['All transactions','/transactions'],['Shared balances','/shared'],['Add a transaction','/add'],['Settings & backups','/settings']]) {
+    for (const [name, path] of [['All transactions','/transactions'],['Shared balances','/shared'],['Add a transaction','/add'],['Accounts & settings','/settings']]) {
       expect(footer.getByRole('link',{name})).toHaveAttribute('href',path)
     }
     expect(screen.queryByRole('link',{name:/classic dashboard/i})).toBeNull()

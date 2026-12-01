@@ -1,6 +1,6 @@
 # Artha project checkpoint
 
-Updated: 1 December 2026 (two-owner Money Chat pilot live; signed-in receipt and screenshot checks passed)
+Updated: 1 December 2026 (everyday username ledger, card-aware capture and balance setup)
 
 This is the first document to read when starting or resuming Artha work. It is
 the concise handoff between the user and Codex. Use the
@@ -10,6 +10,8 @@ the concise handoff between the user and Codex. Use the
 **Resume first:** [Connected release ledger and exact next steps](artifacts/qa/money-chat-2026-11-30/connected-release.md) · [signed-in phone test](https://artha-web-one.vercel.app/money). In PR #62 all four November migrations reached the correct production project. Isolated owners, exact receipts and encrypted restore passed on the live services. Do not infer a Drive connection or permission for real-data AI from those results.
 
 ## How to maintain this checkpoint
+
+**Current handoff — everyday accounts and cards:** The provisioned username opens the same private, persistent ledger; it is no longer a disposable test identity. Keep both everyday owners out of write tests. Do not clean, combine or seed their accounts. An explicit credit-card purchase keeps its pending amount and asks for a saved card or lets the owner add one in chat. An absent card is never replaced by the sole bank. Creating a card and confirming the purchase are separate actions. Dashboard → Current balances → Manage accounts & cards opens setup. Single and bulk balance updates distinguish money owed from a credit in the owner's favor. The repeatable phone/laptop acceptance case uses fictional amounts; perform only read-only checks in the owner workspace. [User guide](MONEY-ASSISTANT.md#save-a-purchase-in-chat).
 
 **Expense-first copy (1 December):** A saved purchase now tells you the amount, what it was for and the known payment account. Recent chat hides skipped entries by default, including older messages with a stored “Note kept” reply. Skipping does not write a transaction or delete history. Payment confirmation, dashboard totals and existing balances are unchanged. See the [daily capture flow](MONEY-ASSISTANT.md#save-a-purchase-in-chat).
 
@@ -27,7 +29,7 @@ browser. Other owners/providers do not inherit that approval. [Configuration and
 
 **Money assistant handoff (30 November):** [User flows, provider gates, tests and activation](MONEY-ASSISTANT.md). Reports require only sign-in. Synthetic Gemini and personal free-form access have separate server gates; don't use a checkbox or a historical global flag to authorize a free-tier transfer of private data.
 
-**Personal pilot update (1 December):** Cloudflare Workers AI is active for the personal and separate practice logins on Workers Free. [Production acceptance and outstanding items](artifacts/qa/money-chat-2026-11-30/cloudflare-pilot.md): after the timeout fix, typed capture, explicit confirmation, screenshot preview, source-backed answers and the mobile receipt link passed. No personal ledger or WhatsApp history was changed. Next: [open the practice ledger](https://artha-web-one.vercel.app/money?login=test) and try a question before entering personal starting balances.
+**Earlier personal pilot (1 December):** Cloudflare Workers AI was activated for the two approved logins on Workers Free. [Production acceptance and outstanding items](artifacts/qa/money-chat-2026-11-30/cloudflare-pilot.md): after the timeout fix, typed capture, explicit confirmation, screenshot preview, source-backed answers and the mobile receipt link passed. These historical tests predate promotion of the username to an everyday login. Do not repeat their writes in that ledger.
 
 **Workspace pivot:** [Money Chat system map, navigation and import policy](MONEY-SYSTEM.md). Use Chat and Dashboard as the two signed-in destinations; keep account maintenance, manual entry, transaction detail, sharing and recovery underneath. A screenshot is an explicit preview, not a write. The chosen unknown-account rule counts reviewed historical purchases in spending without moving bank/card balances. Personal input and row-level decisions never belong in this repository.
 

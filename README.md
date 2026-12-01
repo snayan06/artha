@@ -21,7 +21,7 @@ Artha is a private money diary with two destinations. **Chat** is where you jot 
 
 ## Sign in and use it
 
-1. Use your email on [Money Chat](https://artha-web-one.vercel.app/money). Returning users keep their existing setup and ledger. A separately provisioned [private test login](https://artha-web-one.vercel.app/money?login=test) uses a username and password and has its own ledger.
+1. Use your email on [Money Chat](https://artha-web-one.vercel.app/money) or your provisioned [username and password](https://artha-web-one.vercel.app/money?login=username). Each identity opens its own persistent ledger. Signing in again does not reset it or combine it with another login.
 2. Set up accounts and cards with a dated opening position. A card purchase is spending; paying the card bill is not another purchase.
 3. Capture in Chat; review and confirm when ready. Open Dashboard to check a month or a filtered account, category or merchant.
 4. Open a supporting entry for the receipt. Account maintenance, corrections, settlement and encrypted backup are supporting tools, not separate home screens.

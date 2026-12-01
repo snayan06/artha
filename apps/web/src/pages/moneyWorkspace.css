@@ -41,6 +41,7 @@
 .money-entry-field {display:grid;gap:.25rem;max-width:24rem;margin:.65rem 0;font-weight:600;font-size:.9rem;}
 .money-entry-field select {min-height:44px;width:100%;min-width:0;border:1px solid var(--money-muted);background:var(--money-paper);color:var(--money-ink);border-radius:.55rem;padding:.4rem;font-size:1rem;}
 .money-entry .money-actions {gap:.25rem .5rem;}
+.money-add-card {color:var(--money-green);font-weight:600;text-decoration:underline;text-underline-offset:.2em;}
 .money-actions .money-entry-primary {background:var(--money-green);color:var(--money-paper);border-color:var(--money-green);padding-inline:.9rem;}
 .money-actions .money-entry-primary:hover:not(:disabled) {filter:brightness(.92);}
 .money-actions .money-entry-edit {border-color:transparent;background:transparent;color:var(--money-muted);}

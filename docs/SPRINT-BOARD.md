@@ -3,7 +3,9 @@
 Start with [`PROJECT-CHECKPOINT.md`](PROJECT-CHECKPOINT.md) for the current
 handoff, release guard and exact resume sequence.
 
-Updated: 30 November 2026
+Updated: 1 December 2026
+
+**Everyday capture:** Use a persistent [username or email login](MONEY-ASSISTANT.md), add bank balances and card outstanding amounts, then pay with the right account. Credit-card purchases ask which card when the name is missing or ambiguous. Add a card in place; save the purchase separately. Next owner check: set a starting position, save one pending purchase, and compare its receipt and card balance against the statement. Do not use the owner's ledger as a QA fixture.
 
 ## Money Chat — hosted sample and connected release
 

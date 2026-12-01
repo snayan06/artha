@@ -10,13 +10,17 @@
 
 There are no fictional controls in the signed-in chat or dashboard. Developer examples are isolated evaluation fixtures, not substitutes for live answers. A model error or exhausted quota never replaces ledger evidence or saves a transaction. Bank feeds, automatic receipt imports and voice are not supported here. Crop unrelated private information before sharing an image; removing metadata does not hide text visible in the picture. Data terms follow the provider named in Chat preferences.
 
-**Two logins, two ledgers:** use the normal email login for personal history. The [private test entrance](https://artha-web-one.vercel.app/money?login=test) is for the operator-provisioned test username and password. No working mailbox is needed for it; underlying Supabase Auth still uses a reserved identifier. It is not a public demo or shared guest password. Reusing an existing personal login does not reset its ledger. Never import personal history into the testing identity as part of a routine acceptance check.
+**Two logins, two ledgers:** use email or your provisioned [username and password](https://artha-web-one.vercel.app/money?login=username). The username opens a real, private ledger, not a demo. The previous test entrance still opens the same identity. Its accounts and earlier entries stay as they are; nothing is copied, cleared or combined with the email ledger. Do not run write tests against either everyday login. Use separate disposable QA owners.
 
 ## Save a purchase in chat
 
 Send **65 chai**. Artha shows the amount, description, category and purchase date together. If you did not say how you paid, it asks for a bank, card, wallet or cash account. When there is just one account, its name is on the Save button. **Sending and choosing an account never post an expense.** Tap **Save from [account]** to count it. **Expense saved → View receipt** shows what was recorded.
 
 Use **Edit details** for a wrong date, category or suggested tag. Transfers and shared expenses need the fuller review. An older pending purchase opens the same way, without sending the text again. If Artha could not interpret a message, **Add transaction details** lets you finish it yourself. **Entry options → Skip this entry** hides an unwanted message without adding spending. To see it again, open **⋯ → Show skipped messages** in recent chat; it also remains in the archive when old enough.
+
+**Paying by credit card:** a purchase goes on the card; it does not leave your bank yet. If the card isn't clear, choose a saved credit card or add one without retyping the purchase. Adding a card does not save the expense. When you later pay the card bill, record a bank-to-card transfer, not another expense.
+
+**Starting with today's balances:** go to **Accounts & settings → Accounts & cards** to add bank accounts and cards. **Update all balances** lets you compare them on one date without deleting history. If a pending purchase is already in the card outstanding you see today, do not enter that full outstanding as the opening amount and then post the same purchase on top.
 
 ## Activate without surprises
 
@@ -38,8 +42,8 @@ image reader returned “Paid ₹217 for transport” on a generated ticket; a n
 could not use either hosted feature. The initial text planner timed out on an ordinary bus
 expense. Money Chat now requests a small, schema-constrained answer without a separate
 thinking pass and still validates every field server-side. A timeout never creates a
-transaction. To test, open [Money Chat](https://artha-web-one.vercel.app/money?login=test),
-sign in to the practice ledger. The approved pilot opens ready to chat; use **⋯ → Chat preferences** to turn it off.
+transaction. Those checks predate the username ledger’s promotion to everyday use. For new
+write tests, provision separate QA owners. The approved pilot opens ready to chat; use **⋯ → Chat preferences** to turn it off.
 Only an explicit confirmation changes the dashboard. [Signed-in production results and what remains untested](artifacts/qa/money-chat-2026-11-30/cloudflare-pilot.md).
 
 - The fixed-example and free-form paths use the same turn orchestration. Only the former is bound to in-memory, immutable fictional tools. Ledger tools are always authenticated and server-owned; the model never gets credentials, SQL, a write tool or the ability to choose another owner.

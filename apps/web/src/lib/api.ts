@@ -750,10 +750,10 @@ export async function getManagedAccounts(): Promise<ManagedAccount[]> {
   })
 }
 
-async function managedAccountMutation(path: string, method: 'POST' | 'PATCH', body?: unknown): Promise<ManagedAccount> {
+async function managedAccountMutation(path: string, method: 'POST' | 'PATCH', body?: unknown, key: string = crypto.randomUUID()): Promise<ManagedAccount> {
   const raw = await request<unknown>(path, {
     method,
-    headers: { 'Idempotency-Key': crypto.randomUUID() },
+    headers: { 'Idempotency-Key': key },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   })
   const account = mapManagedAccount(raw)
@@ -761,13 +761,13 @@ async function managedAccountMutation(path: string, method: 'POST' | 'PATCH', bo
   return account
 }
 
-export function createManagedAccount(input: AccountSetupInput): Promise<ManagedAccount> {
+export function createManagedAccount(input: AccountSetupInput, key?: string): Promise<ManagedAccount> {
   if (DEMO_MODE) {
     const created: ManagedAccount = { id: `demo-${crypto.randomUUID()}`, name: input.name.trim(), kind: input.kind, currency: 'INR', openingBalancePaise: input.opening_balance_paise, currentBalancePaise: input.opening_balance_paise, creditLimitPaise: input.credit_limit_paise, statementDay: input.statement_day, paymentDueDay: input.payment_due_day, isArchived: false }
     demoManagedAccounts = [...demoManagedAccounts, created]
     return Promise.resolve({ ...created })
   }
-  return managedAccountMutation('/api/v1/accounts', 'POST', input)
+  return managedAccountMutation('/api/v1/accounts', 'POST', input, key)
 }
 
 export function updateManagedAccount(accountId: EntityId, input: { name: string; creditLimitPaise: number | null; statementDay: number | null; paymentDueDay: number | null }): Promise<ManagedAccount> {
