@@ -64,35 +64,47 @@ class WorkersPlanner:
         if self.calls_used >= 3:
             raise PlannerError
         self.calls_used += 1
-        schema = json.dumps(model.model_json_schema(), separators=(",", ":"))
+        schema = model.model_json_schema()
         body = {
             "model": MODEL,
             "stream": False,
             "temperature": 0,
-            "max_completion_tokens": 2048,
+            # These are short typed choices, not prose. Leave the turn budget for ledger reads.
+            "max_completion_tokens": 480,
+            "chat_template_kwargs": {"enable_thinking": False},
             "messages": [
                 {
                     "role": "system",
-                    "content": instruction + "\nReturn only JSON matching: " + schema,
+                    "content": instruction
+                    + "\nReturn only JSON matching: "
+                    + json.dumps(schema, separators=(",", ":")),
                 },
                 {"role": "user", "content": content},
             ],
-            "response_format": {"type": "json_object"},
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": model.__name__, "schema": schema},
+            },
         }
         try:
             async with (
-                asyncio.timeout(16),
+                # Allow a slow first token; the route still caps the whole turn at 35s.
+                asyncio.timeout(28),
                 httpx.AsyncClient(
                     transport=self._transport,
                     follow_redirects=False,
                     trust_env=False,
-                    timeout=15,
+                    timeout=httpx.Timeout(27, connect=5),
                 ) as client,
                 client.stream(
                     "POST",
                     self._url,
                     json=body,
-                    headers={"Authorization": "Bearer " + self._token},
+                    headers={
+                        "Authorization": "Bearer " + self._token,
+                        "Accept": "application/json",
+                        "Accept-Encoding": "identity",
+                    },
                 ) as reply,
             ):
                 if reply.status_code == 429:
