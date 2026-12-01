@@ -4,8 +4,9 @@ import { formatMoney } from '../lib/money'
 import type { EntityId, ManagedAccount } from '../types'
 import { AccountEditor } from './AccountEditor'
 import { snapshotInstant } from '../lib/balanceSnapshotTime'
+import { PastedBalanceSnapshot } from './PastedBalanceSnapshot'
 
-export function AccountManagementPanel({ onAccountChanged }: { onAccountChanged?: (account: ManagedAccount) => void }) {
+export function AccountManagementPanel({ onAccountChanged, initialBalanceReview=false }: { onAccountChanged?: (account: ManagedAccount) => void; initialBalanceReview?: boolean }) {
   const [accounts, setAccounts] = useState<ManagedAccount[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -15,7 +16,8 @@ export function AccountManagementPanel({ onAccountChanged }: { onAccountChanged?
   const [date, setDate] = useState(dateInIndia)
   const [saving, setSaving] = useState(false)
   const [showAdd, setShowAdd] = useState(false)
-  const [showBulkReconciliation, setShowBulkReconciliation] = useState(false)
+  const [showBulkReconciliation, setShowBulkReconciliation] = useState(initialBalanceReview)
+  const [pasteMode,setPasteMode]=useState(false)
   const [manageId, setManageId] = useState<EntityId | null>(null)
 
   async function load() {
@@ -83,11 +85,13 @@ export function AccountManagementPanel({ onAccountChanged }: { onAccountChanged?
       <h2 id="accounts-cards-heading" className="font-display mt-1 text-xl font-bold">Accounts & cards</h2>
       <p className="mt-2 text-sm leading-6 text-[#66746d] tone-muted">Keep each displayed balance aligned with its latest statement. Reconciliation adds an audited correction; it never rewrites your opening balance or spending history.</p>
       <div className="mt-4 flex flex-wrap gap-2">
-        <button type="button" onClick={() => { setShowAdd((value) => !value); setShowBulkReconciliation(false) }} className="min-h-11 rounded-xl bg-moss-900 px-4 text-sm font-semibold text-white">{showAdd ? 'Cancel new account' : 'Add account or card'}</button>
-        {activeAccounts.length > 0 && <button type="button" onClick={() => { setShowBulkReconciliation((value) => !value); setShowAdd(false); setEditingId(null); setManageId(null) }} className="min-h-11 rounded-xl border border-line px-4 text-sm font-semibold text-moss-800 dark:border-night-border dark:text-moss-200">{showBulkReconciliation ? 'Cancel balance update' : 'Update all balances'}</button>}
+        <button type="button" disabled={saving} onClick={() => { setShowAdd((value) => !value); setShowBulkReconciliation(false);setPasteMode(false) }} className="min-h-11 rounded-xl bg-moss-900 px-4 text-sm font-semibold text-white">{showAdd ? 'Cancel new account' : 'Add account or card'}</button>
+        {!loading && !error && <button type="button" disabled={saving} onClick={() => { setShowBulkReconciliation((value) => !value); setPasteMode(activeAccounts.length===0);setShowAdd(false); setEditingId(null); setManageId(null) }} className="min-h-11 rounded-xl border border-line px-4 text-sm font-semibold text-moss-800 dark:border-night-border dark:text-moss-200">{showBulkReconciliation ? 'Cancel balance update' : 'Update all balances'}</button>}
       </div>
       {showAdd && <AccountEditor onCancel={() => setShowAdd(false)} onSave={async (input, key) => { replace(await createManagedAccount(input, key)); setShowAdd(false) }} />}
-      {showBulkReconciliation && <BulkBalanceReconciliation
+      {showBulkReconciliation && !loading && <div className="mt-3 flex flex-wrap gap-2">{activeAccounts.length>0 && <button type="button" disabled={saving} aria-pressed={!pasteMode} onClick={()=>setPasteMode(false)} className="min-h-11 rounded-xl border border-line px-3 text-sm font-semibold aria-pressed:bg-moss-100 dark:aria-pressed:bg-night-raised">Enter individually</button>}<button type="button" disabled={saving} aria-pressed={pasteMode || activeAccounts.length===0} onClick={()=>setPasteMode(true)} className="min-h-11 rounded-xl border border-line px-3 text-sm font-semibold aria-pressed:bg-moss-100 dark:aria-pressed:bg-night-raised">Paste a list</button></div>}
+      {showBulkReconciliation && !loading && (pasteMode || activeAccounts.length===0) && <PastedBalanceSnapshot accounts={accounts} today={dateInIndia} onChanged={replace} onBusy={setSaving} onClose={()=>{setShowBulkReconciliation(false);setPasteMode(false)}}/>}
+      {showBulkReconciliation && !loading && !pasteMode && activeAccounts.length > 0 && <BulkBalanceReconciliation
         accounts={activeAccounts}
         onCancel={() => setShowBulkReconciliation(false)}
         onReconcile={reconcile}

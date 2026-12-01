@@ -1,5 +1,12 @@
 # Money assistant: what works, and where the data goes
 
+**Start tracking from today's balances.** Open [balance setup](https://artha-web-one.vercel.app/settings?section=balances),
+choose **Paste a list**, and enter one line per account: `Everyday Bank | 1250.50`.
+For a new bank use `New bank: Savings Bank | 0`. A positive card amount means money
+you owe; `Rewards Card | credit 25` means the issuer owes you ₹25.
+Preview the changes, then confirm. Omitted accounts aren't changed. This reconciles
+the ledger, not your real bank; it doesn't record a purchase or replay an existing one.
+
 **Start:** [Money Chat](https://artha-web-one.vercel.app/money) or the [Dashboard](https://artha-web-one.vercel.app/money/dashboard). Choose a report. Tap a supporting entry to see its receipt. Filtering the dashboard to an account, category or merchant narrows the report; it does not silently fall back to the whole household.
 
 | Interaction | Where it runs | What happens |
