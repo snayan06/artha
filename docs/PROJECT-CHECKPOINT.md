@@ -1,6 +1,6 @@
 # Artha project checkpoint
 
-Updated: 1 December 2026 (Workers Free verified; two-owner Money Chat pilot configured)
+Updated: 1 December 2026 (two-owner Money Chat pilot live; signed-in receipt and screenshot checks passed)
 
 This is the first document to read when starting or resuming Artha work. It is
 the concise handoff between the user and Codex. Use the
@@ -15,7 +15,7 @@ the concise handoff between the user and Codex. Use the
 
 **Money assistant handoff (30 November):** [User flows, provider gates, tests and activation](MONEY-ASSISTANT.md). Reports require only sign-in. Synthetic Gemini and personal free-form access have separate server gates; don't use a checkbox or a historical global flag to authorize a free-tier transfer of private data.
 
-**Personal pilot update (1 December):** Verified Workers Free in the signed-in billing dashboard and activated Cloudflare Workers AI (Gemma 4) for just the personal and separate practice logins. A generated ₹217 ticket produced the exact screenshot suggestion through production; a non-enabled owner was denied. Typed capture hit a first-step provider timeout during acceptance. See [assistant activation and tests](MONEY-ASSISTANT.md) for the fix and how to repeat the checks. No personal ledger or WhatsApp history was changed. Historical conversation review stays outside Git.
+**Personal pilot update (1 December):** Cloudflare Workers AI is active for the personal and separate practice logins on Workers Free. [Production acceptance and outstanding items](artifacts/qa/money-chat-2026-11-30/cloudflare-pilot.md): after the timeout fix, typed capture, explicit confirmation, screenshot preview, source-backed answers and the mobile receipt link passed. No personal ledger or WhatsApp history was changed. Next: [open the practice ledger](https://artha-web-one.vercel.app/money?login=test) and try a question before entering personal starting balances.
 
 **Workspace pivot:** [Money Chat system map, navigation and import policy](MONEY-SYSTEM.md). Use Chat and Dashboard as the two signed-in destinations; keep account maintenance, manual entry, transaction detail, sharing and recovery underneath. A screenshot is an explicit preview, not a write. The chosen unknown-account rule counts reviewed historical purchases in spending without moving bank/card balances. Personal input and row-level decisions never belong in this repository.
 
