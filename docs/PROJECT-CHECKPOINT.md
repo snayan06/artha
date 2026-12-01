@@ -1,6 +1,14 @@
 # Artha project checkpoint
 
-Updated: 1 December 2026 (everyday username ledger, card-aware capture and balance setup)
+Updated: 2 December 2026 (balance updates before noon in India)
+
+**Balance update hotfix:** Single-account and bulk reconciliation no longer send a future
+noon timestamp for the current India date. The database's future-date guard is unchanged.
+Regression coverage includes the minute after midnight, a previous date and invalid dates.
+No migration, balance change or replay of a purchase is part of this code release.
+
+**Pilot setup:** Balance setup also accepts pasted account rows with preview, explicit
+new banks, exact paise, and retry of unfinished rows. No database migration is required.
 
 This is the first document to read when starting or resuming Artha work. It is
 the concise handoff between the user and Codex. Use the

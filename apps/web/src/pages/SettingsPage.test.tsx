@@ -183,6 +183,22 @@ describe('SettingsPage', () => {
     await waitFor(() => expect(within(region).queryByText('Reconcile all balances')).not.toBeInTheDocument())
   })
 
+  it.each(['handoff','link'])('opens balance review via %s without writing balances',async(mode)=>{
+    const previous = window.history.state
+    window.history.replaceState(mode==='handoff'?{openBalanceReview:true}:null,'',mode==='handoff'?'/settings':'/settings?section=balances')
+    try {
+      vi.spyOn(api,'getAssistantStatus').mockRejectedValue(new Error('offline'))
+      vi.spyOn(api,'getManagedAccounts').mockResolvedValue([{id:'sample-bank',name:'Sample Bank',
+        kind:'bank',currency:'INR',openingBalancePaise:5000,currentBalancePaise:5012,
+        creditLimitPaise:null,statementDay:null,paymentDueDay:null,isArchived:false}])
+      const writes=vi.spyOn(api,'reconcileAccountBalance')
+      render(<RouterProvider><SettingsPage/></RouterProvider>)
+      expect(await screen.findByLabelText('Balance for Sample Bank')).toHaveValue(50.12)
+      expect(screen.getByRole('heading',{name:'Reconcile all balances'})).toBeVisible()
+      expect(writes).not.toHaveBeenCalled()
+    }finally {window.history.replaceState(previous,'','/')}
+  })
+
   it('keeps account input and shows a recoverable create error', async () => {
     vi.stubEnv('VITE_DEMO_MODE', 'false')
     vi.spyOn(api, 'getAssistantStatus').mockResolvedValue({ configured: true, provider: 'gemini', model: 'test', available: true, dataPolicy: 'private_approved', personalDataEnabled: true, isDemo: false })
