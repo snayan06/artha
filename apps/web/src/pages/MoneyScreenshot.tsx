@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Paperclip, X } from 'lucide-react'
-import { AppLink } from '../lib/router'
+import { useRouter } from '../lib/router'
 import { READABLE_IMAGE_TYPES, prepareScreenshot, readScreenshot, type ImageSuggestion } from '../lib/screenshotPreview'
 import { moneyConsentEnabled } from '../lib/moneyConsent'
 
 export type AttachmentControls = { picker: ReactNode; send?: () => void; busy: boolean }
 type Props = { consentKey: string; defaultOn?: boolean; provider: string; text: string; onUse: (text:string) => void; children: (controls: AttachmentControls) => ReactNode }
 export function MoneyScreenshot({ consentKey, defaultOn = false, provider, text, onUse, children }: Props) {
+  const {navigate}=useRouter()
   const [prepared,setPrepared] = useState<{blob:Blob;url:string}|null>(null)
   const [result,setResult] = useState<ImageSuggestion|null>(null), [error,setError] = useState('')
   const [phase,setPhase] = useState<'idle'|'preparing'|'reading'>('idle')
@@ -52,8 +53,14 @@ export function MoneyScreenshot({ consentKey, defaultOn = false, provider, text,
     {result && <div className="money-tool-result" aria-live="polite"><h3>{result.kind==='balances'?'Balance details to check':result.kind==='transaction'?'Payment details':'More detail needed'}</h3>
       <p>{result.suggestion}</p>
       {result.kind==='transaction' && <>{note.length>1200 && <p>Shorten your message before adding the suggestion.</p>}
-        <div className="money-actions"><button type="button" disabled={note.length>1200} onClick={()=>{if(note.length<=1200 && allowed()){onUse(note);reset()}}}>{text.trim()?'Add to message':'Use these details'}</button></div></>}
-      {result.kind==='balances' && <><p>This is a balance, not a purchase. In Accounts &amp; cards, choose <strong>Update all balances</strong> and review the amounts before saving.</p><AppLink to="/settings">Open Accounts &amp; cards →</AppLink></>}
+        {!!result.receipt?.matches?.length && <div className="money-warning"><strong>Already logged?</strong>
+          <p>These saved expenses have the same amount and payment date. They could be separate purchases.</p>
+          {result.receipt.matches.map(m=><button className="money-source" type="button" key={m.id} onClick={()=>navigate('/transactions',{selectedTransactionId:m.id})}>View saved expense: {m.label}</button>)}
+        </div>}
+        {result.receipt && !result.receipt.matches && <p>Couldn’t check for a matching expense. Check your ledger before saving.</p>}
+        {!result.receipt && <p className="money-muted">No duplicate check for this preview. Check the payment date and your ledger before saving.</p>}
+        <div className="money-actions"><button type="button" disabled={note.length>1200} onClick={()=>{if(note.length<=1200 && allowed()){onUse(note);reset()}}}>{result.receipt?.matches?.length?'Continue as a separate purchase':text.trim()?'Add to message':'Use these details'}</button></div></>}
+      {result.kind==='balances' && <><p>Review your bank or card balances before saving. This won’t add an expense.</p><button type="button" onClick={()=>navigate('/settings',{openBalanceReview:true})}>Review account balances</button></>}
       {result.kind==='clarify' && <p>Choose another image or type the details in your message.</p>}
     </div>}
     {children({picker:attach,send:prepared && !result ? ()=>void read() : undefined,busy:phase!=='idle'})}

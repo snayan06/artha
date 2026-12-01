@@ -41,8 +41,25 @@ describe('Screenshot review',()=>{
       expect(onUse).toHaveBeenCalledExactlyOnceWith('My note · Fixture suggestion')
     }
     else expect(screen.queryByRole('button',{name:'Use these details'})).toBeNull()
-    if(kind==='balances')expect(screen.getByRole('link',{name:/Accounts & cards/})).toHaveAttribute('href','/settings')
+    if(kind==='balances'){
+      await user.click(screen.getByRole('button',{name:'Review account balances'}))
+      expect(window.location.pathname).toBe('/settings')
+      expect(window.history.state).toEqual({openBalanceReview:true})
+    }
     if(kind!=='transaction')expect(onUse).not.toHaveBeenCalled()
+  })
+  it('lets the owner inspect a possible duplicate without creating a payment',async()=>{
+    vi.spyOn(images,'prepareScreenshot').mockResolvedValue(jpg)
+    vi.spyOn(images,'readScreenshot').mockResolvedValue({kind:'transaction',suggestion:'Paid ₹90 on 2026-01-02',
+      receipt:{amount_paise:9000,paid_on:'2026-01-02',matches:[{id:'00000000-0000-4000-8000-000000000616',label:'Sample shop'}]}})
+    const {onUse}=show();const user=await select()
+    await user.click(await screen.findByRole('button',{name:'Send screenshot'}))
+    expect(await screen.findByText('Already logged?')).toBeVisible()
+    expect(screen.getByRole('button',{name:'Continue as a separate purchase'})).toBeEnabled()
+    await user.click(screen.getByRole('button',{name:'View saved expense: Sample shop'}))
+    expect(window.location.pathname).toBe('/transactions')
+    expect(window.history.state).toEqual({selectedTransactionId:'00000000-0000-4000-8000-000000000616'})
+    expect(onUse).not.toHaveBeenCalled()
   })
   it('discards a removed image and ignores its late answer, even if the provider completes',async()=>{
     vi.spyOn(images,'prepareScreenshot').mockResolvedValue(jpg)

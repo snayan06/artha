@@ -23,4 +23,10 @@ describe('image boundary',()=>{
     await expect(readScreenshot(jpg,ctrl.signal)).rejects.toThrow()
     expect(req).toHaveBeenCalledTimes(2)
   })
+  it('rejects unverifiable IDs before a duplicate notice can link to a saved entry',async()=>{
+    const jpg={type:'image/jpeg',size:1,arrayBuffer:async()=>new Uint8Array([1]).buffer} as Blob
+    vi.spyOn(api,'request').mockResolvedValue({kind:'transaction',suggestion:'Paid ₹11 on 2026-05-01',
+      receipt:{amount_paise:1100,paid_on:'2026-05-01',matches:[{id:'not-a-ledger-id',label:'Unverified'}]}})
+    await expect(readScreenshot(jpg,new AbortController().signal)).rejects.toThrow('Unverified match')
+  })
 })

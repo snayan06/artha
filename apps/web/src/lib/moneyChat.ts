@@ -1,5 +1,6 @@
 import { openMoneyStream, request, toApiDraft } from './api'
 import type { TransactionDraft } from '../types'
+import type { DuplicateCheck } from './expenseDuplicate'
 
 export type DiaryStatus = 'pending' | 'answered' | 'cancelled' | 'confirmed'
 export interface DiaryRow {
@@ -10,7 +11,7 @@ export type DiaryView = 'recent' | 'archive'
 export type Scope = { month: string; category?: string; account_id?: string; search?: string }
 export type EntrySource = { id: string; label: string; amount_paise: number }
 export type AnswerCard = { kind: 'answer' | 'clarify'; title: string; text: string; rows: EntrySource[]; source_count?: number; amount_paise?: number | null }
-export type AgentDraft = { kind: 'draft'; title: string; text: string; draft: { kind: 'expense' | 'income' | 'transfer'; amount_paise: number; description: string; occurred_on: string; account_id?: string | null; to_account_id?: string | null; category?: string | null; tags?: string[] }}
+export type AgentDraft = { kind: 'draft'; title: string; text: string; duplicate_check?: DuplicateCheck; draft: { kind: 'expense' | 'income' | 'transfer'; amount_paise: number; description: string; occurred_on: string; account_id?: string | null; to_account_id?: string | null; category?: string | null; tags?: string[] }}
 export type AgentResult = AnswerCard | AgentDraft
 export type ReportQuestion = 'spending' | 'income' | 'merchants' | 'compare'
 export type AgentStatus = { configured: boolean; private_reports: boolean; provider: string; model: string; image_preview?: boolean; default_on?: boolean }

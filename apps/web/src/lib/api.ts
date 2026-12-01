@@ -884,6 +884,23 @@ function mapCaptureContext(raw: unknown): CaptureContext {
   return { accounts, categories }
 }
 
+async function writeExpenseCategory(path: string, method: 'POST' | 'PATCH', payload: object): Promise<CaptureCategory> {
+  const raw = await request<unknown>(path, { method, body: JSON.stringify(payload) })
+  const category = mapCaptureContext({ accounts: [], categories: [raw] }).categories[0]
+  if (!category || category.kind === 'income') throw new Error('Could not verify the saved expense category.')
+  return category
+}
+
+export function createExpenseCategory(name: string) {
+  return writeExpenseCategory('/api/v1/expense-categories', 'POST', { name })
+}
+
+export function changeExpenseCategory(id: string, categoryId: EntityId, expectedCategoryId?: EntityId) {
+  return writeExpenseCategory('/api/v1/transactions/' + encodeURIComponent(id) + '/expense-category', 'PATCH', {
+    category_id: categoryId, expected_category_id: expectedCategoryId ?? null
+  })
+}
+
 export async function getCaptureContext(): Promise<CaptureContext> {
   try {
     return mapCaptureContext(await request<unknown>('/api/v1/capture-context'))

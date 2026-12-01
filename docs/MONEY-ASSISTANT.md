@@ -1,5 +1,22 @@
 # Money assistant: what works, and where the data goes
 
+**Screenshot review.** An account balance screenshot opens the bank/card review; the form
+starts from the ledger, not automatically recognized bank rows. A completed expense
+with a readable full date and INR amount can show up to three saved expenses with that
+same amount on that India date. Inspect the receipt before deciding. A match is only a
+hint; no entry is merged, deleted or saved automatically.
+
+Typed expenses can also show **Already logged?** when a posted expense matches the
+amount and India date. The warning explains whether the description or known payment
+account supports the match. Inspect the earlier receipt or save a genuinely separate
+purchase. A missing warning is not proof that an expense is unique.
+
+**Expense categories.** A hotel room can suggest Travel (or the household's equivalent,
+such as Trips); dinner at the hotel can suggest Food & Dining. A location alone is not
+enough. Choose another category or **New category** before saving. In All transactions,
+select the category chip, review the choice and press **Save category**. This reclassifies
+the existing expense: it does not add spending, change a balance, or replace its receipt.
+
 **Start tracking from today's balances.** Open [balance setup](https://artha-web-one.vercel.app/settings?section=balances),
 choose **Paste a list**, and enter one line per account: `Everyday Bank | 1250.50`.
 For a new bank use `New bank: Savings Bank | 0`. A positive card amount means money

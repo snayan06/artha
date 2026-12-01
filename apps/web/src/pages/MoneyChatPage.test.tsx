@@ -162,6 +162,29 @@ describe('Private Money Chat', () => {
     expect(within(screen.getByRole('article')).getByText(/₹275/)).toBeVisible()
     expect(confirm).not.toHaveBeenCalled()
   })
+  it('shows the server duplicate hint on a typed draft, keeps it without posting, and allows a separate purchase',async()=>{
+    const user=userEvent.setup(), note={...pending,text:'275 from the market'}, match={basis:'description' as const,id:'ab125987-10aa-48f9-9f46-deec39d40012'}
+    vi.spyOn(service,'addDiary').mockResolvedValue(note)
+    vi.spyOn(service,'runMoneyAgent').mockResolvedValue({kind:'draft',title:'Review',text:'Review',duplicate_check:match,draft:{
+      kind:'expense',amount_paise:27500,description:'Market',occurred_on:'2026-11-30',account_id:'acct',category:'Groceries'}})
+    const patch=vi.spyOn(service,'patchDiary').mockImplementation(async(r,status,draft,reply)=>({...r,status,draft,reply,version:r.version+1}))
+    const confirm=vi.spyOn(service,'confirmDiary').mockResolvedValue(confirmed)
+    show();await screen.findByText('Your next purchase starts here.')
+    await user.click(screen.getByLabelText('Chat options'));await user.click(screen.getByRole('checkbox',{name:/Use the assistant/}))
+    await user.type(screen.getByLabelText(/^Payment/),note.text+'{enter}')
+    const warning=await screen.findByLabelText('Possible duplicate')
+    expect(warning).toHaveTextContent('amount, date and description')
+    expect(within(warning).getByRole('button',{name:'View earlier expense'})).toBeVisible()
+    expect(confirm).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button',{name:'Edit details'}))
+    await user.click(screen.getByRole('button',{name:'Keep draft for later'}))
+    expect(patch.mock.calls.at(-1)?.[2]).toMatchObject({duplicateCheck:match})
+    expect(await screen.findByLabelText('Possible duplicate')).toBeVisible()
+    expect(confirm).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button',{name:'Save from Everyday bank'}))
+    await waitFor(()=>expect(confirm).toHaveBeenCalledTimes(1))
+    expect(confirm.mock.calls[0][1]).not.toHaveProperty('duplicateCheck')
+  })
   it('manual review requires choosing an account and only confirms on an explicit click; a lost response reconciles by note ID',async()=>{
     const user=userEvent.setup()
     vi.mocked(service.listDiary).mockResolvedValue({items:[pending],has_more:false})
@@ -238,7 +261,7 @@ describe('Private Money Chat', () => {
     expect(confirm).not.toHaveBeenCalled()
   })
   it('requires fresh choices for an obsolete payment account and a missing expense category',async()=>{
-    const user=userEvent.setup(), row=expenseNote({account:'Old account',sourceAccountId:'inactive',category:''})
+    const user=userEvent.setup(), row=expenseNote({sourceText:'165 at Fern',merchant:'Fern',account:'Old account',sourceAccountId:'inactive',category:''})
     vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
     const confirm=vi.spyOn(service,'confirmDiary')
     show(false,'owner-A',{...mealContext,categories:[...mealContext.categories,{id:'salary',name:'Salary',kind:'income'}]})
@@ -251,6 +274,70 @@ describe('Private Money Chat', () => {
     await user.selectOptions(category,within(category).getByRole('option',{name:'Food & Dining'}))
     expect(screen.getByRole('button',{name:/save from everyday bank/i})).toBeEnabled()
     expect(confirm).not.toHaveBeenCalled()
+  })
+  const lodgingContext: CaptureContext = {...context, categories:[{id:'trip',name:'Travel',kind:'expense'},
+    {id:'other',name:'Other',kind:'expense'}, {id:'work',name:'Work trip',kind:'expense'}]}
+  it.each(['','Other'])('suggests an available category for a lodging draft with category %j and saves only the reviewed choice',async(category)=>{
+    const user=userEvent.setup(), row=expenseNote({sourceText:'730 hotel stay',merchant:'Hotel stay',category})
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    const confirm=vi.spyOn(service,'confirmDiary').mockResolvedValue(confirmed)
+    show(false,'owner-A',lodgingContext)
+    const select=await screen.findByRole('combobox',{name:'Category'})
+    expect(select).toHaveValue('Travel')
+    await user.selectOptions(select,'Work trip')
+    expect(confirm).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button',{name:'Save from Everyday bank'}))
+    expect(confirm).toHaveBeenCalledWith(row,expect.objectContaining({category:'Work trip'}))
+  })
+  it('retains an explicit Other choice after keeping a pending draft and returning to chat',async()=>{
+    const user=userEvent.setup(), row=expenseNote({sourceText:'730 hotel stay',merchant:'Hotel stay',category:'Other'})
+    vi.mocked(api.getCaptureContext).mockResolvedValue(lodgingContext)
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    const patch=vi.spyOn(service,'patchDiary').mockImplementation(async (r,_s,draft)=>({...r,draft,version:r.version+1}))
+    const confirm=vi.spyOn(service,'confirmDiary')
+    show(false,'owner-A',lodgingContext)
+    const category=await screen.findByRole('combobox',{name:'Category'})
+    expect(category).toHaveValue('Travel')
+    await user.selectOptions(category,'Other')
+    await user.click(screen.getByRole('button',{name:'Edit details'}))
+    expect(await screen.findByRole('combobox',{name:'Category'})).toHaveValue('Other')
+    await user.click(screen.getByRole('button',{name:'Keep draft for later'}))
+    await waitFor(()=>expect(patch).toHaveBeenCalledWith(row,'pending',
+      expect.objectContaining({categoryReviewed:true,value:expect.objectContaining({category:'Other'})}),null))
+    expect(await screen.findByRole('combobox',{name:'Category'})).toHaveValue('Other')
+    expect(confirm).not.toHaveBeenCalled()
+  })
+  it('preserves a specific model or household category on a lodging entry',async()=>{
+    const row=expenseNote({sourceText:'730 hotel stay',merchant:'Hotel stay',category:'Work trip'})
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    show(false,'owner-A',lodgingContext)
+    expect(await screen.findByRole('combobox',{name:'Category'})).toHaveValue('Work trip')
+  })
+  it('can name a missing category without saving the expense and only posts the new choice on explicit save',async()=>{
+    const user=userEvent.setup(), row=expenseNote({sourceText:'730 at Fern',merchant:'Fern',category:'Other'})
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    const confirm=vi.spyOn(service,'confirmDiary').mockResolvedValue(confirmed)
+    function Fixture(){
+      const [labels,setLabels]=useState(lodgingContext.categories)
+      return <RouterProvider><MoneyChatPage ownerId="owner-A" members={[]} context={{...lodgingContext,categories:labels}}
+        onConfirmed={vi.fn()} onAccountChanged={vi.fn()} onCreateCategory={async name=>{
+          const made={id:'new-tag',kind:'expense' as const,name};setLabels(c=>[...c,made]);return made
+        }}/></RouterProvider>
+    }
+    render(<Fixture/>)
+    const select=await screen.findByRole('combobox',{name:'Category'})
+    const save=screen.getByRole('button',{name:'Save from Everyday bank'})
+    expect(select).toHaveValue('')
+    expect(save).toBeDisabled()
+    await user.selectOptions(select,'Travel')
+    expect(save).toBeEnabled()
+    await user.selectOptions(select,screen.getByRole('option',{name:/new category/i}))
+    expect(save).toBeDisabled()
+    await user.type(screen.getByLabelText('New category name'),'Hobby supplies{Enter}')
+    expect(select).toHaveValue('Hobby supplies')
+    expect(confirm).not.toHaveBeenCalled()
+    await user.click(save)
+    expect(confirm).toHaveBeenCalledWith(row,expect.objectContaining({category:'Hobby supplies'}))
   })
   it('skips an entry without saving money; showing skipped history never replays old wording',async()=>{
     const user=userEvent.setup(),row=expenseNote()

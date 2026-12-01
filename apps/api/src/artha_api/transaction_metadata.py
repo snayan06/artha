@@ -169,9 +169,11 @@ SAFE_PLATFORM_CATALOG: dict[str, tuple[str, str]] = {
 }
 SAFE_TAG_PHRASES: dict[str, tuple[str, ...]] = {
     "Date Night": ("date night",),
+    "Lodging": ("hotel stay", "hotel room", "guesthouse stay", "overnight stay", "room booking"),
     "On Vacation": ("on vacation", "on holiday"),
     "Treat": ("treat",),
     "Work Meal": ("work meal", "client meal", "office lunch"),
+    "Work Trip": ("work trip", "business trip"),
 }
 
 

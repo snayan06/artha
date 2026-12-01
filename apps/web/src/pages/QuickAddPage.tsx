@@ -5,6 +5,8 @@ import { CaptureClarificationCard } from '../components/CaptureClarificationCard
 import { TransactionMetadataReview } from '../components/TransactionMetadataReview'
 import { UnifiedEntryComposer } from '../components/UnifiedEntryComposer'
 import { NewPurchaseCard } from '../components/AccountEditor'
+import { ExpenseCategoryPicker } from '../components/ExpenseCategoryPicker'
+import { expenseCategoryHint, matchExpenseCategory } from '../lib/expenseCategoryHint'
 import { isCardPurchase } from '../lib/cardPurchase'
 import { ConnectionContext } from '../lib/network'
 import { CaptureDraftUnavailableError, getCaptureContext, isCaptureClarification, parseDraft } from '../lib/api'
@@ -13,22 +15,33 @@ import { isValidTransactionDate, localDateOffset } from '../lib/date'
 import { useRouter } from '../lib/router'
 import type { CaptureCategory, CaptureChoice, CaptureClarification, CaptureContext, CaptureTransactionKind, HouseholdMember, LedgerAccount, ManagedAccount, Transaction, TransactionDraft } from '../types'
 
-interface DiaryReview { initial: TransactionDraft; keep: (draft: TransactionDraft) => Promise<void>; close: () => void }
-export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged }: { onConfirm: (draft: TransactionDraft, idempotencyKey?: string) => Promise<Transaction | void>; members: HouseholdMember[]; diaryReview?: DiaryReview; onAccountChanged?: (card: ManagedAccount) => void }) {
+interface DiaryReview { initial: TransactionDraft; categoryReviewed?: boolean; keep: (draft: TransactionDraft) => Promise<void>; close: () => void }
+export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged, onCreateCategory }: { onConfirm: (draft: TransactionDraft, idempotencyKey?: string) => Promise<Transaction | void>; members: HouseholdMember[]; diaryReview?: DiaryReview; onAccountChanged?: (card: ManagedAccount) => void; onCreateCategory?: (name:string) => Promise<CaptureCategory> }) {
   const { state, navigate, back } = useRouter()
   const initialCapture = diaryReview ? diaryReview.initial.sourceText : (state as { capture?: string } | null)?.capture ?? ''
   const [capture, setCapture] = useState(initialCapture)
-  const [draft, setDraft] = useState<TransactionDraft | null>(diaryReview?.initial ?? null)
+  const [enteredDraft, setDraft] = useState<TransactionDraft | null>(diaryReview?.initial ?? null)
+  const [categoryPinned, setCategoryPinned] = useState(Boolean(diaryReview?.categoryReviewed))
+  const [descriptionEdited, setDescriptionEdited] = useState(false)
   const [clarification, setClarification] = useState<CaptureClarification | null>(null)
   const [parsing, setParsing] = useState(false)
   const [parseStatusIndex, setParseStatusIndex] = useState(0)
   const [saving, setSaving] = useState(false)
   const [addingCard, setAddingCard] = useState(false)
+  const [creatingCategory, setCreatingCategory] = useState(false)
+  const [namingCategory, setNamingCategory] = useState(false)
   const connected = useContext(ConnectionContext) === 'online'
   const [success, setSuccess] = useState<Transaction | null>(null)
   const [error, setError] = useState('')
   const [usedFallback, setUsedFallback] = useState(false)
   const [context, setContext] = useState<CaptureContext | null>(null)
+  const categoryText = (descriptionEdited ? enteredDraft?.merchant : enteredDraft?.sourceText || enteredDraft?.merchant) ?? ''
+  const needsCategorySuggestion = enteredDraft?.kind === 'debit' && !categoryPinned && !enteredDraft.categorySuggestion
+    && !enteredDraft.metadata?.evidence.category && ['', 'other'].includes(enteredDraft.category.trim().toLowerCase())
+  const autoCategory = needsCategorySuggestion && context ? matchExpenseCategory(expenseCategoryHint(categoryText, context.categories) ?? '', context.categories) : undefined
+  const draft = needsCategorySuggestion && enteredDraft && (autoCategory?.name ?? '') !== enteredDraft.category
+    ? { ...enteredDraft, category: autoCategory?.name ?? '' } : enteredDraft
+  const hasDraft = draft !== null
   const [contextStatus, setContextStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [contextError, setContextError] = useState('')
   const contextRef = useRef<CaptureContext | null>(null)
@@ -51,17 +64,17 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
   }, [])
 
   useEffect(() => {
-    if (success || (!capture.trim() && !draft)) return
+    if (success || (!capture.trim() && !hasDraft)) return
     const warnBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault()
     window.addEventListener('beforeunload', warnBeforeUnload)
     return () => window.removeEventListener('beforeunload', warnBeforeUnload)
-  }, [capture, draft, success])
+  }, [capture, hasDraft, success])
 
   useEffect(() => {
-    if (!draft || !manualRecoveryFocusPending.current) return
+    if (!enteredDraft || !manualRecoveryFocusPending.current) return
     reviewHeadingRef.current?.focus()
     manualRecoveryFocusPending.current = false
-  }, [draft])
+  }, [enteredDraft])
 
   useEffect(() => {
     if (!parsing) {
@@ -89,6 +102,8 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
         return
       }
       setClarification(null)
+      setCategoryPinned(false)
+      setDescriptionEdited(false)
       setDraft(groundDraft(response.data, contextRef.current))
       setUsedFallback(response.demo)
     } catch (caught) {
@@ -106,7 +121,7 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
   }
 
   async function confirm() {
-    if (!draft || !canConfirmDraft(draft, contextRef.current, contextStatus)) return
+    if (!draft || creatingCategory || namingCategory || !canConfirmDraft(draft, contextRef.current, contextStatus)) return
     setSaving(true)
     setError('')
     try {
@@ -137,8 +152,9 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
     invalidatePendingParse()
     const loadedContext = contextRef.current
     const firstAccount = isCardPurchase({kind:'debit',sourceText}) ? undefined : loadedContext?.accounts[0]
-    const firstCategory = categoriesForKind(loadedContext, 'debit')[0]
-    setDraft({ kind: 'debit', amountPaise: 0, merchant: '', category: firstCategory?.name ?? '', account: firstAccount?.name ?? '', sourceAccountId: firstAccount?.id, occurredAt: localDateOffset(0), note: '', memberSplits: [], confidence: 'review', sourceText })
+    setCategoryPinned(false)
+    setDescriptionEdited(false)
+    setDraft({ kind: 'debit', amountPaise: 0, merchant: '', category: '', account: firstAccount?.name ?? '', sourceAccountId: firstAccount?.id, occurredAt: localDateOffset(0), note: '', memberSplits: [], confidence: 'review', sourceText })
     setClarification(null)
     setUsedFallback(false)
     setError('')
@@ -164,6 +180,8 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
   function changeKind(kind: CaptureTransactionKind) {
     invalidatePendingParse()
     setAddingCard(false)
+    setCategoryPinned(false)
+    setNamingCategory(false)
     setDraft((current) => {
       if (!current) return current
       const loadedContext = contextRef.current
@@ -187,7 +205,7 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
         }
       }
       const categories = categoriesForKind(loadedContext, kind)
-      const category = matchingCategory(categories, current.category) ?? categories[0]
+      const category = matchingCategory(categories, current.category) ?? (kind === 'credit' ? categories[0] : undefined)
       return {
         ...current,
         kind,
@@ -229,7 +247,36 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
 
   function editDraft(nextDraft: TransactionDraft) {
     invalidatePendingParse()
-    setDraft(nextDraft)
+    if (nextDraft.merchant !== enteredDraft?.merchant) setDescriptionEdited(true)
+    // Keep a hint derived from the description instead of freezing it on each
+    // keystroke. An explicit category choice (even Other) always wins.
+    setDraft(needsCategorySuggestion && enteredDraft && nextDraft.category === (autoCategory?.name ?? '')
+      ? {...nextDraft, category: enteredDraft.category} : nextDraft)
+  }
+
+  function chooseCategory(name: string) {
+    invalidatePendingParse()
+    setCategoryPinned(true)
+    setDraft(current => !current || current.kind !== enteredDraft?.kind ? current : {...current, category: name, categorySuggestion: undefined,
+      metadata: current.metadata ? {...current.metadata, evidence: {...current.metadata.evidence,
+        category: {source:'user_corrected', confidence:1, reviewStatus:'needs_review'}}} : undefined})
+  }
+
+  async function createCategory(name: string) {
+    if (!onCreateCategory) throw new Error('Category creation is unavailable.')
+    setCreatingCategory(true)
+    try {
+      const created = await onCreateCategory(name)
+      const loaded = contextRef.current
+      if (loaded) {
+        const next = {...loaded, categories:[...loaded.categories.filter(c=>String(c.id)!==String(created.id)),created]}
+        contextRef.current = next
+        setContext(next)
+      }
+      return created
+    } finally {
+      setCreatingCategory(false)
+    }
   }
 
   function cardAdded(card: ManagedAccount) {
@@ -274,7 +321,7 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
   const accounts = cardOnly ? context?.accounts.filter(a=>a.kind === 'credit_card') ?? [] : context?.accounts ?? []
   const categoryOptions = draft ? categoriesForKind(context, draft.kind) : []
   const selectedCategory = draft ? matchingCategory(categoryOptions, draft.category) : undefined
-  const confirmationDisabled = addingCard || !draft || !canConfirmDraft(draft, context, contextStatus)
+  const confirmationDisabled = addingCard || creatingCategory || namingCategory || !draft || !canConfirmDraft(draft, context, contextStatus)
   const confirmationBlocker = draft ? confirmationBlockerFor(draft, context, contextStatus) : ''
   const showsMetadataReview = Boolean(
     draft?.kind === 'debit'
@@ -365,22 +412,10 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
               {!showsMetadataReview && <DraftField label="Description" value={draft.merchant} required maxLength={240} onChange={(value) => editDraft({ ...draft, merchant: value })} />}
               {draft.kind === 'transfer'
                 ? <ReadOnlyField label="Category" value="Transfer" />
-                : <CategoryField categories={categoryOptions} selected={selectedCategory} onChange={(category) => editDraft({
-                    ...draft,
-                    category: category.name,
-                    categorySuggestion: undefined,
-                    metadata: draft.metadata ? {
-                      ...draft.metadata,
-                      evidence: {
-                        ...draft.metadata.evidence,
-                        category: {
-                          source: 'user_corrected',
-                          confidence: 1,
-                          reviewStatus: 'needs_review'
-                        }
-                      }
-                    } : draft.metadata
-                  })} />}
+                : draft.kind === 'debit' ? <div className="mb-4"><ExpenseCategoryPicker categories={categoryOptions} value={selectedCategory?.name ?? ''}
+                    description={categoryText} onChange={chooseCategory} onEditingChange={setNamingCategory} disabled={saving || contextStatus !== 'ready'}
+                    onCreate={connected && onCreateCategory ? createCategory : undefined}/></div>
+                : <CategoryField categories={categoryOptions} selected={selectedCategory} onChange={category=>chooseCategory(category.name)} />}
               <AccountField label={draft.kind === 'transfer' ? 'Transfer from' : draft.kind === 'credit' ? 'Received in' : 'Paid from'} ariaLabel={draft.kind === 'transfer' ? 'Transfer from account' : draft.kind === 'credit' ? 'Received in account' : 'Paid from account'} accounts={accounts} selectedId={draft.sourceAccountId} onChange={(account) => editDraft({ ...draft, account: account.name, sourceAccountId: account.id })} />
               {cardOnly && contextStatus === 'ready' && <div className="sm:col-span-2">{addingCard
                 ? <NewPurchaseCard connected={connected} onCancel={()=>setAddingCard(false)} onCreated={cardAdded}/>
@@ -408,7 +443,7 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
               <div className="mb-4 flex items-start gap-2 text-xs text-[#6f7b75] tone-muted"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-moss-700" aria-hidden="true" /><p><strong className="text-ink">{diaryReview ? 'Check the amount and payment account.' : 'Nothing has been saved yet.'}</strong> Confirm only after these details look right.{usedFallback && ' Parsed safely on this device while the API is unavailable.'}</p></div>
               {confirmationBlocker && <p role="status" aria-live="polite" className="mb-3 text-xs text-amber-800">{confirmationBlocker}</p>}
               <Button onClick={() => void confirm()} loading={saving} disabled={confirmationDisabled} className="w-full" icon={<Check className="h-4 w-4" aria-hidden="true" />}>Confirm and add transaction</Button>
-              {diaryReview && <Button variant="ghost" className="mt-2 w-full" disabled={saving} onClick={async () => { setSaving(true); setError(''); try { await diaryReview.keep(draft) } catch (caught) { setError(userFacingFailure(caught, 'Draft changes could not be kept. Try again.')) } finally { setSaving(false) } }}>Keep draft for later</Button>}
+              {diaryReview && <Button variant="ghost" className="mt-2 w-full" disabled={saving || creatingCategory || namingCategory} onClick={async () => { setSaving(true); setError(''); try { await diaryReview.keep(draft) } catch (caught) { setError(userFacingFailure(caught, 'Draft changes could not be kept. Try again.')) } finally { setSaving(false) } }}>Keep draft for later</Button>}
             </div>
           </Card>
           {draft.confidence === 'review' && <div className="mt-3 flex items-start gap-2 text-xs text-amber-800"><Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><div><p>One or more fields need review. Please check them carefully.</p>{draft.warnings && draft.warnings.length > 0 && <ul className="mt-1 list-disc pl-4">{draft.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}</div></div>}
@@ -474,7 +509,7 @@ function groundDraft(draft: TransactionDraft, context: CaptureContext | null, fa
     }
   }
   const category = matchingCategory(categoriesForKind(context, draft.kind), draft.category)
-    ?? (fallback && !draft.category ? categoriesForKind(context, draft.kind)[0] : undefined)
+    ?? (fallback && draft.kind === 'credit' && !draft.category ? categoriesForKind(context, draft.kind)[0] : undefined)
   return {
     ...draft,
     account: source?.name ?? (cardOnly ? '' : draft.account),

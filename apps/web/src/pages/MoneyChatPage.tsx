@@ -7,9 +7,10 @@ import { AppLink, useRouter } from '../lib/router'
 import { addDiary, confirmDiary, getDiary, getMoneyAgentStatus, indiaDate, isAnswer, listDiary, patchDiary, runMoneyAgent } from '../lib/moneyChat'
 import type { AgentDraft, AgentStatus, AnswerCard, DiaryRow, DiaryView, Scope } from '../lib/moneyChat'
 import { moneyConsentEnabled, moneyConsentKey, setMoneyConsent, useMoneyConsent } from '../lib/moneyConsent'
-import type { CaptureContext, HouseholdMember, ManagedAccount, TransactionDraft } from '../types'
+import type { CaptureCategory, CaptureContext, HouseholdMember, ManagedAccount, TransactionDraft } from '../types'
 import { QuickAddPage } from './QuickAddPage'
 import { restoreReviewAnnotations } from '../lib/storedAnnotations'
+import { readDuplicateCheck, retainedDuplicate } from '../lib/expenseDuplicate'
 import { MoneyDashboard } from './MoneyDashboard'
 import { MoneyPendingEntry } from './MoneyPendingEntry'
 import { MoneyAnswer as Answer, MoneyAssistantPanel } from './MoneyAssistantPanel'
@@ -17,7 +18,7 @@ import { MoneyScreenshot, type AttachmentControls } from './MoneyScreenshot'
 import { ConnectionContext } from '../lib/network'
 import './moneyWorkspace.css'
 
-type Props = { ownerId?: string; dashboard?: boolean; initialQuestion?: string; context: CaptureContext; members: HouseholdMember[]; onConfirmed: () => void; onAccountChanged: (account: ManagedAccount) => void }
+type Props = { ownerId?: string; dashboard?: boolean; initialQuestion?: string; context: CaptureContext; members: HouseholdMember[]; onConfirmed: () => void; onAccountChanged: (account: ManagedAccount) => void; onCreateCategory?: (name: string) => Promise<CaptureCategory> }
 const stamp = (value: string) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(value))
 const initialScope = () => ({ month: indiaDate().slice(0, 7) })
 const merged = (rows: DiaryRow[], next: DiaryRow) => [next, ...rows.filter(r => r.id !== next.id)].sort((a,b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
@@ -65,7 +66,7 @@ function suggestedDraft(row: DiaryRow, result: AgentDraft, ctx: CaptureContext):
     tags: [...new Set((d.tags ?? []).map(t => t.toLocaleLowerCase().trim()).filter(Boolean))].map(name => ({ name, normalizedName: name, source: 'model_suggested', reviewStatus: 'needs_review', selected: true, confidence: .5 })) }
 }
 
-export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = '', context, members, onConfirmed, onAccountChanged }: Props) {
+export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = '', context, members, onConfirmed, onAccountChanged, onCreateCategory }: Props) {
   const { navigate } = useRouter(), openReceipt = (id: string) => navigate('/transactions', { selectedTransactionId: id })
   const [view, setView] = useState<DiaryView>('recent'), [query, setQuery] = useState(''), [typedQuery, setTypedQuery] = useState('')
   const [rows, setRows] = useState<DiaryRow[]>([]), [more, setMore] = useState(false), [loading, setLoading] = useState(true)
@@ -88,7 +89,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   useEffect(() => {
     if (!consent) controllers.current.forEach(c => c.abort())
   }, [consent])
-  const [editing, setEditing] = useState<{row: DiaryRow; draft: TransactionDraft} | null>(null)
+  const [editing, setEditing] = useState<{row: DiaryRow; draft: TransactionDraft; categoryReviewed?: boolean} | null>(null)
   const [epoch, setEpoch] = useState(0), [changedLedger, setChangedLedger] = useState(0)
   const gen = useRef(0), live = useRef(true), postingLock = useRef(false), sendAttempt = useRef<{id:string;text:string}|null>(null)
   const activeView = useRef(view), activeQuery = useRef(query), scopeRef = useRef(scope)
@@ -143,7 +144,8 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
       const result = await runMoneyAgent(row.id, row.text, askScope, abort.signal, s => { if (live.current) setWork(v => ({ ...v, [row.id]: s })) }, agentStatus?.provider)
       if (!live.current || abort.signal.aborted || !moneyConsentEnabled(consentKey, defaultOn)) return
       if (result.kind === 'draft' && !fromDashboard) {
-        const reviewed = await patchDiary(row, 'pending', { format: 'review-v1', value: suggestedDraft(row, result, context) }, null)
+        const match = result.draft.kind === 'expense' ? readDuplicateCheck(result.duplicate_check) : undefined
+        const reviewed = await patchDiary(row, 'pending', { format: 'review-v1', value: suggestedDraft(row, result, context), ...(match ? {duplicateCheck:match} : {}) }, null)
         if (document.activeElement === input.current) revealNote.current = row.id
         update(reviewed)
       } else if (result.kind !== 'draft') {
@@ -197,8 +199,8 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     setText(previous.slice(0,1199) + ' '); setClarification(question)
     input.current?.focus()
   }
-  if (editing && !dashboard) return <QuickAddPage key={editing.row.id} members={members} onAccountChanged={onAccountChanged}
-    diaryReview={{ initial: editing.draft, close: () => setEditing(null), keep: d => perform(() => patchDiary(editing.row, 'pending', { format: 'review-v1', value: d, ...(d.sourceAccountId != null ? {paymentAccountReviewed:true} : {}) }, null), editing.row) }}
+  if (editing && !dashboard) return <QuickAddPage key={editing.row.id} members={members} onAccountChanged={onAccountChanged} onCreateCategory={onCreateCategory}
+    diaryReview={{ initial: editing.draft, categoryReviewed: editing.categoryReviewed, close: () => setEditing(null), keep: d => perform(() => patchDiary(editing.row, 'pending', { format: 'review-v1', value: d, categoryReviewed: Boolean(d.category), ...retainedDuplicate(editing.row.draft,resumeDraft(editing.row),d), ...(d.sourceAccountId != null ? {paymentAccountReviewed:true} : {}) }, null), editing.row) }}
     onConfirm={d => perform(() => confirmDiary(editing.row, d), editing.row, true)} />
   const optIn = (provider || canShowSkipped) && <details className="money-options" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open=false}} onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus()}}}>
     <summary title="Chat options" aria-label="Chat options"><Ellipsis size={22} aria-hidden="true"/></summary>
@@ -246,8 +248,8 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
             {view === 'recent' && row.draft.kind === 'clarify' && <button disabled={!!text.trim()} onClick={()=>addDetail(row.text,row.reply || 'What detail would you add?')}>Add a detail</button>}</>
           : row.status === 'pending' ? work[row.id] ? <p role="status">{work[row.id]}</p>
           : <MoneyPendingEntry key={row.version} id={row.id} draft={resumeDraft(row)} stored={row.draft} ctx={context} connected={connected}
-              onAccountChanged={onAccountChanged}
-              onEdit={draft=>{setError('');setEditing({row,draft})}}
+              onAccountChanged={onAccountChanged} onCreateCategory={onCreateCategory} onViewReceipt={openReceipt}
+              onEdit={(draft,categoryReviewed)=>{setError('');setEditing({row,draft,categoryReviewed})}}
               onSave={draft=>perform(()=>confirmDiary(row,draft),row,true)}
               onSkip={async()=>{update(await patchDiary(row,'cancelled',null,null));setNotice('Skipped.');input.current?.focus({preventScroll:true})}}
               onRetry={consent && provider && !row.draft ? ()=>void run(row,initialScope(),false) : undefined}/>

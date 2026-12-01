@@ -13,6 +13,7 @@ import { LoginPage, SessionLoadingPage } from './pages/LoginPage'
 import { QuickAddPage } from './pages/QuickAddPage'
 import { SharedPage } from './pages/SharedPage'
 import { TransactionsPage } from './pages/TransactionsPage'
+import { changeExpenseCategory, createExpenseCategory } from './lib/api'
 import { AssistantPage } from './pages/AssistantPage'
 import { SettingsPage } from './pages/SettingsPage'
 import type { AccountSetupInput, CaptureCategory, Dashboard, EntityId, LedgerAccount, ManagedAccount, Transaction, TransactionDraft, UserProfile } from './types'
@@ -288,6 +289,21 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
     })
   }
 
+  async function createCategory(name: string) {
+    const added = await createExpenseCategory(name)
+    setCategories(current => [...current.filter(c => c.id !== added.id), added])
+    return added
+  }
+
+  async function recategorize(transaction: Transaction, category: CaptureCategory) {
+    if (transaction.kind !== 'debit') throw new Error('Only spending can use an expense category.')
+    const previous = categories.find(c => c.name.toLowerCase() === transaction.category.toLowerCase())
+    const saved = await changeExpenseCategory(transaction.id, category.id, previous?.id)
+    const replace = (t: Transaction) => t.id === transaction.id ? { ...t, category: saved.name } : t
+    setTransactions(current => current.map(replace))
+    setDashboard(current => ({ ...current, recentTransactions: current.recentTransactions.map(replace) }))
+  }
+
   if (checkingSetup) return <SessionLoadingPage />
   if (setupIssue) return <LedgerLoadError issue={setupIssue} onRetry={checkSetup} onSignOut={onSignOut} />
   if (!setupComplete) return <OnboardingPage ownerId={userKey} onSave={finishSetup} onExploreDemo={exploreDemo} onRestored={checkSetup} allowDemo={localDemo} />
@@ -302,7 +318,7 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
   let page = <HomePage dashboard={dashboard} demoMode={demoMode} profile={profile} />
   if (moneyDestination) page = <Suspense fallback={<p role="status">Opening your money workspace…</p>}><MoneyChat
     key={userKey} ownerId={userKey} dashboard={moneyDestination === '/money/dashboard'} initialQuestion={typeof handoffQuestion === 'string' ? handoffQuestion.trim().slice(0, 1000) : undefined} members={profile.members} context={{ accounts: accounts.flatMap(a => a.id == null ? [] : [{...a, id:a.id}]), categories }}
-    onAccountChanged={accountChanged} onConfirmed={() => { void refreshLedger(true) }} /></Suspense>
+    onAccountChanged={accountChanged} onCreateCategory={localDemo ? undefined : createCategory} onConfirmed={() => { void refreshLedger(true) }} /></Suspense>
   if (path === '/transactions') page = (
     <TransactionsPage
       transactions={transactions}
@@ -315,11 +331,13 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
       hasMore={transactionCursor !== null}
       onLoadMore={loadMoreTransactions}
       onUpdate={correctTransaction}
+      onChangeExpenseCategory={localDemo ? undefined : recategorize}
+      onCreateCategory={localDemo ? undefined : createCategory}
       onVoid={removeTransaction}
     />
   )
   if (path === '/shared') page = <SharedPage transactions={transactions} sharedBalancePaise={dashboard.sharedBalancePaise} memberBalances={dashboard.memberBalances} demoMode={demoMode} profile={profile} accounts={accounts} onSettle={settleBalance} />
-  if (path === '/add') page = <QuickAddPage onConfirm={addTransaction} members={profile.members} onAccountChanged={accountChanged} />
+  if (path === '/add') page = <QuickAddPage onConfirm={addTransaction} members={profile.members} onAccountChanged={accountChanged} onCreateCategory={localDemo ? undefined : createCategory} />
   if (path === '/assistant' && !moneyDestination) page = <AssistantPage initialHandoff={state as { initialQuestion?: string; handoffId?: string } | null} onOpenTransaction={(id) => navigate('/transactions', { selectedTransactionId: id })} />
   if (path === '/settings') page = <SettingsPage onAccountChanged={accountChanged} />
 

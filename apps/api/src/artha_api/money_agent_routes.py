@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from time import monotonic
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
@@ -37,7 +37,16 @@ from .money_agent import (
 )
 from .money_examples import ExampleId, example_result
 from .money_gemini import GEMINI_MODEL, GeminiPlanner, GeminiQuotaError, gemini_api_key
-from .money_image import NO_CACHE, REQUEST_BODY, ImageSuggestion, failure, interpret, read_image
+from .money_image import (
+    NO_CACHE,
+    REQUEST_BODY,
+    ImageSuggestion,
+    ReceiptReview,
+    SimilarExpense,
+    failure,
+    interpret,
+    read_image,
+)
 from .money_policy import (
     LOCAL_MODEL,
     assistant_default_on,
@@ -45,9 +54,9 @@ from .money_policy import (
     personal_planner,
     private_mode,
 )
-from .production_routes import ClientDependency, capture_context
+from .production_routes import ClientDependency, capture_context, current_household, owner_member
 from .schemas import CaptureContextResponse
-from .supabase_rest import SupabaseRestClient
+from .supabase_rest import SupabaseRestClient, rest_client_for_request
 
 router = APIRouter(prefix="/api/v1/money-chat", tags=["money-chat"])
 
@@ -137,7 +146,64 @@ def _check_recipient(mode: str | None, expected: str | None) -> None:
         raise failure(409, "The assistant provider changed. Refresh and check Assistant settings.")
 
 
-@router.post("/agent/image-preview", response_model=ImageSuggestion, openapi_extra=REQUEST_BODY)
+async def expense_match_scope(
+    client: SupabaseRestClient, auth: AuthContext, day: date, paise: int,
+) -> dict[str, str]:
+    """Exact gross INR amount and purchase day in IST; signed-in owner's household only."""
+    household = await current_household(client)
+    assert household is not None
+    await owner_member(client, household, auth.user_id)
+    start = datetime.combine(day, time.min, tzinfo=IST)
+    end = start + timedelta(days=1)
+    return {
+        "household_id": f"eq.{household}", "direction": "eq.expense", "status": "eq.posted",
+        "currency": "eq.INR", "amount_paise": f"eq.{paise}",
+        "and": f"(occurred_at.gte.{start.isoformat()},occurred_at.lt.{end.isoformat()})",
+        "order": "occurred_at.desc,id.desc",
+    }
+
+
+async def similar_receipts(
+    client: SupabaseRestClient, auth: AuthContext, receipt: ReceiptReview
+) -> list[SimilarExpense]:
+    params = await expense_match_scope(client, auth, receipt.paid_on, receipt.amount_paise)
+    rows = await client.request("GET", "transactions", params={
+        **params, "select": "id,merchant", "limit": "3",
+    })
+    return [SimilarExpense(id=row["id"], label=row.get("merchant") or "Expense") for row in rows]
+
+
+async def typed_expense_match(
+    client: SupabaseRestClient, auth: AuthContext, draft: Draft,
+) -> dict[str, str] | None:
+    """No fuzzy amount/date matching, no writes, and no receipt data returned to the planner."""
+    params = await expense_match_scope(client, auth, draft.occurred_on, draft.amount_paise)
+    if draft.account_id is not None:
+        # The checked draft only admits a grounded account. A different card is not a match.
+        params["account_id"] = f"eq.{draft.account_id}"
+    rows = await client.request("GET", "transactions", params={
+        **params, "select": "id,merchant", "limit": "12",
+    })
+    if not isinstance(rows, list):
+        raise ValueError("unverified duplicate check")
+    if not rows:
+        return None
+    name = " ".join(draft.description.casefold().split())
+    found = [SimilarExpense(id=r["id"], label=r.get("merchant") or "Expense") for r in rows]
+    same_name = next((r for r in found if " ".join(r.label.casefold().split()) == name
+                      and name not in {"expense", "other", "payment", "purchase"}), None)
+    basis = "description_account" if same_name and draft.account_id else (
+        "description" if same_name else "account" if draft.account_id else "amount_day"
+    )
+    return {"basis": basis, "id": str((same_name or found[0]).id)}
+
+
+@router.post(
+    "/agent/image-preview",
+    response_model=ImageSuggestion,
+    response_model_exclude_none=True,
+    openapi_extra=REQUEST_BODY,
+)
 async def image_preview(
     request: Request, response: Response, auth: AuthDependency
 ) -> ImageSuggestion:
@@ -159,7 +225,7 @@ async def image_preview(
                 planner = GeminiPlanner(key)
             else:
                 raise PlannerError
-            return await interpret(planner, image, _amount)
+            result = await interpret(planner, image, _amount)
         except PlannerQuotaError:
             raise failure(
                 429, "Screenshot preview is at capacity. Type the details instead."
@@ -168,6 +234,16 @@ async def image_preview(
             raise failure(
                 503, "Could not verify this screenshot. You can type the details."
             ) from None
+    if result.receipt is not None:
+        try:
+            async with asyncio.timeout(4):
+                result.receipt.matches = await similar_receipts(
+                    rest_client_for_request(request, auth), auth, result.receipt
+                )
+        except (HTTPException, TimeoutError, ValidationError):
+            # An unavailable check is not a clean bill of health. Never block manual review.
+            pass
+    return result
 
 
 class ReportRequest(Shape):
@@ -317,12 +393,26 @@ async def run_turn(
     async def load_overview(scope: Scope, kind: str) -> Overview:
         return await read_overview(client, scope, kind=kind)
 
+    # Leave time to emit a draft even if the optional duplicate check is slow.
+    deadline = monotonic() + 34.5
+
+    async def check_duplicate(draft: Draft) -> dict[str, str] | None:
+        budget = min(1.8, deadline - monotonic())
+        if budget <= 0:
+            return {"basis": "unavailable"}
+        try:
+            async with asyncio.timeout(budget):
+                return await typed_expense_match(client, auth, draft)
+        except (HTTPException, TimeoutError, ValueError, KeyError, TypeError):
+            return {"basis": "unavailable"}
+
     async for event in run_with_tools(
         req,
         planner,
         today=datetime.now(IST).date(),
         load_context=lambda: capture_context(client, auth),
         load_overview=load_overview,
+        check_duplicate=check_duplicate,
     ):
         yield event
 
@@ -334,8 +424,9 @@ async def run_with_tools(
     today: date,
     load_context: Callable[[], Awaitable[CaptureContextResponse]],
     load_overview: Callable[[Scope, str], Awaitable[Overview]],
+    check_duplicate: Callable[[Draft], Awaitable[dict[str, str] | None]] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
-    """Only these two read capabilities are in scope; samples bind in-memory ones."""
+    """Samples bind in-memory reads. The optional post-draft check never calls a model."""
     yield "progress", {"text": "Understanding your question"}
     plan = await planner.choose(
         Plan,
@@ -376,7 +467,11 @@ async def run_with_tools(
             Draft,
             ROOT_PROMPT + " Propose one review-only draft. "
             "Amounts are integer paise. If not named, leave account IDs null. Use only listed "
-            "accounts/categories. Today and relative days mean India time. Distinguish a "
+            "accounts/categories. Choose the category for what was bought, not the place "
+            "or payment method: an overnight hotel room is travel, dinner at a hotel is "
+            "dining, and monthly room rent is housing. Prefer a specific matching household "
+            "category; leave category null when none fits or the purpose is unclear. "
+            "Today and relative days mean India time. Distinguish a "
             "merchant from the payment account. For a credit-card purchase, use kind expense "
             "and only identify a specifically named credit_card, never a bank with the same "
             "issuer. If the card isn't named or saved, leave account_id null; still prepare "
@@ -391,6 +486,10 @@ async def run_with_tools(
         draft = checked_draft(
             candidate, req.message, accounts, categories, today, credit_card_ids=credit_card_ids
         )
+        match = (
+            await check_duplicate(draft) if draft and draft.kind == "expense" and check_duplicate
+            else None
+        )
         yield (
             "result",
             _card(
@@ -398,6 +497,7 @@ async def run_with_tools(
                 "Review your entry",
                 "Nothing has been added to your ledger.",
                 draft=draft.model_dump(mode="json"),
+                **({"duplicate_check": match} if match else {}),
             )
             if draft
             else _clarify(),
