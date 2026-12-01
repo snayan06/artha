@@ -62,6 +62,8 @@ export function MoneyDashboard({ scope, setScope, ctx, refresh, onOpen, children
         <button disabled={!data?.has_more} onClick={()=>setOffset(n=>n+100)}>Next entries</button></div>}
     </section>
     <details className="money-companion" onToggle={e=>setBalancesOpen(e.currentTarget.open)}><summary>Current balances</summary><p>Across all dates, independent of the selected month.</p>
-      {balanceError ? <p role="alert">Could not load balances. <button onClick={()=>setEpoch(n=>n+1)}>Retry</button></p> : balances ? balances.map(a=><div key={a.id} className="money-source"><span>{a.name}{a.kind==='credit_card' ? a.currentBalancePaise > 0 ? ' · credit balance' : ' · outstanding' : ''}</span><strong>{formatMoney(a.kind==='credit_card' ? Math.abs(a.currentBalancePaise) : a.currentBalancePaise)}</strong></div>) : <p>Loading balances…</p>}</details>
+      {balanceError ? <p role="alert">Could not load balances. <button onClick={()=>setEpoch(n=>n+1)}>Retry</button></p> : balances ? balances.map(a=><div key={a.id} className="money-source"><span>{a.name}{a.kind==='credit_card' ? a.currentBalancePaise > 0 ? ' · credit balance' : ' · outstanding' : ''}</span><strong>{formatMoney(a.kind==='credit_card' ? Math.abs(a.currentBalancePaise) : a.currentBalancePaise)}</strong></div>) : <p>Loading balances…</p>}
+      <AppLink to="/settings" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Manage accounts &amp; cards</AppLink>
+    </details>
   </>
 }

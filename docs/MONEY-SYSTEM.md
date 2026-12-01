@@ -32,7 +32,7 @@ flowchart TD
   AI -->|structured suggestions, never writes| API
 ```
 
-- **Identity:** personal email login and provisioned test username are distinct Supabase users with separate households. A username is not a shared guest mode. Both are subject to normal authorization.
+- **Identity:** email login and a separately provisioned username are distinct Supabase users with separate households. Either can hold real balances. A username is not a shared guest mode or a disposable testing identity.
 - **Capture:** one stable message ID per send; preserve unsent text on failure. The assistant sees only the input/context needed for the turn. Transfers need both accounts. Payment of a card bill moves money; it is not a second purchase.
 - **Intelligence:** one bounded planner, not an autonomous finance operator. The assistant streams progress, not hidden reasoning. The server owns monetary arithmetic, date scope, tools and allowed result types. A model outage must not disable the manual diary, confirmation or reports.
 - **Proof:** dashboard totals come from confirmed books, never a model's estimate. Responses render trusted UI structures, not generated HTML. Ledger writes use a separate confirmation endpoint; retrying confirmation must not duplicate a movement.
@@ -55,7 +55,7 @@ Keep the original archive private. A local preview assigns one source message ID
 | Stage | What ships | What must be true |
 | --- | --- | --- |
 | Daily-use front door | Money Chat and Dashboard; legacy home/assistant/dashboard links land in the new workspace | Returning session and deep links work; receipts, corrections, manual capture, member settlements, account maintenance and backups remain reachable. No destructive migration. |
-| Owner pilot | Distinct personal and test logins, no fictional controls in private surfaces | Test login cannot read personal entries; real ledger is never used as disposable QA. |
+| Owner pilot | Distinct email and username logins, no fictional controls in private surfaces | One login cannot read the other’s entries. Automated write checks use separate disposable QA owners, never either everyday ledger. |
 | Hosted personal assistant | Owner allowlist, reviewed billing-linked provider, scoped consent, text and optional screenshot review | Provider key metadata **and** a bounded live end-to-end turn pass. Text/upload denial, quota failure and empty ledger have honest results. Totals link to receipts. |
 | Historical backfill | Reviewed, deduplicated, owner-scoped import with an opening cutoff | Accounting policy agreed, dry-run totals match, no unintended movements, existing ledger is recoverable. |
 | Later, only if diary use sticks | Voice notes, cash-flow scenarios, more automation | Same draft/review and source-evidence rules; no permission to move money or sync banks silently. |

@@ -13,6 +13,6 @@
 
 The release passed `make check` (297 web tests, 438 API tests, plus SQL, build and evaluation checks) and all required pull-request checks. Live samples used fictitious data. This does not establish universal categorization accuracy or uninterrupted free-provider availability.
 
-**Try it:** [practice login](https://artha-web-one.vercel.app/money?login=test) → **Assistant settings** → **Use Cloudflare Workers AI** → ask “What did I spend this month?” The single sample is left in the practice ledger so its answer is reproducible until more spending is added.
+**After this run:** the owner chose to use the username ledger for everyday tracking. The observations above are historical evidence, not a reusable fixture. Do not seed, reset, restore into or run write tests against that login or the owner's email login. Use the disposable, matched accounts required by `scripts/check_hosted_money_chat.py` for new hosted write tests. Earlier sample entries remain as recorded unless the owner chooses to change them.
 
-**Separate next steps:** use the personal login for real opening balances; reconcile and explicitly approve historical entries before importing; add voice separately. No historical transactions were imported, no personal balance was changed, and no screenshots of private finances were used.
+**Scope of this run:** no historical transactions were imported, no personal balance was changed and no screenshots of private finances were used.

@@ -22,9 +22,10 @@ from artha_api.money_agent import (
     checked_draft,
     resolve_scope,
 )
-from artha_api.money_agent_routes import router, run_turn
+from artha_api.money_agent_routes import router, run_turn, run_with_tools
 from artha_api.money_gemini import GeminiPlanner
 from artha_api.production_routes import production_client
+from artha_api.schemas import CaptureContextResponse
 
 USER = UUID("be332192-8f7a-4aaa-8aaa-1afb989dec2a")
 TURN = UUID("704e248b-996d-4442-8bb5-78567302ceb2")
@@ -171,6 +172,147 @@ def test_draft_validation_does_not_guess_amount_account_or_day():
             checked_draft(Draft(**fields), note, {ID: "Bank"}, {"Groceries": "expense"}, today)
             is None
         )
+
+
+CARD = UUID("84ec66bd-7407-4db9-8897-6dcc8433087f")
+SECOND_CARD = UUID("ca6a5944-91be-40fb-81c6-9643e244bcc4")
+CASH = UUID("bcea3095-7408-49a5-9cad-cc8493e0932d")
+
+
+@pytest.mark.parametrize(
+    "message,proposed,expected",
+    [
+        ("850 guesthouse paid via Cedar credit card", ID, None),
+        ("850 guesthouse paid via Cedar credit card", CARD, None),
+        ("850 guesthouse on an unknown Nimbus credit-card", CARD, None),
+        ("850 guesthouse paid by credit card", CARD, None),
+        ("850 from Cedar OR Cedar Platinum credit card", CARD, None),
+        ("850 at Cedar Platinum paid by credit card", CARD, None),
+        ("850 guesthouse paid via CEDAR PLATINUM credit-card", CARD, CARD),
+        ("850 guesthouse on credit card from Cedar Platinum", CARD, CARD),
+        ("850 for credit card holder paid from Cedar bank", ID, ID),
+        ("850 cash for replacement credit card", CASH, CASH),
+        ("850 credit card sleeve paid in cash", CASH, CASH),
+        ("850 Cedar bank transfer for a credit card holder", ID, ID),
+        ("850 card sleeve paid via Cedar Platinum credit card", CARD, CARD),
+    ],
+)
+async def test_credit_card_purchases_use_owner_account_type_and_explicit_name(
+    message, proposed, expected
+):
+    today = date(2026, 11, 30)
+
+    async def context():
+        return CaptureContextResponse.model_validate(
+            {
+                "accounts": [
+                    {"id": str(ID), "name": "Cedar", "kind": "bank"},
+                    {"id": str(CASH), "name": "Cash", "kind": "cash"},
+                    {"id": str(CARD), "name": "Cedar Platinum", "kind": "credit_card"},
+                ],
+                "categories": [{"id": "travel", "name": "Travel", "kind": "expense"}],
+            }
+        )
+
+    async def no_ledger(*_args):
+        pytest.fail("Preparing a purchase must not access the ledger")
+
+    planner = Script(
+        Plan(action="prepare"),
+        Draft(
+            kind="expense",
+            description="Guesthouse",
+            amount_paise=85000,
+            occurred_on=today,
+            account_id=proposed,
+            category="Travel",
+        ),
+    )
+    events = [
+        event
+        async for event in run_with_tools(
+            req(message),
+            planner,
+            today=today,
+            load_context=context,
+            load_overview=no_ledger,
+        )
+    ]
+    result = events[-1][1]
+    assert result["kind"] == "draft"
+    assert result["draft"]["account_id"] == (str(expected) if expected else None)
+    assert result["draft"]["amount_paise"] == 85000 and result["draft"]["category"] == "Travel"
+
+
+@pytest.mark.parametrize(
+    "message,accounts",
+    [
+        ("850 guesthouse on my credit card", {CARD: "My Credit Card"}),
+        ("850 guesthouse via Cedar credit card", {CARD: "Cedar", SECOND_CARD: "Cedar"}),
+        ("850 guesthouse via Mint credit card", {CARD: "Mint", SECOND_CARD: "Mint credit card"}),
+    ],
+)
+def test_generic_or_duplicate_card_nickname_never_supplies_an_account(message, accounts):
+    today = date(2026, 11, 30)
+    candidate = Draft(
+        kind="expense", description="Room", amount_paise=85000, occurred_on=today, account_id=CARD
+    )
+    draft = checked_draft(
+        candidate, message, accounts, {}, today, credit_card_ids=frozenset(accounts)
+    )
+    assert draft and draft.account_id is None
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "paid Cedar credit card bill 850 from Birch",
+        "paid off my Cedar credit card 850 from Birch",
+        "card bill 850 from Birch to Cedar",
+    ],
+)
+def test_card_repayment_keeps_bank_to_card_direction_and_is_never_an_expense(message):
+    today = date(2026, 11, 30)
+    accounts = {ID: "Birch", CARD: "Cedar"}
+    fields = dict(
+        description="Card repayment",
+        amount_paise=85000,
+        occurred_on=today,
+        account_id=ID,
+        to_account_id=CARD,
+    )
+    cards = frozenset([CARD])
+    draft = checked_draft(
+        Draft(kind="transfer", **fields), message, accounts, {}, today, credit_card_ids=cards
+    )
+    assert draft and draft.account_id == ID and draft.to_account_id == CARD
+    assert (
+        checked_draft(
+            Draft(kind="expense", **fields), message, accounts, {}, today, credit_card_ids=cards
+        )
+        is None
+    )
+
+
+def test_card_bill_with_no_funding_source_cannot_be_funded_from_the_billed_card():
+    today = date(2026, 11, 30)
+    proposed = Draft(
+        kind="transfer",
+        description="Repayment",
+        amount_paise=85000,
+        occurred_on=today,
+        account_id=CARD,
+        to_account_id=CARD,
+    )
+    result = checked_draft(
+        proposed,
+        "850 Cedar credit card bill",
+        {CARD: "Cedar"},
+        {},
+        today,
+        credit_card_ids=frozenset([CARD]),
+    )
+    assert result and result.account_id is None and result.to_account_id == CARD
 
 
 async def test_private_consent_gates_legacy_and_new_clients(monkeypatch):

@@ -15,7 +15,7 @@ import { SharedPage } from './pages/SharedPage'
 import { TransactionsPage } from './pages/TransactionsPage'
 import { AssistantPage } from './pages/AssistantPage'
 import { SettingsPage } from './pages/SettingsPage'
-import type { AccountSetupInput, CaptureCategory, Dashboard, EntityId, LedgerAccount, Transaction, TransactionDraft, UserProfile } from './types'
+import type { AccountSetupInput, CaptureCategory, Dashboard, EntityId, LedgerAccount, ManagedAccount, Transaction, TransactionDraft, UserProfile } from './types'
 
 const SETUP_KEY = 'artha.setup.complete'
 const MoneyChat = lazy(() => import('./pages/MoneyChatPage').then(m => ({ default: m.MoneyChatPage })))
@@ -281,6 +281,13 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
     await refreshLedger()
   }
 
+  function accountChanged(account: ManagedAccount) {
+    setAccounts(current => {
+      const remaining = current.filter(a => String(a.id) !== String(account.id))
+      return account.isArchived ? remaining : [...remaining, {id:account.id,kind:account.kind,name:account.name}]
+    })
+  }
+
   if (checkingSetup) return <SessionLoadingPage />
   if (setupIssue) return <LedgerLoadError issue={setupIssue} onRetry={checkSetup} onSignOut={onSignOut} />
   if (!setupComplete) return <OnboardingPage ownerId={userKey} onSave={finishSetup} onExploreDemo={exploreDemo} onRestored={checkSetup} allowDemo={localDemo} />
@@ -295,7 +302,7 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
   let page = <HomePage dashboard={dashboard} demoMode={demoMode} profile={profile} />
   if (moneyDestination) page = <Suspense fallback={<p role="status">Opening your money workspace…</p>}><MoneyChat
     key={userKey} ownerId={userKey} dashboard={moneyDestination === '/money/dashboard'} initialQuestion={typeof handoffQuestion === 'string' ? handoffQuestion.trim().slice(0, 1000) : undefined} members={profile.members} context={{ accounts: accounts.flatMap(a => a.id == null ? [] : [{...a, id:a.id}]), categories }}
-    onConfirmed={() => { void refreshLedger(true) }} /></Suspense>
+    onAccountChanged={accountChanged} onConfirmed={() => { void refreshLedger(true) }} /></Suspense>
   if (path === '/transactions') page = (
     <TransactionsPage
       transactions={transactions}
@@ -312,9 +319,9 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
     />
   )
   if (path === '/shared') page = <SharedPage transactions={transactions} sharedBalancePaise={dashboard.sharedBalancePaise} memberBalances={dashboard.memberBalances} demoMode={demoMode} profile={profile} accounts={accounts} onSettle={settleBalance} />
-  if (path === '/add') page = <QuickAddPage onConfirm={addTransaction} members={profile.members} />
+  if (path === '/add') page = <QuickAddPage onConfirm={addTransaction} members={profile.members} onAccountChanged={accountChanged} />
   if (path === '/assistant' && !moneyDestination) page = <AssistantPage initialHandoff={state as { initialQuestion?: string; handoffId?: string } | null} onOpenTransaction={(id) => navigate('/transactions', { selectedTransactionId: id })} />
-  if (path === '/settings') page = <SettingsPage />
+  if (path === '/settings') page = <SettingsPage onAccountChanged={accountChanged} />
 
   return <Shell moneyWorkspace={Boolean(moneyDestination)} privateNavigation={privateNavigation} userEmail={userEmail} onSignOut={onSignOut}>{page}</Shell>
 }
