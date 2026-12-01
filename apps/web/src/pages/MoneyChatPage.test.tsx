@@ -5,14 +5,24 @@ import { RouterProvider } from '../lib/router'
 import * as api from '../lib/api'
 import * as service from '../lib/moneyChat'
 import { MoneyChatPage } from './MoneyChatPage'
-import type { CaptureContext } from '../types'
+import type { CaptureContext, TransactionDraft } from '../types'
 
 const context: CaptureContext = { accounts:[{id:'acct',name:'Everyday bank',kind:'bank'}], categories:[{id:'cat',name:'Groceries',kind:'expense'}] }
 const pending: service.DiaryRow = {id:'msg-a',text:'275 at the market',status:'pending',version:1,created_at:'2026-11-30T05:00:00Z',updated_at:'2026-11-30T05:00:00Z',draft:null,reply:null,receipt_id:null}
 const confirmed = {...pending, status:'confirmed' as const, receipt_id:'receipt-a', version:2}
-function show(dashboard=false,ownerId='owner-A') {
+const mealContext: CaptureContext = {accounts:context.accounts,categories:[{id:'meal',name:'Food & Dining',kind:'expense'}]}
+function expenseNote(overrides: Partial<TransactionDraft> = {}): service.DiaryRow {
+  const value: TransactionDraft = {
+    kind:'debit', sourceText:'165 poha for office lunch', merchant:'Poha', amountPaise:16500, category:'Food & Dining',
+    account:'', occurredAt:'2025-08-17', note:'', memberSplits:[], confidence:'review',
+    tags:[{name:'Work Meal',normalizedName:'work meal',source:'model_suggested',reviewStatus:'needs_review',selected:true,confidence:.5}],
+    ...overrides,
+  }
+  return {...pending,text:value.sourceText,draft:{format:'review-v1',value},reply:'Nothing has been added to your ledger.'}
+}
+function show(dashboard=false,ownerId='owner-A', captureContext=context) {
   const onConfirmed = vi.fn()
-  const result = render(<RouterProvider><MoneyChatPage ownerId={ownerId} dashboard={dashboard} context={context} members={[]} onConfirmed={onConfirmed}/></RouterProvider>)
+  const result = render(<RouterProvider><MoneyChatPage ownerId={ownerId} dashboard={dashboard} context={captureContext} members={[]} onConfirmed={onConfirmed}/></RouterProvider>)
   return {...result, onConfirmed}
 }
 describe('Private Money Chat', () => {
@@ -44,7 +54,7 @@ describe('Private Money Chat', () => {
     await screen.findByText('Your next purchase starts here.')
     await user.type(screen.getByLabelText(/^Money note/),'275 at the market{enter}')
     expect(add).toHaveBeenCalledWith(expect.any(String),pending.text)
-    expect(await screen.findByText('Not in the ledger')).toBeVisible()
+    expect(await screen.findByText('Chat note')).toBeVisible()
     expect(model).not.toHaveBeenCalled();expect(confirm).not.toHaveBeenCalled()
   })
   it('reuses a message ID on network retry', async()=>{
@@ -54,21 +64,24 @@ describe('Private Money Chat', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Retry the same message')
     await user.click(screen.getByRole('button',{name:'Send note'}))
     expect(add.mock.calls[0]).toEqual(add.mock.calls[1])
-    expect(await screen.findByText('Not in the ledger')).toBeVisible()
+    expect(await screen.findByText('Chat note')).toBeVisible()
   })
   it('lets an opted-in assistant suggest fields, without substituting an unknown account or posting to the ledger',async()=>{
-    const user=userEvent.setup();vi.spyOn(service,'addDiary').mockResolvedValue(pending)
+    const user=userEvent.setup(), meal={...pending,text:'275 for office lunch at market'}
+    vi.spyOn(service,'addDiary').mockResolvedValue(meal)
     const model=vi.spyOn(service,'runMoneyAgent').mockResolvedValue({kind:'draft',title:'Review',text:'Which account?',draft:{
-      kind:'expense',amount_paise:27500,description:'Market',occurred_on:'2026-11-30',account_id:'unknown',category:'groceries',tags:['FOOD','food']}})
+      kind:'expense',amount_paise:27500,description:'Market',occurred_on:'2026-11-30',account_id:'unknown',category:'food & dining',tags:['Work Meal','work meal']}})
     const patch=vi.spyOn(service,'patchDiary').mockImplementation(async(r,status,draft,reply)=>({...r,status,draft,reply,version:r.version+1}))
     const confirm=vi.spyOn(service,'confirmDiary')
-    show();await screen.findByText('Your next purchase starts here.')
+    show(false,'owner-A',mealContext);await screen.findByText('Your next purchase starts here.')
     await user.click(screen.getByLabelText('Chat options'))
     await user.click(screen.getByRole('checkbox',{name:/Use the assistant/}))
-    await user.type(screen.getByLabelText(/^Money note/),pending.text+'{enter}')
+    await user.type(screen.getByLabelText(/^Money note/),meal.text+'{enter}')
     await waitFor(()=>expect(patch).toHaveBeenCalledTimes(1))
-    expect(model).toHaveBeenCalledWith(pending.id,pending.text,{month:service.indiaDate().slice(0,7)},expect.any(AbortSignal),expect.any(Function),'Gemini')
-    expect(patch.mock.calls[0][2]).toMatchObject({format:'review-v1',value:{category:'Groceries',account:'',amountPaise:27500,tags:[{name:'food'}]}})
+    expect(model).toHaveBeenCalledWith(meal.id,meal.text,{month:service.indiaDate().slice(0,7)},expect.any(AbortSignal),expect.any(Function),'Gemini')
+    expect(patch.mock.calls[0][2]).toMatchObject({format:'review-v1',value:{category:'Food & Dining',account:'',amountPaise:27500,tags:[{normalizedName:'work meal'}]}})
+    expect(await screen.findByRole('button',{name:/save from everyday bank/i})).toBeEnabled()
+    expect(within(screen.getByRole('article')).getByText(/₹275/)).toBeVisible()
     expect(confirm).not.toHaveBeenCalled()
   })
   it('manual review requires choosing an account and only confirms on an explicit click; a lost response reconciles by note ID',async()=>{
@@ -77,7 +90,7 @@ describe('Private Money Chat', () => {
     const model=vi.spyOn(api,'parseDraft'), confirm=vi.spyOn(service,'confirmDiary').mockRejectedValue(new Error('lost reply'))
     const check = vi.spyOn(service,'getDiary').mockResolvedValue(confirmed)
     const {onConfirmed}=show()
-    await user.click(await screen.findByRole('button',{name:'Review entry'}))
+    await user.click(await screen.findByRole('button',{name:'Add transaction details'}))
     await screen.findByRole('heading',{name:'Review this note'})
     await user.type(screen.getByLabelText('Amount in rupees'),'275')
     await user.type(screen.getByLabelText('Description'),'Market')
@@ -86,8 +99,138 @@ describe('Private Money Chat', () => {
     await user.selectOptions(screen.getByLabelText('Paid from account'),'0')
     expect(confirm).not.toHaveBeenCalled();expect(model).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button',{name:'Confirm and add transaction'}))
-    expect(await screen.findByRole('button',{name:/Open receipt/})).toBeVisible()
+    expect(await screen.findByRole('button',{name:/receipt/i})).toBeVisible()
     expect(confirm).toHaveBeenCalledTimes(1);expect(check).toHaveBeenCalledWith('msg-a'); expect(onConfirmed).toHaveBeenCalledTimes(1)
+  })
+  it('opens an older saved draft in chat without asking the model again; a double tap saves a single receipt',async()=>{
+    const user=userEvent.setup(), row=expenseNote(), model=vi.spyOn(service,'runMoneyAgent')
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    let finish!: (row:service.DiaryRow)=>void
+    const confirm=vi.spyOn(service,'confirmDiary').mockImplementation(()=>new Promise(resolve=>{finish=resolve}))
+    const {onConfirmed}=show(false,'owner-A',mealContext)
+    const save=await screen.findByRole('button',{name:/save from everyday bank/i})
+    const turn=within(screen.getByRole('article'))
+    for (const label of [/₹165/,/Food & Dining/,/Poha/,/17.*Aug/,/Work Meal/i]) {
+      expect(turn.getByText(label)).toBeVisible()
+    }
+    expect(turn.getByRole('button',{name:/edit details/i})).toBeVisible()
+    expect(turn.queryByText(/not in the ledger|nothing has been added/i)).toBeNull()
+    expect(model).not.toHaveBeenCalled(); expect(confirm).not.toHaveBeenCalled()
+    await user.dblClick(save)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm).toHaveBeenCalledWith(row,expect.objectContaining({
+      amountPaise:16500,category:'Food & Dining',sourceAccountId:'acct',account:'Everyday bank',occurredAt:'2025-08-17',
+      tags:[expect.objectContaining({normalizedName:'work meal',selected:true})]
+    }))
+    expect(onConfirmed).not.toHaveBeenCalled()
+    await act(async()=>{finish({...row,status:'confirmed',reply:null,draft:api.toApiDraft(confirm.mock.calls[0][1]),receipt_id:'receipt-meal',version:2})})
+    expect(await turn.findByText('Expense saved')).toBeVisible()
+    expect(turn.getByRole('button',{name:/receipt/i})).toBeVisible(); expect(onConfirmed).toHaveBeenCalledTimes(1)
+  })
+  it('asks which account paid when there is a choice; a retry keeps that choice and does not invent a receipt',async()=>{
+    const user=userEvent.setup(), row=expenseNote()
+    const accounts: CaptureContext['accounts']=[...mealContext.accounts,{id:'card',name:'Lunch card',kind:'credit_card'}]
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    const confirm=vi.spyOn(service,'confirmDiary').mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(async(original,draft)=>({
+      ...original,status:'confirmed',reply:null,draft:api.toApiDraft(draft),receipt_id:'receipt-card',version:original.version+1
+    }))
+    vi.spyOn(service,'getDiary').mockResolvedValue(row)
+    show(false,'owner-A',{...mealContext,accounts})
+    const chooser=await screen.findByRole('combobox',{name:/which account did you pay from/i})
+    expect((chooser as HTMLSelectElement).selectedOptions[0]?.textContent).not.toMatch(/Everyday bank|Lunch card/)
+    await user.selectOptions(chooser,within(chooser).getByRole('option',{name:'Lunch card'}))
+    expect(confirm).not.toHaveBeenCalled()
+    const save=()=>screen.getByRole('button',{name:/^save/i})
+    await user.click(save())
+    expect(await screen.findByRole('alert')).toBeVisible()
+    expect(screen.queryByRole('button',{name:/receipt/i})).toBeNull()
+    expect((chooser as HTMLSelectElement).selectedOptions[0]?.textContent).toBe('Lunch card')
+    await user.click(save())
+    expect(await within(screen.getByRole('article')).findByText('Expense saved')).toBeVisible()
+    expect(confirm).toHaveBeenCalledTimes(2)
+    for (const call of confirm.mock.calls) {
+      expect(call).toEqual([row,expect.objectContaining({account:'Lunch card',sourceAccountId:'card',amountPaise:16500})])
+    }
+  })
+  it('uses the named account even when the owner has multiple accounts',async()=>{
+    const row=expenseNote({sourceAccountId:'card',account:'Lunch card'}), confirm=vi.spyOn(service,'confirmDiary')
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    show(false,'owner-A',{...mealContext,accounts:[...mealContext.accounts,{id:'card',name:'Lunch card',kind:'credit_card'}]})
+    expect(await screen.findByRole('button',{name:/save from lunch card/i})).toBeEnabled()
+    expect(confirm).not.toHaveBeenCalled()
+  })
+  it('requires fresh choices for an obsolete payment account and a missing expense category',async()=>{
+    const user=userEvent.setup(), row=expenseNote({account:'Old account',sourceAccountId:'inactive',category:''})
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    const confirm=vi.spyOn(service,'confirmDiary')
+    show(false,'owner-A',{...mealContext,categories:[...mealContext.categories,{id:'salary',name:'Salary',kind:'income'}]})
+    const pay=await screen.findByRole('combobox',{name:/which account did you pay from/i})
+    const category=screen.getByRole('combobox',{name:/category/i})
+    expect(within(pay).queryByRole('option',{name:'Old account'})).toBeNull()
+    expect(within(category).queryByRole('option',{name:'Salary'})).toBeNull()
+    await user.selectOptions(pay,within(pay).getByRole('option',{name:'Everyday bank'}))
+    expect(screen.getByRole('button',{name:/save from everyday bank/i})).toBeDisabled()
+    await user.selectOptions(category,within(category).getByRole('option',{name:'Food & Dining'}))
+    expect(screen.getByRole('button',{name:/save from everyday bank/i})).toBeEnabled()
+    expect(confirm).not.toHaveBeenCalled()
+  })
+  it('keeps a message without counting it when the user chooses the secondary note action',async()=>{
+    const user=userEvent.setup(),row=expenseNote()
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    const confirm=vi.spyOn(service,'confirmDiary')
+    const patch=vi.spyOn(service,'patchDiary').mockResolvedValue({...row,status:'cancelled',draft:null,reply:null})
+    show(false,'owner-A',mealContext)
+    const options=await screen.findByLabelText('Entry options')
+    expect(options.closest('details')).not.toHaveAttribute('open')
+    await user.click(options); await user.click(screen.getByRole('button',{name:'Keep as note'}))
+    expect(patch).toHaveBeenCalledWith(row,'cancelled',null,null)
+    expect(screen.queryByRole('button',{name:/save from|receipt/i})).toBeNull()
+    expect(confirm).not.toHaveBeenCalled()
+  })
+  it.each([
+    ['a split',{memberSplits:[{memberId:'guest',memberName:'Guest',amountPaise:3000}]}],
+    ['a transfer',{kind:'transfer',category:'Transfer',destinationAccount:'Lunch card',destinationAccountId:'card'}],
+    ['a warning',{warnings:['Check whether this is your personal share.']}],
+  ] satisfies [string, Partial<TransactionDraft>][])('does not fast-save %s as an ordinary personal expense',async(_,fields)=>{
+    const row=expenseNote(fields)
+    const confirm=vi.spyOn(service,'confirmDiary')
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    show(false,'owner-A',mealContext)
+    await screen.findByText(row.text)
+    const turn=within(screen.getByRole('article'))
+    expect(turn.queryByRole('button',{name:/^save from/i})).toBeNull()
+    expect(turn.getByRole('button',{name:/review|edit details/i})).toBeVisible()
+    expect(confirm).not.toHaveBeenCalled()
+  })
+  it('keeps category reasoning, attributes and evidence when a rich draft is reopened and kept for later',async()=>{
+    const user=userEvent.setup(), ev={source:'user_explicit',reviewStatus:'needs_review',confidence:1} as const
+    const categorySuggestion={source:'safe_catalog',confidence:.9,reason:'The message mentions lunch.'} as const
+    const metadata={version:1 as const,evidence:{merchant:ev},attributes:[{key:'meal_occasion' as const,value:'Lunch',...ev}]}
+    const row=expenseNote({metadata,categorySuggestion})
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    vi.mocked(api.getCaptureContext).mockResolvedValue(mealContext)
+    const patch=vi.spyOn(service,'patchDiary').mockImplementation(async(r,status,draft,reply)=>({...r,status,draft,reply,version:r.version+1}))
+    const confirm=vi.spyOn(service,'confirmDiary')
+    show(false,'owner-A',mealContext)
+    await user.click(await screen.findByRole('button',{name:'Review expense'}))
+    expect(screen.getByText(categorySuggestion.reason)).toBeVisible()
+    expect(screen.getByText('Lunch',{exact:true})).toBeVisible()
+    await user.click(screen.getByRole('button',{name:'Keep draft for later'}))
+    expect(patch).toHaveBeenCalledWith(row,'pending',expect.objectContaining({value:expect.objectContaining({metadata,categorySuggestion})}),null)
+    expect(confirm).not.toHaveBeenCalled()
+  })
+  it('lets the user review the amount even when optional saved annotations are malformed',async()=>{
+    const user=userEvent.setup(), row=expenseNote(), d=row.draft as {format:string;value:TransactionDraft}
+    row.draft={...d,value:{...d.value,metadata:{version:1,evidence:{},attributes:[{key:'meal_occasion',value:{invalid:true}}]},
+      categorySuggestion:{source:'safe_catalog',confidence:1,reason:{invalid:true}}}}
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    vi.mocked(api.getCaptureContext).mockResolvedValue(mealContext)
+    show(false,'owner-A',mealContext)
+    await user.click(await screen.findByRole('button',{name:'Review expense'}))
+    expect(screen.getByRole('heading',{name:'Review this note'})).toBeVisible()
+    expect(screen.getByLabelText('Amount in rupees')).toHaveValue(165)
+    expect(screen.queryByRole('heading',{name:/suggested category/i})).toBeNull()
+    expect(screen.getByText('No extra context was inferred.')).toBeVisible()
   })
   it('requests the archive from the service without deleting or changing the ledger',async()=>{
     const user=userEvent.setup(), mutate=vi.spyOn(service,'patchDiary'),confirm=vi.spyOn(service,'confirmDiary')
@@ -233,7 +376,7 @@ describe('Private Money Chat', () => {
     act(()=>{localStorage.removeItem(localStorage.key(0)!); window.dispatchEvent(new Event('storage'))})
     expect(screen.getByRole('checkbox')).not.toBeChecked()
     await act(async()=>{finish(pending)})
-    expect(await screen.findByText('Not in the ledger')).toBeVisible(); expect(model).not.toHaveBeenCalled()
+    expect(await screen.findByText('Chat note')).toBeVisible(); expect(model).not.toHaveBeenCalled()
   })
 
   it('defaults to off if the browser will not save or read a permission',async()=>{

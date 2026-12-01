@@ -12,6 +12,12 @@ There are no fictional controls in the signed-in chat or dashboard. Developer ex
 
 **Two logins, two ledgers:** use the normal email login for personal history. The [private test entrance](https://artha-web-one.vercel.app/money?login=test) is for the operator-provisioned test username and password. No working mailbox is needed for it; underlying Supabase Auth still uses a reserved identifier. It is not a public demo or shared guest password. Reusing an existing personal login does not reset its ledger. Never import personal history into the testing identity as part of a routine acceptance check.
 
+## Save a purchase in chat
+
+Send **65 chai**. Artha shows the amount, description, category and purchase date together. If you did not say how you paid, it asks for a bank, card, wallet or cash account. When there is just one account, its name is on the Save button. **Sending and choosing an account never post an expense.** Tap **Save from [account]** to count it. **Expense saved → View receipt** shows what was recorded.
+
+Use **Edit details** for a wrong date, category or suggested tag. Transfers and shared expenses need the fuller review. An older pending purchase opens the same way, without sending the text again. If Artha could not interpret a message, **Add transaction details** lets you finish it yourself. **Entry options → Keep as note** leaves it out of spending.
+
 ## Activate without surprises
 
 1. **Reports:** nothing to configure. Use a signed-in, onboarded account. They do not depend on Google.

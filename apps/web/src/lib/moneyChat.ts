@@ -35,7 +35,10 @@ export function patchDiary(row: DiaryRow, status: Exclude<DiaryStatus, 'confirme
   return request<DiaryRow>(base + '/messages/' + encodeURIComponent(row.id), body('PATCH', { version: row.version, status, draft, reply }))
 }
 export function confirmDiary(row: DiaryRow, draft: TransactionDraft) {
-  return request<DiaryRow>(base + '/messages/' + encodeURIComponent(row.id) + '/confirm', body('POST', { version: row.version, draft: toApiDraft(draft) }))
+  // The ledger stores expense tags inside the reviewed metadata envelope.
+  const reviewed: TransactionDraft = draft.kind === 'debit' && !draft.metadata && draft.tags?.some(t => t.selected)
+    ? {...draft,metadata:{version:1,evidence:{},attributes:[]}} : draft
+  return request<DiaryRow>(base + '/messages/' + encodeURIComponent(row.id) + '/confirm', body('POST', { version: row.version, draft: toApiDraft(reviewed) }))
 }
 export const getDiary = (id: string) => request<DiaryRow>(base + '/messages/' + encodeURIComponent(id))
 export const getMoneyAgentStatus = () => request<AgentStatus>(base + '/agent/status')

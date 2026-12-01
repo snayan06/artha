@@ -6,7 +6,7 @@ import { TransactionMetadataReview } from '../components/TransactionMetadataRevi
 import { UnifiedEntryComposer } from '../components/UnifiedEntryComposer'
 import { CaptureDraftUnavailableError, getCaptureContext, isCaptureClarification, parseDraft } from '../lib/api'
 import { formatMoney, rupeesToPaise } from '../lib/money'
-import { localDateOffset } from '../lib/date'
+import { isValidTransactionDate, localDateOffset } from '../lib/date'
 import { useRouter } from '../lib/router'
 import type { CaptureCategory, CaptureChoice, CaptureClarification, CaptureContext, CaptureTransactionKind, HouseholdMember, LedgerAccount, Transaction, TransactionDraft } from '../types'
 
@@ -502,16 +502,6 @@ function confirmationBlockerFor(
     return 'Choose a category available for this transaction type.'
   }
   return ''
-}
-
-function isValidTransactionDate(value: string): boolean {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
-  if (!match) return false
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  const date = new Date(Date.UTC(year, month - 1, day))
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 }
 
 function DraftField({ label, value, type = 'text', required = false, maxLength, onChange }: { label: string; value: string; type?: string; required?: boolean; maxLength?: number; onChange: (value: string) => void }) {

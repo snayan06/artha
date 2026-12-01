@@ -8,7 +8,9 @@ import type { AgentDraft, AgentStatus, AnswerCard, DiaryRow, DiaryView, Scope } 
 import { moneyConsentEnabled, moneyConsentKey, setMoneyConsent, useMoneyConsent } from '../lib/moneyConsent'
 import type { CaptureContext, HouseholdMember, TransactionDraft } from '../types'
 import { QuickAddPage } from './QuickAddPage'
+import { restoreReviewAnnotations } from '../lib/storedAnnotations'
 import { MoneyDashboard } from './MoneyDashboard'
+import { MoneyPendingEntry } from './MoneyPendingEntry'
 import { MoneyAnswer as Answer, MoneyAssistantPanel } from './MoneyAssistantPanel'
 import { MoneyScreenshot, type AttachmentControls } from './MoneyScreenshot'
 import { ConnectionContext } from '../lib/network'
@@ -28,12 +30,18 @@ function resumeDraft(row: DiaryRow): TransactionDraft {
   if (!['debit','credit','transfer'].includes(v.kind ?? '') || typeof v.merchant !== 'string' || !Number.isSafeInteger(v.amountPaise) ||
       typeof v.category !== 'string' || typeof v.occurredAt !== 'string' || typeof v.account !== 'string') return blank
   return { ...blank, kind: v.kind!, amountPaise: v.amountPaise!, merchant: v.merchant, category: v.category, occurredAt: v.occurredAt,
-    account: v.account, sourceAccountId: typeof v.sourceAccountId === 'string' ? v.sourceAccountId : undefined,
-    destinationAccountId: typeof v.destinationAccountId === 'string' ? v.destinationAccountId : undefined,
+    account: v.account, sourceAccountId: typeof v.sourceAccountId === 'string' || typeof v.sourceAccountId === 'number' ? v.sourceAccountId : undefined,
+    destinationAccountId: typeof v.destinationAccountId === 'string' || typeof v.destinationAccountId === 'number' ? v.destinationAccountId : undefined,
     destinationAccount: typeof v.destinationAccount === 'string' ? v.destinationAccount : undefined,
     platform: typeof v.platform === 'string' ? v.platform : undefined, subcategory: typeof v.subcategory === 'string' ? v.subcategory : undefined,
+    ...restoreReviewAnnotations(v),
+    warnings: Array.isArray(v.warnings) ? v.warnings.filter(w => typeof w === 'string') : undefined,
     note: typeof v.note === 'string' ? v.note : '', memberSplits: (Array.isArray(v.memberSplits) ? v.memberSplits : []).filter(s => s && typeof s.memberId === 'string' && typeof s.memberName === 'string' && Number.isSafeInteger(s.amountPaise)),
     tags: (Array.isArray(v.tags) ? v.tags : []).filter(t => t && typeof t.name === 'string' && typeof t.normalizedName === 'string' && typeof t.selected === 'boolean') }
+}
+function savedLabel(stored: unknown) {
+  const kind = stored && typeof stored === 'object' && 'kind' in stored ? stored.kind : ''
+  return kind === 'expense' ? 'Expense saved' : kind === 'income' ? 'Income saved' : kind === 'transfer' ? 'Transfer saved' : 'Transaction saved'
 }
 function suggestedDraft(row: DiaryRow, result: AgentDraft, ctx: CaptureContext): TransactionDraft {
   const d = result.draft, from = ctx.accounts.find(a => a.id === d.account_id), to = ctx.accounts.find(a => a.id === d.to_account_id)
@@ -67,6 +75,13 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   const [epoch, setEpoch] = useState(0), [changedLedger, setChangedLedger] = useState(0)
   const gen = useRef(0), live = useRef(true), postingLock = useRef(false), sendAttempt = useRef<{id:string;text:string}|null>(null)
   const activeView = useRef(view), activeQuery = useRef(query), scopeRef = useRef(scope)
+  const revealNote = useRef('')
+  useEffect(() => {
+    const id = revealNote.current
+    if (!id) return
+    const turn = document.getElementById('money-turn-'+id)
+    if (turn) { turn.scrollIntoView?.({block:'nearest'}); revealNote.current = '' }
+  }, [rows])
   useEffect(() => { activeView.current = view; activeQuery.current = query; scopeRef.current = scope }, [view, query, scope])
   useEffect(() => {
     live.current = true
@@ -111,7 +126,9 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
       const result = await runMoneyAgent(row.id, row.text, askScope, abort.signal, s => { if (live.current) setWork(v => ({ ...v, [row.id]: s })) }, agentStatus?.provider)
       if (!live.current || abort.signal.aborted || !moneyConsentEnabled(consentKey, defaultOn)) return
       if (result.kind === 'draft' && !fromDashboard) {
-        update(await patchDiary(row, 'pending', { format: 'review-v1', value: suggestedDraft(row, result, context) }, result.text))
+        const reviewed = await patchDiary(row, 'pending', { format: 'review-v1', value: suggestedDraft(row, result, context) }, null)
+        if (document.activeElement === input.current) revealNote.current = row.id
+        update(reviewed)
       } else if (result.kind !== 'draft') {
         update(await patchDiary(row, 'answered', result, result.text))
         if (live.current && fromDashboard && JSON.stringify(scopeRef.current) === JSON.stringify(askScope)) {
@@ -136,8 +153,8 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     try {
       const row = await addDiary(id, cleaned)
       if (!live.current) return
-      sendAttempt.current = null; setText(current => current.trim() === cleaned ? '' : current); setClarification(''); update(row)
-      setNotice('Note saved to chat.'); setInlineAnswer(null)
+      sendAttempt.current = null; setText(current => current.trim() === cleaned ? '' : current); setClarification(''); revealNote.current = row.id; update(row)
+      setNotice('Message sent.'); setInlineAnswer(null)
       if (consent && provider && row.status === 'pending') void run(row, dashboard ? scope : initialScope(), dashboard)
     } catch {
       if (live.current) setError('Could not verify that your note was saved. Retry the same message to check it without creating a duplicate.')
@@ -146,7 +163,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   async function perform(action: () => Promise<DiaryRow>, original: DiaryRow, confirmed = false) {
     try {
       const saved = await action()
-      update(saved); setEditing(null); setNotice(confirmed ? 'Confirmed. Your dashboard is up to date.' : 'Draft saved for later.')
+      update(saved); setEditing(null); setNotice(confirmed ? savedLabel(saved.draft) : 'Draft saved for later.')
       if (confirmed) { setChangedLedger(n => n + 1); onConfirmed() }
     } catch (err) {
       const latest = await getDiary(original.id).catch(() => null)
@@ -180,7 +197,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   const composer = (attachment?: AttachmentControls) => <>{clarification && <p className="money-muted">Add the missing detail, then send: {clarification}</p>}<form className="money-compose" onSubmit={e => { e.preventDefault(); if (posting || attachment?.busy) return; if(attachment?.send) attachment.send(); else void send() }}>
     {attachment?.picker}
     <label className="sr-only" htmlFor="money-input">{dashboard ? 'Ask about this view' : provider && consent ? 'Money note or question' : 'Money note'}</label>
-    <input id="money-input" ref={input} placeholder={dashboard ? 'Ask about this view…' : provider && consent ? 'Add a note or ask a question…' : 'Add a money note…'} value={text} autoComplete="off" maxLength={1200}
+    <input id="money-input" name="message" ref={input} placeholder={dashboard ? 'Ask about this view…' : provider && consent ? 'Try “65 chai”…' : 'Add a money note…'} value={text} autoComplete="off" maxLength={1200}
       onKeyDown={e => { if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault() }} onChange={e => setText(e.target.value)} />
     <button className="money-send" aria-label={attachment?.send ? 'Send screenshot' : dashboard ? 'Send question' : 'Send note'} disabled={posting || attachment?.busy || (!attachment?.send && !text.trim()) || (dashboard && !consent)}><ArrowUp size={20} aria-hidden="true"/></button>
   </form></>
@@ -200,19 +217,21 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
       {view === 'archive' && <form className="money-compose" onSubmit={e => { e.preventDefault(); setQuery(typedQuery.trim()) }}>
         <input aria-label="Search archive" placeholder="Search older conversations…" value={typedQuery} onChange={e=>setTypedQuery(e.target.value)} maxLength={120}/><button>Search</button></form>}
       {loading && <p role="status">Loading your notes…</p>}
-      {!rows.length && !loading && !error && <div className="money-empty"><span aria-hidden="true">✳</span><h2>{view === 'archive' ? 'No matching archived notes' : 'Your next purchase starts here.'}</h2><p>{view === 'archive' ? 'Resolved conversations older than 30 days move here. Pending notes stay in recent chat.' : 'Add the amount and what it was for. It stays a note until you review and confirm it.'}</p></div>}
+      {!rows.length && !loading && !error && <div className="money-empty"><span aria-hidden="true">✳</span><h2>{view === 'archive' ? 'No matching archived notes' : 'Your next purchase starts here.'}</h2><p>{view === 'archive' ? 'Resolved conversations older than 30 days move here. Pending notes stay in recent chat.' : provider && consent ? 'Type what you spent, like “65 chai”. Check the details, then tap Save to count it in your spending.' : 'Send a note, then choose Add transaction details to record it in your spending.'}</p></div>}
       {more && <Button variant="ghost" disabled={loading} onClick={() => void moreRows()}>Load older notes</Button>}
-      <div className="money-stream">{[...rows].reverse().map(row => <article className="money-turn" key={row.id}>
+      <div className="money-stream">{[...rows].reverse().map(row => <article className="money-turn" key={row.id} id={'money-turn-'+row.id}>
         <div className="money-user"><small>{stamp(row.created_at)}</small><p>{row.text}</p></div>
         <div className="money-reply">
-          {row.status === 'confirmed' ? <><span className="money-state"><Check size={15}/> Confirmed</span>{row.receipt_id && <button onClick={() => openReceipt(row.receipt_id!)}>Open receipt →</button>}</>
+          {row.status === 'confirmed' ? <><span className="money-state"><Check size={15} aria-hidden="true"/>{savedLabel(row.draft)}</span>{row.receipt_id && <button onClick={() => openReceipt(row.receipt_id!)}>View receipt</button>}</>
           : row.status === 'answered' && isAnswer(row.draft) ? <><Answer card={row.draft} open={openReceipt}/>
             {view === 'recent' && row.draft.kind === 'clarify' && <button disabled={!!text.trim()} onClick={()=>addDetail(row.text,row.reply || 'What detail would you add?')}>Add a detail</button>}</>
-          : row.status === 'pending' ? <><div className="money-response"><strong>Not in the ledger</strong><p>{work[row.id] || row.reply || 'Review this note when you’re ready.'}</p></div>
-            <div className="money-actions"><button disabled={!!work[row.id]} onClick={() => { setError(''); setEditing({ row, draft: resumeDraft(row) }) }}>Review entry</button>
-            {consent && provider && !work[row.id] && !row.draft && <button onClick={() => void run(row, initialScope(), false)}>Ask assistant</button>}
-            <button disabled={!!work[row.id]} onClick={() => void patchDiary(row, 'cancelled', null, null).then(update).catch(() => setError('Could not dismiss the draft. Refresh and try again.'))}>Keep as note</button></div></>
-          : <p>{row.reply || 'Note kept. No transaction was added.'}</p>}
+          : row.status === 'pending' ? work[row.id] ? <p role="status">{work[row.id]}</p>
+          : <MoneyPendingEntry key={row.version} id={row.id} draft={resumeDraft(row)} stored={row.draft} ctx={context} connected={connected}
+              onEdit={draft=>{setError('');setEditing({row,draft})}}
+              onSave={draft=>perform(()=>confirmDiary(row,draft),row,true)}
+              onKeep={()=>patchDiary(row,'cancelled',null,null).then(update)}
+              onRetry={consent && provider && !row.draft ? ()=>void run(row,initialScope(),false) : undefined}/>
+          : <p>{row.reply || 'Kept as a note. Not counted in spending.'}</p>}
         </div>
       </article>)}</div>
       {view === 'recent' && <div className="money-composer-area">{connected && consentKey && consent && agentStatus?.image_preview === true
