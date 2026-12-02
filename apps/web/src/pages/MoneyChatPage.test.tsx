@@ -175,6 +175,18 @@ describe('Private Money Chat', () => {
     expect(screen.getByRole('button',{name:'Add transaction details'})).toBeVisible()
     expect(confirm).not.toHaveBeenCalled()
   })
+  it('does not reinterpret an existing reviewed draft returned after an uncertain send',async()=>{
+    const user=userEvent.setup(), row=expenseNote({sourceText:'32 sample juice',amountPaise:3200,merchant:'Sample juice'})
+    vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,default_on:true,provider:'Cloudflare Workers AI',model:'fixture'})
+    const send=vi.spyOn(service,'addDiary').mockRejectedValueOnce(new Error('lost acknowledgement')).mockResolvedValueOnce(row)
+    const agent=vi.spyOn(service,'runMoneyAgent'),patch=vi.spyOn(service,'patchDiary'),confirm=vi.spyOn(service,'confirmDiary')
+    show(false,'owner-A',mealContext)
+    await user.type(await screen.findByRole('textbox',{name:'Payment or question'}),row.text+'{enter}')
+    await user.click(await screen.findByRole('button',{name:'Retry send'}))
+    expect(await screen.findByRole('heading',{name:'Sample juice'})).toBeVisible()
+    expect(send.mock.calls[0]).toEqual(send.mock.calls[1])
+    expect(agent).not.toHaveBeenCalled();expect(patch).not.toHaveBeenCalled();expect(confirm).not.toHaveBeenCalled()
+  })
   it('uses document scrolling and keeps a shortcut to the message box with enlarged phone text',async()=>{
     const width=Object.getOwnPropertyDescriptor(window,'innerWidth')!,original=document.documentElement.style.fontSize
     Object.defineProperty(window,'innerWidth',{configurable:true,writable:true,value:360})

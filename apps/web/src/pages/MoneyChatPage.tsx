@@ -204,7 +204,8 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
       if (!live.current) return
       sendAttempt.current = null; setText(current => current.trim() === cleaned ? '' : current); setClarification(''); setPendingOnly(false); viewport.jump(); update(row)
       setNotice('Message sent.'); setInlineAnswer(null)
-      if (consent && provider && row.status === 'pending') void run(row, dashboard ? scope : initialScope(), dashboard)
+      // A delivery retry can return the same note after another tab already reviewed it.
+      if (consent && provider && row.status === 'pending' && row.draft == null) void run(row, dashboard ? scope : initialScope(), dashboard)
     } catch {
       if (live.current) setDeliveryFailed(true)
     } finally { postingLock.current = false; if (live.current) setPosting(false) }
