@@ -146,6 +146,28 @@ describe('Private Money Chat', () => {
     expect(add.mock.calls[0]).toEqual(add.mock.calls[1])
     expect(await screen.findByRole('button',{name:'Add transaction details'})).toBeVisible()
   })
+  it('uses document scrolling and keeps a shortcut to the message box with enlarged phone text',async()=>{
+    const width=Object.getOwnPropertyDescriptor(window,'innerWidth')!,original=document.documentElement.style.fontSize
+    Object.defineProperty(window,'innerWidth',{configurable:true,writable:true,value:360})
+    document.documentElement.style.fontSize='32px'
+    try {
+      const page=show(); await screen.findByText('Your next purchase starts here.')
+      expect(page.container.querySelector('.money-chat-frame')).toHaveClass('money-chat-page-flow')
+      expect(screen.getByRole('button',{name:'Jump to message box ↓'})).toBeVisible()
+      document.documentElement.style.fontSize='16px';fireEvent(window,new Event('resize'))
+      expect(page.container.querySelector('.money-chat-frame')).not.toHaveClass('money-chat-page-flow')
+    } finally {document.documentElement.style.fontSize=original;Object.defineProperty(window,'innerWidth',width)}
+  })
+  it('keeps the amount first when editing a long pasted message without losing the original',async()=>{
+    const source='Sample receipt with four different line items. '.repeat(12).trim(),row=expenseNote({sourceText:source})
+    vi.mocked(service.listDiary).mockResolvedValue({items:[row],has_more:false})
+    show(false,'owner-A',mealContext)
+    await userEvent.click(await screen.findByRole('button',{name:'Edit details'}))
+    const summary=screen.getByText('Original message',{selector:'summary'}), retained=screen.getByText(source)
+    expect(summary.closest('details')).not.toHaveAttribute('open')
+    expect(retained).not.toBeVisible();expect(screen.getByLabelText('Amount in rupees')).toBeVisible()
+    await userEvent.click(summary);expect(retained).toBeVisible()
+  })
   it('starts a dashboard handoff in the pending queue and restores the editing turn without saving',async()=>{
     window.history.replaceState({pendingOnly:true},'','/money')
     vi.mocked(service.listDiary).mockResolvedValue({items:[pending,{...confirmed,id:'second',text:'Already in ledger'}],has_more:false})
