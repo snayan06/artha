@@ -23,4 +23,12 @@ describe('image boundary',()=>{
     await expect(readScreenshot(jpg,ctrl.signal)).rejects.toThrow()
     expect(req).toHaveBeenCalledTimes(2)
   })
+  it.each([
+    ['transaction','2024-02-29','2024-02-29'],['transaction','2025-02-29',undefined],
+    ['transaction','03/04/25',undefined],['transaction',null,undefined],['balances','2024-02-29',undefined],
+  ])('does not guess a transaction date: %s %s',async(kind,occurred_on,expected)=>{
+    vi.spyOn(api,'request').mockResolvedValue({kind,suggestion:'Sample',occurred_on})
+    const jpg={type:'image/jpeg',size:4,arrayBuffer:async()=>new Uint8Array([255,216,255,217]).buffer} as Blob
+    expect((await readScreenshot(jpg,new AbortController().signal)).occurredOn).toBe(expected)
+  })
 })

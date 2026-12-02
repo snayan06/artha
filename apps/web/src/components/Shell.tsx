@@ -50,7 +50,7 @@ export function Shell({ children, userEmail, onSignOut, moneyWorkspace = false, 
         </div>
       )}
 
-      <main id="main-content" className={`mx-auto max-w-6xl scroll-mt-24 px-4 pb-32 pt-5 sm:px-8 sm:pt-8 ${isQuickAdd ? 'max-w-3xl' : ''}`}><ConnectionContext.Provider value={connection}>{children}</ConnectionContext.Provider></main>
+      <main id="main-content" tabIndex={-1} className={`mx-auto max-w-6xl scroll-mt-24 px-4 pb-32 pt-5 sm:px-8 sm:pt-8 ${isQuickAdd ? 'max-w-3xl' : ''}`}><ConnectionContext.Provider value={connection}>{children}</ConnectionContext.Provider></main>
 
       {!isQuickAdd && !privateNavigation && !moneyWorkspace && (
         <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-line bg-white/95 px-4 pt-2 backdrop-blur-xl dark:border-night-border dark:bg-night-surface/95 sm:left-1/2 sm:bottom-5 sm:w-[430px] sm:-translate-x-1/2 sm:rounded-[24px] sm:border sm:shadow-float" aria-label="Main navigation">

@@ -44,6 +44,9 @@ describe('Shell network status', () => {
     expect(screen.getByRole('link', { name: 'Money chat' })).toHaveAttribute('href', '/money')
     expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/money/dashboard')
     expect(screen.getByRole('link', { name: 'Open settings' })).toHaveAttribute('href', '/settings')
+    const main = screen.getByRole('main')
+    expect(screen.getByRole('link',{name:'Skip to Main Content'})).toHaveAttribute('href','#'+main.id)
+    expect(main).toHaveAttribute('tabindex','-1')
   })
 
   it.each([['/money','Money chat'],['/money/dashboard','Dashboard'],['/transactions','Activity'],['/shared','Activity']])('keeps one primary navigation and marks the current area on %s',(path,label)=>{

@@ -89,6 +89,31 @@ describe('TransactionsPage account activity filter', () => {
     await waitFor(() => expect(onLoadMore).toHaveBeenCalledTimes(1))
   })
 
+  it('keeps search limits and the shown subtotal visible after account and kind filters', async () => {
+    const user = userEvent.setup()
+    const matches = Array.from({length:200}, (_,i) => ({...transactions[0], id:`entry-${i}`,
+      merchant:`Matching shop ${i}`, account:i===0?'Small bank':'Other bank'}))
+    render(<TransactionsPage transactions={[]} demoMode={false} onSearch={vi.fn().mockResolvedValue(matches)} />)
+    await user.type(screen.getByRole('searchbox'), 'matching')
+    const warning = /first 200 search results/i
+    expect(await screen.findByText(warning)).toBeInTheDocument()
+    await user.selectOptions(screen.getByRole('combobox',{name:'Filter by account'}), 'Small bank')
+    expect(screen.getByText('1 transaction')).toBeInTheDocument()
+    expect(screen.getByText(warning)).toHaveTextContent(/specific search/i)
+    expect(screen.getByText(/Net of shown entries/)).toHaveTextContent('−₹500')
+    await user.click(screen.getByRole('button',{name:/^income$/i}))
+    expect(screen.getByText('No matches within these 200 results')).toBeInTheDocument()
+    expect(screen.getByText(warning)).toBeInTheDocument()
+    expect(screen.queryByText('No matching transactions')).not.toBeInTheDocument()
+  })
+
+  it('explains that the current list is partial until older pages have been loaded', () => {
+    const {rerender} = render(<TransactionsPage transactions={transactions} demoMode={false} hasMore />)
+    expect(screen.getByText(/Older activity is available/)).toBeInTheDocument()
+    rerender(<TransactionsPage transactions={transactions} demoMode={false} hasMore={false} />)
+    expect(screen.queryByText(/Older activity is available/)).not.toBeInTheDocument()
+  })
+
   it('fetches and opens an evidence transaction outside the loaded page', async () => {
     const user = userEvent.setup()
     const older = {

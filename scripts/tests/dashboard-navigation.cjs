@@ -55,9 +55,17 @@ async function check(browser,width,height,theme,stress=false){
     const box=await nav.boundingBox()
     assert.ok(box && (width<768 ? Math.abs(box.y+box.height-height)<2 : box.y<65))
     assert.equal(await p.getByRole('button',{name:'Recorded income Not recorded'}).count(),1)
+    const headerContrast=await p.locator('header .tone-subtle').first().evaluate(el=>{
+      const lum=str=>str.match(/\d+(?:\.\d+)?/g).slice(0,3).map((s)=>Number(s)/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4).reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0)
+      const fg=lum(getComputedStyle(el).color),bg=lum(getComputedStyle(el.closest('header')).backgroundColor)
+      return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)
+    })
+    assert.ok(headerContrast>=4.5,'Header subtitle must have at least 4.5:1 contrast')
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
     assert.equal(await p.locator('html').getAttribute('data-theme'),theme)
     if(out){fs.mkdirSync(out,{recursive:true});await p.screenshot({path:path.join(out,`overview-${width}-${theme}${stress?'-large':''}.png`)})}
+    await p.getByRole('link',{name:'Skip to Main Content'}).focus();await p.keyboard.press('Enter')
+    assert.equal(await p.evaluate(()=>document.activeElement.id),'main-content')
     await food.click()
     await p.getByText('Showing: Food & Dining').waitFor()
     await nav.getByRole('link',{name:'Activity'}).click()

@@ -66,6 +66,42 @@ def client(app):
 
 
 @pytest.mark.parametrize(
+    ("subject", "visible_date", "expected"),
+    [
+        ("expense", "2024-02-29", "2024-02-29"),
+        ("income", "2025-08-17", "2025-08-17"),
+        ("transfer", "2025-12-01", "2025-12-01"),
+        ("expense", None, None),
+        ("expense", "2025-02-29", None),
+        ("balance", "2025-12-01", None),
+        ("unclear", "2025-12-01", None),
+    ],
+)
+async def test_preview_exposes_only_calendar_valid_completed_payment_dates(
+    ready, monkeypatch, subject, visible_date, expected
+):
+    class Planner:
+        async def choose_jpeg(self, model, instruction, jpeg):
+            assert "ambiguous numeric date" in instruction and "due date" in instruction
+            return model.model_validate(
+                {
+                    "subject": subject,
+                    "currency": "INR",
+                    "amount_paise": 8540,
+                    "category": "food",
+                    "payment_date": visible_date,
+                }
+            )
+
+    monkeypatch.setattr(routes, "GeminiPlanner", lambda *_args: Planner())
+    async with client(ready) as c:
+        result = await c.post(URL, json=payload())
+    assert result.status_code == 200
+    assert result.json().get("occurred_on") == expected
+    assert ("occurred_on" in result.json()) is (expected is not None)
+
+
+@pytest.mark.parametrize(
     ("env", "value"),
     [
         ("ARTHA_GEMINI_API_KEY", ""),

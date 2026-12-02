@@ -38,6 +38,14 @@ describe('Private Money Chat', () => {
   afterEach(() => {cleanup(); vi.restoreAllMocks()})
 
   const cedar = {id:'credit-a',name:'Cedar',kind:'credit_card'} as const
+  it('explains image-specific unavailability on demand even if typed chat is enabled',async()=>{
+    vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,default_on:true,provider:'Cloudflare Workers AI',model:'sample',image_preview:false})
+    show(); await screen.findByText('Your next purchase starts here.')
+    const help=screen.getByRole('button',{name:'Screenshot upload availability'})
+    expect(screen.queryByLabelText('Choose screenshot')).not.toBeInTheDocument()
+    await userEvent.click(help);expect(screen.getByText(/Screenshot reading isn’t enabled for this account/)).toBeVisible()
+    await userEvent.click(help);expect(help).toHaveAttribute('aria-expanded','false')
+  })
   const bank = {id:'bank-only',name:'Cedar Savings',kind:'bank'} as const
   it.each([
     ['850 guesthouse by credit card',cedar.id], // old draft guessed the only saved card
@@ -186,7 +194,7 @@ describe('Private Money Chat', () => {
     vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,default_on:true,provider:'Cloudflare Workers AI',model:'hosted'})
     const add=vi.spyOn(service,'addDiary').mockResolvedValue(question),confirm=vi.spyOn(service,'confirmDiary')
     const run=vi.spyOn(service,'runMoneyAgent').mockImplementationOnce((_id,_text,_scope,signal)=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('aborted')))))
-      .mockResolvedValueOnce({kind:'answer',title:'December spending',text:'One matching purchase.',rows:[]})
+      .mockResolvedValueOnce({kind:'answer',title:'December spending',text:'One matching purchase.',amount_paise:14500,rows:[]})
     vi.spyOn(service,'patchDiary').mockImplementation(async(r,status,draft,reply)=>({...r,status,draft,reply,version:2}))
     show();await screen.findByText('Your next purchase starts here.')
     await user.type(screen.getByLabelText(/^Payment/),question.text+'{enter}')
@@ -194,6 +202,8 @@ describe('Private Money Chat', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Your message is still here')
     await user.click(screen.getByRole('button',{name:'Retry assistant'}))
     expect(await screen.findByText('One matching purchase.')).toBeVisible()
+    expect(screen.getByRole('status')).toHaveTextContent('Answer ready: ₹145.')
+    expect(screen.getByRole('status')).toHaveAttribute('aria-atomic','true')
     expect(run.mock.calls.map(c=>c[0])).toEqual([question.id,question.id]);expect(add).toHaveBeenCalledTimes(1);expect(confirm).not.toHaveBeenCalled()
   })
   it('times out a stalled response after 45 seconds, keeps the original message and exits the progress state',async()=>{
