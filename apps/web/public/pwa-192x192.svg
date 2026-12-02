@@ -1,4 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
-  <rect width="192" height="192" rx="48" fill="#173f35"/>
-  <path d="M55 50v92M137 50v92M55 96h82" fill="none" stroke="#fff" stroke-width="22" stroke-linecap="round"/>
+  <rect width="192" height="192" fill="#173f35"/>
+  <text x="96" y="136" text-anchor="middle" font-family="Arial, sans-serif" font-size="114" font-weight="700" fill="#fff">A</text>
 </svg>

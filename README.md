@@ -26,6 +26,8 @@ Artha is a private money diary with two destinations. **Chat** is where you jot 
 3. Capture in Chat; review and confirm when ready. Open Dashboard to check a month or a filtered account, category or merchant.
 4. Open a supporting entry for the receipt. Account maintenance, corrections, settlement and encrypted backup are supporting tools, not separate home screens.
 
+**One tap on Android:** Open [Money Chat](https://artha-web-one.vercel.app/money) in Chrome. Choose **⋮ → Install and create shortcut → Install** (some versions say **Add to Home screen**). The Artha icon opens Chat. It is an app shortcut, not a live balance widget; private balances aren't shown on the launcher. [Google's Android instructions](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid&hl=en).
+
 **Historical conversations:** the design supports a one-time reviewed migration, not a live WhatsApp integration. The agreed rule is that a reviewed older purchase with an unknown payment account can count toward historical spending without changing any actual bank/card balance. The batch import and reconciliation gate are separate work. Never put a private export in an issue, PR or model fixture.
 
 ## Architecture
