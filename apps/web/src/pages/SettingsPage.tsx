@@ -7,13 +7,14 @@ import { isDemoMode } from '../lib/auth'
 import { AppLink, useRouter } from '../lib/router'
 import type { AssistantRuntimeStatus, ManagedAccount } from '../types'
 import { AccountManagementPanel } from '../components/AccountManagementPanel'
+import { ChatPrivacyStatus } from '../components/AiRouteStatus'
 
 type AssistantStatusState =
   | { phase: 'loading' }
   | { phase: 'ready'; value: AssistantRuntimeStatus }
   | { phase: 'unavailable' }
 
-export function SettingsPage({ onAccountChanged }: { onAccountChanged?: (account: ManagedAccount) => void }) {
+export function SettingsPage({ onAccountChanged,ownerId }: { onAccountChanged?: (account: ManagedAccount) => void; ownerId?:string }) {
   const {state}=useRouter()
   const openBalanceReview = new URLSearchParams(window.location.search).get('section') === 'balances'
     || Boolean(state && typeof state==='object' && 'openBalanceReview' in state && state.openBalanceReview===true)
@@ -55,7 +56,7 @@ export function SettingsPage({ onAccountChanged }: { onAccountChanged?: (account
       ? 'Quick Add and Ask Artha use limited, task-relevant context. AI cannot write to your ledger; every transaction still requires your confirmation.'
       : 'Manual entry remains available. Try AI-assisted features again after the provider connection recovers.'
   } else if (runtimeStatus) {
-    statusTitle = 'Private financial text is not sent to AI.'
+    statusTitle = 'Quick Add does not send your financial text to its AI provider.'
     statusDetail = 'Manual entry remains available. This protection is controlled by the server policy, not a browser switch.'
   }
 
@@ -76,12 +77,14 @@ export function SettingsPage({ onAccountChanged }: { onAccountChanged?: (account
           <ChevronDown className="h-4 w-4 shrink-0 transition-transform duration-200 group-open:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
         </summary>
         <div className="space-y-3 border-t border-line px-4 pb-4 pt-4 leading-6 dark:border-night-border">
+          <ChatPrivacyStatus ownerId={ownerId} />
           <div>
+            <p className="font-semibold text-ink">Quick Add and legacy Ask Artha</p>
             <p className="font-semibold text-ink">{statusTitle}</p>
             <p className="mt-1">{statusDetail}</p>
           </div>
           <p>Provider: {provider}, configured server-side.</p>
-          <p>Requests use <code>store=false</code>. This request setting is not a broader provider-retention guarantee.</p>
+          {runtimeStatus?.provider==='gemini' && <p>Quick Add’s Gemini requests use <code>store=false</code>. This does not describe Money Chat or guarantee provider retention.</p>}
           <p>Vercel analytics receives no financial text, amounts, emails, account or member names, or assistant questions.</p>
         </div>
       </details>

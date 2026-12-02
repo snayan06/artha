@@ -32,12 +32,13 @@ describe('QuickAddPage', () => {
     window.history.replaceState(null, '', '/add')
   })
 
-  it('shows an accurate AI-assisted disclosure before capture', () => {
+  it('shows an accurate route-specific AI disclosure before capture', async () => {
+    vi.spyOn(api,'getAssistantStatus').mockResolvedValue({available:true,configured:true,personalDataEnabled:false,isDemo:false,model:'sample-model',provider:'gemini',dataPolicy:'sample_only'})
     render(<RouterProvider><QuickAddPage onConfirm={vi.fn()} members={[]} /></RouterProvider>)
 
     const notice = screen.getByRole('note', { name: /AI-assisted capture/i })
-    expect(notice).toHaveTextContent(/configured AI provider.*reviewable result/i)
-    expect(notice).toHaveTextContent(/nothing is written to your ledger until you confirm/i)
+    await waitFor(()=>expect(notice).toHaveTextContent(/use manual entry here/i))
+    expect(notice).toHaveTextContent(/Money Chat.*separate/i)
     expect(notice).not.toHaveTextContent(/fictional|pilot/i)
     expect(within(notice).getByRole('link', { name: /Settings/i })).toHaveAttribute('href', '/settings')
   })
@@ -263,6 +264,10 @@ describe('QuickAddPage', () => {
     render(<RouterProvider><QuickAddPage onConfirm={vi.fn()} members={[]} /></RouterProvider>)
     await user.click(screen.getByRole('button', { name: 'Enter details manually' }))
     expect(screen.getByLabelText('Transaction date')).toHaveValue(localDateOffset(0))
+    expect(screen.getByRole('heading',{name:'Add a transaction'})).toHaveFocus()
+    expect(screen.queryByRole('textbox',{name:/your message/i})).toBeNull()
+    expect(screen.getByRole('combobox',{name:'Category'})).toHaveValue('')
+    expect(screen.getByLabelText('Amount in rupees')).toHaveAccessibleDescription('Enter an amount greater than zero.')
     expect(screen.getByText(/nothing has been saved yet/i)).toBeInTheDocument()
   })
 
@@ -381,15 +386,17 @@ describe('QuickAddPage', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/automatic interpretation is temporarily unavailable/i)
     expect(screen.getByRole('alert')).toHaveTextContent(/your text is still here/i)
-    expect(screen.getByLabelText(/your message/i)).toHaveValue(sourceText)
+    expect(screen.getByLabelText('Original message').textContent).toBe(sourceText)
     expect(screen.getByLabelText('Amount in rupees')).toHaveValue(null)
     expect(screen.getByLabelText('Transaction date')).toBeInTheDocument()
     expect(screen.getByText(/nothing has been saved yet/i)).toBeInTheDocument()
     expect(onConfirm).not.toHaveBeenCalled()
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Review the details' })).toHaveFocus())
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Add a transaction' })).toHaveFocus())
 
     await user.type(screen.getByLabelText('Amount in rupees'), '250')
     await user.type(screen.getByLabelText('Description'), 'Manual transfer')
+    await user.selectOptions(screen.getByLabelText('Category'),'Other')
+    await user.selectOptions(screen.getByLabelText('Paid from account'),'0')
     await user.click(screen.getByRole('button', { name: /confirm and add transaction/i }))
 
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1))
@@ -429,6 +436,7 @@ describe('QuickAddPage', () => {
       categories: [{ id: 'other', name: 'Other', kind: 'both' }]
     })
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Paid from account' })).toHaveDisplayValue('ICICI'))
+    await user.selectOptions(screen.getByLabelText('Category'),'Other')
     expect(confirmButton).toBeEnabled()
     await user.click(confirmButton)
 
@@ -479,6 +487,7 @@ describe('QuickAddPage', () => {
     expect(screen.getByRole('combobox', { name: 'Paid from account' })).toHaveDisplayValue('HDFC')
     await user.type(screen.getByLabelText('Amount in rupees'), '450')
     await user.type(screen.getByLabelText('Description'), 'Lunch')
+    await user.selectOptions(screen.getByLabelText('Category'),'Other')
     const confirmButton = screen.getByRole('button', { name: /confirm and add transaction/i })
     expect(confirmButton).toBeEnabled()
     await user.click(confirmButton)
@@ -503,6 +512,8 @@ describe('QuickAddPage', () => {
     await user.type(screen.getByLabelText('Amount in rupees'), '123')
     await user.type(screen.getByLabelText('Description'), 'Coffee')
     const confirmButton = screen.getByRole('button', { name: /confirm and add transaction/i })
+    await user.selectOptions(screen.getByLabelText('Category'),'Other')
+    await user.selectOptions(screen.getByLabelText('Paid from account'),'0')
     await user.dblClick(confirmButton)
 
     expect(onConfirm).toHaveBeenCalledTimes(1)
@@ -531,8 +542,10 @@ describe('QuickAddPage', () => {
     await user.type(screen.getByLabelText('Amount in rupees'), '123')
     await user.type(screen.getByLabelText('Description'), 'Coffee')
     const confirmButton = screen.getByRole('button', { name: /confirm and add transaction/i })
+    await user.selectOptions(screen.getByLabelText('Category'),'Other')
+    await user.selectOptions(screen.getByLabelText('Paid from account'),'0')
     await user.click(confirmButton)
-    expect(await screen.findByText(/nothing was saved/i)).toBeInTheDocument()
+    expect(await screen.findByText(/couldn’t verify the save/i)).toBeInTheDocument()
     await user.click(confirmButton)
 
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(2))
@@ -587,7 +600,7 @@ describe('QuickAddPage', () => {
     await act(async () => rejectContext(new Error('context unavailable')))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/accounts and categories are unavailable/i)
-    expect(screen.getByLabelText(/your message/i)).toHaveValue('  Paid 250 for coffee  ')
+    expect(screen.getByLabelText('Original message').textContent).toBe('  Paid 250 for coffee  ')
     expect(screen.getByLabelText('Amount in rupees')).toHaveValue(250)
     expect(screen.getByLabelText('Description')).toHaveValue('Coffee at Blue Tokai')
     expect(screen.getByRole('button', { name: /confirm and add transaction/i })).toBeDisabled()
@@ -595,8 +608,9 @@ describe('QuickAddPage', () => {
 
     await user.click(screen.getByRole('button', { name: /try again/i }))
 
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Paid from account' })).toHaveDisplayValue('HDFC UPI'))
-    expect(screen.getByLabelText(/your message/i)).toHaveValue('  Paid 250 for coffee  ')
+    await waitFor(() => expect(screen.getByRole('option', { name: 'HDFC UPI' })).toBeInTheDocument())
+    expect(screen.getByRole('combobox', { name: 'Paid from account' })).toHaveValue('')
+    expect(screen.getByLabelText('Original message').textContent).toBe('  Paid 250 for coffee  ')
     expect(screen.getByLabelText('Amount in rupees')).toHaveValue(250)
     expect(screen.getByLabelText('Description')).toHaveValue('Coffee at Blue Tokai')
   })
@@ -625,9 +639,10 @@ describe('QuickAddPage', () => {
     await user.click(screen.getByRole('radio', { name: label }))
     await user.type(screen.getByLabelText('Amount in rupees'), '125')
     await user.type(screen.getByLabelText('Description'), `${label} correction`)
+    await user.selectOptions(screen.getByRole('combobox',{name:label==='Transfer'?'Transfer from account':label==='Income'?'Received in account':'Paid from account'}),'0')
     if (label === 'Transfer') {
       await user.selectOptions(screen.getByRole('combobox', { name: 'Transfer to account' }), '1')
-    }
+    } else await user.selectOptions(screen.getByLabelText('Category'),expectedCategory)
 
     expect(onConfirm).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: /confirm and add transaction/i }))
@@ -646,13 +661,13 @@ describe('QuickAddPage', () => {
     await user.click(screen.getByRole('button', { name: 'Enter details manually' }))
 
     const category = screen.getByRole('combobox', { name: 'Category' })
-    expect(category).toHaveDisplayValue('Food & Dining')
+    expect(category).toHaveDisplayValue('Select a category')
     expect(screen.getByRole('option', { name: 'Food & Dining' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'Salary' })).not.toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'Other' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('radio', { name: 'Income' }))
-    expect(category).toHaveDisplayValue('Salary')
+    expect(category).toHaveDisplayValue('Select a category')
     expect(screen.getByRole('option', { name: 'Salary' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: 'Food & Dining' })).not.toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'Other' })).toBeInTheDocument()
@@ -674,7 +689,9 @@ describe('QuickAddPage', () => {
 
     expect(screen.queryByRole('combobox', { name: 'Transfer to account' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Share with Sam')).not.toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveDisplayValue('Salary')
+    expect(screen.getByRole('combobox', { name: 'Category' })).toHaveDisplayValue('Select a category')
+    await user.selectOptions(screen.getByLabelText('Category'),'Salary')
+    await user.selectOptions(screen.getByLabelText('Received in account'),'0')
     await user.click(screen.getByRole('button', { name: /confirm and add transaction/i }))
 
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1))

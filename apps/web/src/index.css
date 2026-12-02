@@ -22,6 +22,30 @@ body { margin: 0; min-width: 320px; min-height: 100vh; min-height: 100svh; overf
 button, input, select, textarea { font: inherit; }
 button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 
+/* One set of destinations, a bottom bar on phones and part of the header on desktop.
+   Keep this height shared with the chat composer so the controls cannot overlap. */
+.private-workspace { --workspace-nav-height: calc(3.5rem + env(safe-area-inset-bottom, 0px)); }
+.private-workspace > main { padding-bottom: calc(var(--workspace-nav-height) + 1.5rem); }
+.private-workspace :is(button,a,input,select,textarea,summary):focus-visible {
+  outline: 2px solid #39785d; outline-offset: 2px;
+}
+.workspace-navigation { position:fixed; inset:auto 0 0; height:var(--workspace-nav-height); padding:0 max(.5rem,env(safe-area-inset-right)) env(safe-area-inset-bottom,0px) max(.5rem,env(safe-area-inset-left)); display:flex; gap:.25rem; align-items:center; justify-content:center; background:#fff; border-top:1px solid #dbe2db; }
+.workspace-navigation a { display:flex; min-width:0; min-height:44px; align-items:center; justify-content:center; flex:1 1 0; gap:.4rem; padding:.35rem .2rem; color:#52635a; font-weight:600; font-size:.875rem; border-radius:.75rem; }
+.workspace-navigation a[aria-current=page] { background:#e3eee7; color:#194c39; }
+.dark .workspace-navigation { background:#1a1f1c; border-color:#354038; }
+.dark .workspace-navigation a { color:#becac1; }
+.dark .workspace-navigation a[aria-current=page] { background:#2b4034; color:#c8efcf; }
+.dark .private-workspace :is(button,a,input,select,textarea,summary):focus-visible { outline-color:#b3d8c1; }
+@media (max-width:767px) {
+  .private-workspace :is(input:not([type=checkbox]):not([type=radio]),select,textarea) { font-size:1rem; }
+}
+@media (min-width:768px) {
+  .private-workspace { --workspace-nav-height:0px; }
+  .workspace-navigation { position:static; height:auto; padding:0; border:0; background:transparent; }
+  .dark .workspace-navigation { background:transparent; }
+  .workspace-navigation a { flex:none; padding-inline:.85rem; }
+}
+
 html.dark,
 html.dark body {
   color: #f2f1ec;

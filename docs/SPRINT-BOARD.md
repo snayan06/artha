@@ -3,7 +3,9 @@
 Start with [`PROJECT-CHECKPOINT.md`](PROJECT-CHECKPOINT.md) for the current
 handoff, release guard and exact resume sequence.
 
-Updated: 1 December 2026
+Updated: 2 December 2026
+
+**Mobile audit / refunds:** [22-item acceptance register](artifacts/qa/2026-12-02-mobile-release.md). The core sign-off gate is a physical iPhone + Android keyboard and rotation pass; a desktop viewport is not a substitute.
 
 **Everyday capture:** Use a persistent [username or email login](MONEY-ASSISTANT.md), add bank balances and card outstanding amounts, then pay with the right account. Credit-card purchases ask which card when the name is missing or ambiguous. Add a card in place; save the purchase separately. Next owner check: set a starting position, save one pending purchase, and compare its receipt and card balance against the statement. Do not use the owner's ledger as a QA fixture.
 

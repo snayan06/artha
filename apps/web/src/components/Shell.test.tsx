@@ -46,6 +46,16 @@ describe('Shell network status', () => {
     expect(screen.getByRole('link', { name: 'Open settings' })).toHaveAttribute('href', '/settings')
   })
 
+  it.each([['/money','Money chat'],['/money/dashboard','Dashboard'],['/transactions','Activity'],['/shared','Activity']])('keeps one primary navigation and marks the current area on %s',(path,label)=>{
+    window.history.replaceState(null,'',path)
+    render(<RouterProvider><Shell privateNavigation moneyWorkspace onSignOut={vi.fn()}><p>Ledger</p></Shell></RouterProvider>)
+    expect(screen.getAllByRole('navigation')).toHaveLength(1)
+    expect(screen.getByRole('link',{name:label})).toHaveAttribute('aria-current','page')
+    expect(screen.getByRole('link',{name:'Activity'})).toHaveAttribute('href','/transactions')
+    expect(screen.queryByRole('button',{name:'Sign out'})).toBeNull()
+    window.history.replaceState(null,'','/')
+  })
+
   it('clears a misleading offline hint after verifying the configured public Artha API, without credentials', async () => {
     setOnline(false)
     fetchMock.mockResolvedValue(health())

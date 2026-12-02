@@ -1,6 +1,8 @@
 # Artha project checkpoint
 
-Updated: 2 December 2026 (balance updates before noon in India)
+Updated: 2 December 2026 (mobile audit and refund reports)
+
+**Mobile/refunds candidate:** [Acceptance register, reproducible checks and limitations](artifacts/qa/2026-12-02-mobile-release.md). The prior production build rejected the built-in refund report, and free-form food wording could return an empty result. Follow-ups now retain the last report’s verified scope and refunds are reported only from posted, explicitly labelled incoming credits. Separate chat and legacy Quick Add privacy states; phone layout, navigation, manual entry and dashboard fixes. No database migration, owner ledger mutation or change to provider permissions. A real iPhone and Android run is still required before mobile-ready sign-off.
 
 **Balance update hotfix:** Single-account and bulk reconciliation no longer send a future
 noon timestamp for the current India date. The database's future-date guard is unchanged.

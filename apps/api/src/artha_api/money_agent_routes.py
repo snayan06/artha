@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import date, datetime
 from time import monotonic
@@ -15,6 +16,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from . import money_cloudflare as cf
+from . import report_scope as reporting
 from .auth import AuthContext, AuthDependency
 from .money_agent import (
     DEFINITIONS,
@@ -29,11 +31,11 @@ from .money_agent import (
     Planner,
     PlannerError,
     PlannerQuotaError,
+    ReportOperation,
     Scope,
     Shape,
     checked_draft,
     prior_month,
-    resolve_scope,
 )
 from .money_examples import ExampleId, example_result
 from .money_gemini import GEMINI_MODEL, GeminiPlanner, GeminiQuotaError, gemini_api_key
@@ -171,7 +173,7 @@ async def image_preview(
 
 
 class ReportRequest(Shape):
-    question: Literal["spending", "income", "merchants", "compare"]
+    question: ReportOperation
     scope: Scope = Field(default_factory=Scope)
 
 
@@ -262,9 +264,9 @@ def _card(kind: str, title: str, text: str, **extra: Any) -> dict[str, Any]:
 def _clarify() -> dict[str, Any]:
     return _card(
         "clarify",
-        "One detail first",
-        "Do you want to record one payment, see recorded income or spending, "
-        "or compare two adjacent months? For a split or correction, use manual review.",
+        "What would you like to check?",
+        "I can check recorded spending, income and refunds by calendar month, or compare spending "
+        "with the previous month. Try “How much did I spend on food this month?”",
     )
 
 
@@ -308,6 +310,55 @@ def _read_card(view: Overview, plan: Plan, scope: Scope) -> dict[str, Any]:
     )
 
 
+def _refund_card(view: Overview, search: str | None) -> dict[str, Any]:
+    # The ledger has no bank-refund status or link to an original purchase. Use only the
+    # owner's *posted incoming entries* explicitly labelled as refunds, not generic credits.
+    if view.has_more or len(view.entries) != view.income_count:
+        return _card(
+            "clarify",
+            "Narrow the refund search",
+            "There are too many matching credits to verify every refund in this view. "
+            "Choose one account or a narrower search. I haven’t calculated a partial total.",
+        )
+    rows = [
+        row
+        for row in view.entries
+        if row.kind == "income"
+        and reporting.REFUND.search(row.label + " " + row.category)
+        # DB text search can also match an account name or an unrelated metadata field.
+        # A merchant refund question must have evidence visible in the credited row itself.
+        and (not search or reporting.mentions(row.label + " " + row.category, search))
+        and not re.search(
+            r"\b(?:pending|awaiting|expected|unrefunded|not refunded|no refund)\b",
+            row.label + " " + row.category,
+            re.I,
+        )
+    ]
+    value = sum(row.amount_paise for row in rows)
+    if value > 9_007_199_254_740_991:
+        raise PlannerError
+    count = len(rows)
+    text = (
+        f"{_amount(value)} across {count} recorded refund{'s' if count != 1 else ''}."
+        if count
+        else "No incoming entries labelled as refunds were recorded in this view."
+    )
+    text += " This checks posted credits labelled ‘refund’, not outstanding returns or bank status."
+    if count > 12:
+        text += f" Showing the latest 12 of {count} recorded refunds."
+    return _card(
+        "answer",
+        "Recorded refunds",
+        text,
+        amount_paise=value if count else None,
+        source_count=count,
+        rows=[
+            row.model_dump(mode="json", include={"id", "label", "amount_paise"})
+            for row in rows[:12]
+        ],
+    )
+
+
 async def run_turn(
     req: AgentRequest,
     planner: Planner,
@@ -347,8 +398,116 @@ async def run_with_tools(
             "has_category_filter": bool(req.scope.category),
             "has_account_filter": bool(req.scope.account_id),
             "has_search_filter": bool(req.scope.search),
+            "has_previous_report": req.previous_report is not None,
         },
     )
+    base, followup = reporting.initial_scope(req)
+    text = req.message
+    is_question = bool(
+        reporting.QUESTION.search(text)
+        or re.fullmatch(
+            r"\s*(?:[\w'’-]+\s+)?refunds(?:\s+(?:this|last) month)?[.!]?\s*", text, re.I
+        )
+    )
+    asks_refunds = bool(reporting.REFUND.search(text))
+    if (
+        reporting.BALANCE.search(text)
+        and (is_question or plan.action == "balances")
+        and not (plan.action == "explain" and not re.search(r"\b(?:my|our)\b", text, re.I))
+    ):
+        yield (
+            "result",
+            _card(
+                "answer",
+                "Tracked account balances",
+                "Open Accounts & cards for the latest balance you recorded. "
+                "These balances are not a live feed from your bank.",
+                destination="balances",
+            ),
+        )
+        return
+    if asks_refunds:
+        if not is_question or re.search(
+            r"\b(?:pending|expected|awaiting|when|owed|outstanding|"
+            r"net|excluding|minus|subtract|after|whether|why|status|largest|biggest|"
+            r"smallest|average|above|over|under|below|issue|initiate|request|processed?|cancel)\b",
+            text,
+            re.I,
+        ):
+            yield (
+                "result",
+                _card(
+                    "clarify",
+                    "Recorded or pending refund?",
+                    "I can total refunds already recorded as incoming credits. I can’t check a "
+                    "pending refund with a bank, issue one, or link it to a purchase. "
+                    "Try “Show my recorded refunds this month”.",
+                ),
+            )
+            return
+        # Never allow a question containing “refund” to become salary, a purchase draft,
+        # or an unfiltered sum of all income. Ambiguous compound questions need a choice.
+        if re.search(
+            r"\b(?:spending|expenses?|salary|income|transfers?)\s+(?:and|versus|vs)\b|"
+            r"\b(?:and|versus|vs)\s+(?:spending|expenses?|salary|income|transfers?)\b",
+            text,
+            re.I,
+        ):
+            yield (
+                "result",
+                _card(
+                    "clarify",
+                    "Choose one report",
+                    "Would you like recorded refunds, recorded income or spending?",
+                ),
+            )
+            return
+        # Refund filters are resolved from the ledger scope and literal question below.
+        # A proposed "Other Income" category or "refunds received" search could otherwise
+        # exclude legitimate credits without the owner ever requesting that restriction.
+        plan = Plan(action="refunds")
+    elif plan.action == "refunds" and not (
+        isinstance(planner, SelectedReport)
+        or followup
+        and req.previous_report
+        and req.previous_report.operation == "refunds"
+    ):
+        yield "result", _clarify()
+        return
+    if (
+        followup
+        and not req.previous_report
+        and not (req.scope.category or req.scope.account_id or req.scope.search)
+    ):
+        yield (
+            "result",
+            _card(
+                "clarify",
+                "Which report do you mean?",
+                "There isn’t a preceding report to refer to. Name the month and "
+                "what to check, for example “Food spending this month”.",
+            ),
+        )
+        return
+    if followup and req.previous_report and not asks_refunds:
+        if not re.search(
+            r"\b(?:income|salary|earned|spend|spent|spending|expenses?|merchant|compare)\b",
+            text,
+            re.I,
+        ):
+            plan = plan.model_copy(update={"action": req.previous_report.operation})
+        elif plan.action == "income" and req.previous_report.operation not in ("income", "refunds"):
+            base = req.scope.model_copy()
+    if (
+        plan.action == "clarify"
+        and not asks_refunds
+        and reporting.subject(text)
+        and re.match(r"^\s*how much (?:did i spend|have i spent)\b", text, re.I)
+    ):
+        plan = plan.model_copy(update={"action": "spending"})
+    if plan.action == "balances":
+        yield "result", _clarify()
+        return
     if plan.action == "clarify":
         yield "result", _clarify()
         return
@@ -403,23 +562,52 @@ async def run_with_tools(
             else _clarify(),
         )
         return
-    scope = resolve_scope(req.scope, plan, req.message, today)
+    # Owner vocabulary is resolved locally and is NOT forwarded to a provider for a report.
+    selected = isinstance(planner, SelectedReport)
+    ctx = await load_context() if not selected and reporting.needs_catalog(req, plan) else None
+    scope, explanation, account_label = reporting.verified_scope(req, plan, base, today, ctx)
     if scope is None:
         yield (
             "result",
             _card(
                 "clarify",
                 "Which view should I use?",
-                "Choose the month, category or account in the dashboard and ask again. "
-                "I have not widened your current filters.",
+                explanation,
             ),
         )
         return
-    kind = "income" if plan.action == "income" else "expense"
+    if not selected and not reporting.supported_metric(text, plan, followup, scope.category):
+        yield (
+            "result",
+            _card(
+                "clarify",
+                "That report isn't available",
+                "I can check recorded spending, income or refunds for a calendar "
+                "month. Try “Show my recorded spending this month”.",
+            ),
+        )
+        return
+    meta = {
+        "operation": plan.action,
+        "scope": scope.model_dump(mode="json", exclude_none=True),
+        "scope_label": reporting.scope_text(scope, account_label),
+        "calculated_at": datetime.now(IST).isoformat(),
+    }
+    kind = "income" if plan.action in ("income", "refunds") else "expense"
     yield "progress", {"text": "Checking confirmed entries for " + scope.month}
-    current = await load_overview(scope, kind)
+    # Use the database search to find candidate credits, then verify each actual source.
+    query_scope = (
+        scope.model_copy(update={"search": "refund"})
+        if plan.action == "refunds" and not scope.search
+        else scope
+    )
+    current = await load_overview(query_scope, kind)
+    if plan.action == "refunds":
+        card = _refund_card(current, scope.search)
+        yield "result", {**card, **meta} if card["kind"] == "answer" else card
+        return
     if plan.action != "compare":
-        yield "result", _read_card(current, plan, scope)
+        yield "result", {**_read_card(current, plan, scope), **meta}
         return
     previous_scope = scope.model_copy(update={"month": prior_month(scope.month)})
     yield "progress", {"text": "Comparing with " + previous_scope.month}
@@ -432,6 +620,7 @@ async def run_with_tools(
                 "Not enough recorded spending to compare",
                 f"One or both months ({previous.month}, {current.month}) have no "
                 "matching expenses. Missing entries are not proof of zero spending.",
+                **meta,
             ),
         )
         return
@@ -474,7 +663,7 @@ async def run_with_tools(
             text,
             rows=rows,
             source_count=count,
-            scope=scope.model_dump(mode="json"),
+            **meta,
         ),
     )
 

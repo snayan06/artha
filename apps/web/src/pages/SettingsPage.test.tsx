@@ -61,7 +61,7 @@ describe('SettingsPage', () => {
     const notice = summary.closest('details')
     expect(notice).not.toBeNull()
     fireEvent.click(summary)
-    expect(await within(notice as HTMLElement).findByText('Private financial text is not sent to AI.')).toBeVisible()
+    expect(await within(notice as HTMLElement).findByText('Quick Add does not send your financial text to its AI provider.')).toBeVisible()
     expect(within(notice as HTMLElement).getByText(/Manual entry remains available/i)).toHaveTextContent(/server policy.*not a browser switch/i)
   })
 

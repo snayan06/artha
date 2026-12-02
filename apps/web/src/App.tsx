@@ -318,10 +318,10 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
       onVoid={removeTransaction}
     />
   )
-  if (path === '/shared') page = <SharedPage transactions={transactions} sharedBalancePaise={dashboard.sharedBalancePaise} memberBalances={dashboard.memberBalances} demoMode={demoMode} profile={profile} accounts={accounts} onSettle={settleBalance} />
+  if (path === '/shared') page = <SharedPage transactions={transactions} sharedBalancePaise={dashboard.sharedBalancePaise} memberBalances={dashboard.memberBalances} demoMode={demoMode} profile={profile} accounts={accounts} onSettle={settleBalance} onAdd={()=>navigate('/add',{manual:true})} />
   if (path === '/add') page = <QuickAddPage onConfirm={addTransaction} members={profile.members} onAccountChanged={accountChanged} />
   if (path === '/assistant' && !moneyDestination) page = <AssistantPage initialHandoff={state as { initialQuestion?: string; handoffId?: string } | null} onOpenTransaction={(id) => navigate('/transactions', { selectedTransactionId: id })} />
-  if (path === '/settings') page = <SettingsPage onAccountChanged={accountChanged} />
+  if (path === '/settings') page = <SettingsPage ownerId={userKey} onAccountChanged={accountChanged} />
 
   return <Shell moneyWorkspace={Boolean(moneyDestination)} privateNavigation={privateNavigation} userEmail={userEmail} onSignOut={onSignOut}>{page}</Shell>
 }

@@ -3,12 +3,17 @@ import { useRef, useState } from 'react'
 import { Card, Badge, Button } from '../components/ui'
 import { formatMoney, rupeesToPaise } from '../lib/money'
 import { useModalSafety } from '../lib/useModalSafety'
+import { snapshotInstant } from '../lib/balanceSnapshotTime'
+import { indiaDate } from '../lib/moneyChat'
 import type { EntityId, LedgerAccount, MemberBalance, Transaction, UserProfile } from '../types'
 
 type SettlementInput = { memberId: EntityId; accountId: EntityId; amountPaise: number; settledAt: string; note: string }
+const sharedDateFormat = new Intl.DateTimeFormat('en-IN', {day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Kolkata'})
+const dateLabel = (value:string)=>sharedDateFormat.format(new Date(value.length===10?value+'T12:00:00+05:30':value))
 
-export function SharedPage({ transactions, sharedBalancePaise, memberBalances, demoMode, profile, accounts = [], onSettle }: { transactions: Transaction[]; sharedBalancePaise: number; memberBalances: MemberBalance[]; demoMode: boolean; profile: UserProfile; accounts?: LedgerAccount[]; onSettle?: (input: SettlementInput) => Promise<void> }) {
-  const shared = transactions.filter((transaction) => transaction.memberSplits.length > 0)
+export function SharedPage({ transactions, sharedBalancePaise, memberBalances, demoMode, profile, accounts = [], onAdd, onSettle }: { transactions: Transaction[]; sharedBalancePaise: number; memberBalances: MemberBalance[]; demoMode: boolean; profile: UserProfile; accounts?: LedgerAccount[]; onAdd?:()=>void; onSettle?: (input: SettlementInput) => Promise<void> }) {
+  const shared = transactions.filter((transaction) => transaction.kind==='debit' && transaction.memberSplits.length > 0)
+  const dates=shared.map(t=>t.occurredAt).sort()
   const [settlingWith, setSettlingWith] = useState<MemberBalance | null>(null)
   const displayedOwed = sharedBalancePaise
   const balanceLabel = displayedOwed > 0
@@ -38,20 +43,21 @@ export function SharedPage({ transactions, sharedBalancePaise, memberBalances, d
 
       {memberBalances.length > 0 && <div className="mt-4 grid gap-3 sm:grid-cols-2">{memberBalances.map((balance) => <Card key={balance.id} className="flex items-center justify-between gap-3 p-4"><div className="min-w-0"><p className="truncate text-sm font-semibold">{balance.name}</p><p className="mt-1 text-xs text-[#748079] tone-muted">{balance.status || (balance.balancePaise >= 0 ? 'owes you' : 'you owe')}</p><button type="button" onClick={() => setSettlingWith(balance)} className="mt-2 min-h-11 rounded-xl text-xs font-bold text-moss-700 underline-offset-4 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-moss-400" aria-label={`Record repayment with ${balance.name}`}><HandCoins className="mr-1.5 inline h-4 w-4" aria-hidden="true" />Record repayment</button></div><p className="shrink-0 font-display text-lg font-bold text-moss-800">{formatMoney(Math.abs(balance.balancePaise))}</p></Card>)}</div>}
 
-      <div className="mt-6 grid grid-cols-2 gap-3">
-        <Card className="p-4 sm:p-5"><p className="text-xs text-[#748079] tone-muted">Paid in loaded activity</p><p className="font-display mt-1.5 text-xl font-bold">{formatMoney(shared.reduce((sum, item) => sum + item.amountPaise, 0))}</p></Card>
-        <Card className="p-4 sm:p-5"><p className="text-xs text-[#748079] tone-muted">Your share in loaded activity</p><p className="font-display mt-1.5 text-xl font-bold">{formatMoney(shared.reduce((sum, item) => sum + item.personalSharePaise, 0))}</p></Card>
-      </div>
+      {shared.length>0 && <section aria-label="Totals for the expenses shown below" className="mt-6"><h2 className="font-semibold">For the {shared.length===1?'expense':'expenses'} shown below</h2>
+        <p className="text-sm text-[#52635a] tone-muted">{dateLabel(dates[0])}{dates[0]!==dates[dates.length-1] ? ' – '+dateLabel(dates[dates.length-1]) : ''}</p>
+        <div className="mt-2 grid grid-cols-2 gap-3"><Card className="min-w-0 p-4 sm:p-5"><p className="text-sm text-[#52635a] tone-muted">Total paid</p><p className="font-display mt-1.5 break-words text-xl font-bold">{formatMoney(shared.reduce((sum, item) => sum + item.amountPaise, 0))}</p></Card>
+        <Card className="min-w-0 p-4 sm:p-5"><p className="text-sm text-[#52635a] tone-muted">Your share</p><p className="font-display mt-1.5 break-words text-xl font-bold">{formatMoney(shared.reduce((sum, item) => sum + item.personalSharePaise, 0))}</p></Card></div></section>}
 
-      <div className="mt-7 flex items-center justify-between"><h2 className="font-display text-xl font-bold tracking-[-0.03em]">Recent shared expenses</h2><span className="text-xs text-[#7a867f] tone-muted">Loaded history</span></div>
+      <div className="mt-7 flex items-center justify-between"><h2 className="font-display text-xl font-bold tracking-[-0.03em]">Recent shared expenses</h2></div>
       <Card className="mt-3 overflow-hidden">
         {shared.length ? <div className="divide-y divide-line">{shared.map((transaction) => (
           <article key={transaction.id} className="flex items-center gap-3 p-5 sm:px-6">
             <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-moss-100 text-moss-800"><ArrowDownRight className="h-5 w-5" aria-hidden="true" /></div>
-            <div className="min-w-0 flex-1"><div className="flex justify-between gap-3"><p className="truncate text-sm font-semibold">{transaction.merchant}</p><p className="shrink-0 text-sm font-bold text-moss-800">{formatMoney(transaction.memberSplits.reduce((sum, split) => sum + split.amountPaise, 0))}</p></div><div className="mt-1 flex justify-between gap-2 text-xs text-[#7b8781] tone-muted"><span className="truncate">With {transaction.memberSplits.map((split) => split.memberName).join(', ')}</span><span className="shrink-0">{new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' }).format(new Date(`${transaction.occurredAt}T12:00:00`))}</span></div></div>
+            <div className="min-w-0 flex-1"><div className="flex flex-wrap justify-between gap-x-3"><p className="break-words text-sm font-semibold">{transaction.merchant}</p><p className="text-sm font-bold text-moss-800">Others’ share: {formatMoney(transaction.memberSplits.reduce((sum, split) => sum + split.amountPaise, 0))}</p></div><div className="mt-1 flex flex-wrap justify-between gap-x-2 text-xs text-[#52635a] tone-muted"><span>With {transaction.memberSplits.map((split) => split.memberName).join(', ')}</span><span>{dateLabel(transaction.occurredAt)}</span></div></div>
           </article>
-        ))}</div> : <div className="py-14 text-center"><UsersRound className="mx-auto h-7 w-7 text-[#9aa49f] tone-subtle" aria-hidden="true" /><p className="mt-3 font-semibold">Nothing shared yet</p><p className="mt-1 text-sm text-[#7b8781] tone-muted">Shared expenses will appear here.</p></div>}
+        ))}</div> : <div className="px-4 py-8 text-center"><UsersRound className="mx-auto h-7 w-7 text-moss-700" aria-hidden="true" /><p className="mt-3 font-semibold">No recent shared expenses</p><p className="mt-1 text-sm text-[#52635a] tone-muted">Paid for someone else? Enter the full amount, then choose who shared it before saving.</p></div>}
       </Card>
+      {onAdd && <button type="button" onClick={onAdd} className="mt-3 min-h-11 rounded-xl bg-moss-900 px-4 text-sm font-semibold text-white">Add a shared expense</button>}
 
       <div className="mt-4 rounded-2xl border border-line bg-white/50 p-4 text-xs leading-5 text-[#6e7a74] tone-muted dark:bg-night-surface/80">
         <strong className="text-ink">How this works:</strong> Artha tracks the full amount leaving your account separately from the amount that is actually your spending. A settlement clears this balance without counting as new income.
@@ -66,19 +72,19 @@ function SettlementDialog({ balance, accounts, onClose, onSettle }: { balance: M
   useModalSafety(dialogRef, onClose)
   const [amount, setAmount] = useState(String(Math.abs(balance.balancePaise) / 100))
   const [accountId, setAccountId] = useState(accounts[0]?.id === undefined ? '' : String(accounts[0].id))
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10))
+  const [date, setDate] = useState(indiaDate)
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const amountPaise = rupeesToPaise(Number(amount))
-  const valid = amountPaise > 0 && amountPaise <= Math.abs(balance.balancePaise) && Boolean(accountId) && Boolean(date)
+  const valid = /^\d+(\.\d{1,2})?$/.test(amount) && Number.isSafeInteger(amountPaise) && amountPaise > 0 && amountPaise <= Math.abs(balance.balancePaise) && Boolean(accountId) && Boolean(date) && date<=indiaDate()
 
   async function submit() {
     if (!valid || saving) return
     setSaving(true)
     setError('')
     try {
-      await onSettle({ memberId: balance.id, accountId, amountPaise, settledAt: new Date(`${date}T12:00:00`).toISOString(), note: note.trim() })
+      await onSettle({ memberId: balance.id, accountId, amountPaise, settledAt: snapshotInstant(date), note: note.trim() })
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The repayment was not recorded. Please try again.')
     } finally {

@@ -81,7 +81,7 @@ def test_keys_and_historical_approvals_do_not_enable_personal_data(app, monkeypa
     assert personal_planner(OWNER) is None
 
 
-@pytest.mark.parametrize("choice", ["spending", "income", "merchants", "compare"])
+@pytest.mark.parametrize("choice", ["spending", "income", "merchants", "compare", "refunds"])
 async def test_private_buttons_keep_scope_and_never_use_a_model(app, choice, monkeypatch):
     def never(*args):
         pytest.fail("private report tried to obtain a provider")

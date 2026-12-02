@@ -1,0 +1,22 @@
+.private-workspace>main:has(.money-chat-frame){padding-bottom:0}
+.money-chat-frame{display:flex;flex-direction:column;min-width:0;height:calc(var(--chat-window,calc(100dvh - 5rem)) - var(--workspace-nav-height,0px) - .4rem)}
+.money-chat-frame .money-heading{margin:.2rem 0 .45rem}
+.money-chat-frame .money-heading h1{font:inherit;font-size:clamp(1.5rem,4vw,2rem);font-weight:700;line-height:1.15}
+.money-chat-frame .money-heading p{margin-top:0}
+.money-chat-scroll{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding-block:.55rem .8rem;scrollbar-gutter:stable}
+.money-chat-frame .money-composer-area{position:static;flex:none;z-index:auto;min-width:0;max-height:48%;overflow-y:auto;padding:.3rem 0}
+.money-chat-frame .money-turn{scroll-margin-block:.5rem}
+.money-chat-frame .money-stream{margin:.35rem .25rem .55rem 0}
+.money-chat-frame .money-day{color:var(--money-muted);font-size:.8rem;font-weight:600;margin:.6rem 0 .4rem}
+.money-chat-frame .money-tools-link,.money-chat-frame .money-jump{min-height:44px;padding-inline:.65rem;color:var(--money-green);font-size:.875rem;font-weight:650}
+.money-chat-frame .money-jump{align-self:center}
+.money-chat-frame .money-options-panel{max-height:50dvh;overflow:auto}
+.money-workspace .money-compose textarea{min-width:0;flex:1;resize:none;font:inherit;background:transparent;color:inherit;padding:.55rem .3rem;line-height:1.4;max-height:6em}
+.money-review-page :is(input,select){scroll-margin-top:6rem}
+.money-chat-frame.money-chat-page-flow{display:block;height:auto;padding-bottom:calc(var(--workspace-nav-height,0px) + .8rem)}
+.money-chat-page-flow .money-heading-row{flex-wrap:wrap;gap:.25rem}
+.money-chat-page-flow .money-heading-row h1{margin-inline-end:auto}
+.money-chat-page-flow .money-chat-scroll{overflow:visible;scrollbar-gutter:auto}
+.money-chat-page-flow .money-composer-area{max-height:none;overflow:visible;scroll-margin-bottom:calc(var(--workspace-nav-height,0px) + .6rem)}
+.money-chat-page-flow .money-turn,.money-chat-page-flow :is(button,textarea,summary){scroll-margin-block:4rem calc(var(--workspace-nav-height,0px) + .5rem)}
+@media(max-height:450px){.money-chat-frame .money-heading p{display:none}.money-chat-frame .money-heading{margin:0}.money-chat-frame .money-composer-area{max-height:45%}}
