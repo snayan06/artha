@@ -71,7 +71,12 @@ jobs:
       - run: python -m pip install "pglast>=7,<8" "psycopg[binary]>=3.2,<4"
       - run: python scripts/check_sql.py
       - name: Start disposable Supabase database
+        env:
+          # Exercise the new-owner confirmation and returning-owner email templates.
+          SUPABASE_AUTH_EMAIL_ENABLE_CONFIRMATIONS: "true"
         run: npx --yes supabase@2.111.0 start >/dev/null
+      - name: Verify signup and returning email codes against the local inbox
+        run: npx --yes supabase@2.111.0 status -o json | python scripts/check_email_otp.py
       - name: Run SQL behavior and isolation contracts
         run: |
           for test_file in supabase/tests/*.sql; do

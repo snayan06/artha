@@ -88,6 +88,7 @@ export interface Transaction {
   destinationAccountId?: EntityId
   movementDirection?: 'in' | 'out'
   occurredAt: string
+  recordedAt?: string
   note?: string
   memberSplits: TransactionSplit[]
   status: 'confirmed'

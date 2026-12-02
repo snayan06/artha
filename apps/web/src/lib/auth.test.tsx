@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,6 +7,7 @@ import { RouterProvider } from './router'
 const supabase = vi.hoisted(() => {
   const getSession = vi.fn()
   const signInWithOtp = vi.fn()
+  const verifyOtp = vi.fn()
   const signInWithPassword = vi.fn()
   const signOut = vi.fn()
   const refreshSession = vi.fn()
@@ -16,6 +17,7 @@ const supabase = vi.hoisted(() => {
     auth: {
       getSession,
       signInWithOtp,
+      verifyOtp,
       signInWithPassword,
       signOut,
       refreshSession,
@@ -25,13 +27,14 @@ const supabase = vi.hoisted(() => {
       })
     }
   }
-  return { getSession, signInWithOtp, signInWithPassword, signOut, refreshSession, unsubscribe, client, callback: () => authCallback }
+  return { getSession, signInWithOtp, verifyOtp, signInWithPassword, signOut, refreshSession, unsubscribe, client, callback: () => authCallback }
 })
 
 vi.mock('@supabase/supabase-js', () => ({ createClient: vi.fn(() => supabase.client) }))
 
 import App from '../App'
-import { AuthProvider, isDemoMode, useAuth } from './auth'
+import { AuthProvider, isDemoMode, SESSION_CHECK_TIMEOUT_MS, useAuth } from './auth'
+import { LoginPage } from '../pages/LoginPage'
 
 function session(token: string): Session {
   return {
@@ -48,9 +51,22 @@ function AuthProbe() {
   return <div><span>{auth.status}</span><span>{auth.session?.access_token ?? 'none'}</span><button onClick={() => void auth.refreshSession()}>Refresh</button><button onClick={() => void auth.signOut()}>Sign out</button></div>
 }
 
+function pendingRead() {
+  type Result = { data: { session: Session | null }; error: null }
+  let finish!: (response: Result) => void
+  const promise = new Promise<Result>((resolve) => { finish = resolve })
+  return { promise, finish: (value: Session | null) => finish({ data: { session: value }, error: null }) }
+}
+
 function PasswordProbe() {
   const auth = useAuth()
   return <button onClick={() => void auth.signInWithPassword('  demo@example.com  ', 'private-password')}>Use password</button>
+}
+
+function EmailGate() {
+  const auth = useAuth()
+  return auth.user ? <p>Signed in as {auth.user.id}</p> :
+    <LoginPage onSendCode={auth.sendEmailCode} onVerifyCode={auth.verifyEmailCode} onPasswordSignIn={auth.signInWithPassword} />
 }
 
 function createMemoryStorage(): Storage {
@@ -80,6 +96,7 @@ describe('Supabase auth provider', () => {
     vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'public-anon-key')
     supabase.getSession.mockResolvedValue({ data: { session: null }, error: null })
     supabase.signInWithOtp.mockResolvedValue({ data: {}, error: null })
+    supabase.verifyOtp.mockResolvedValue({ data: { session: session('verified-fixture') }, error: null })
     supabase.signInWithPassword.mockResolvedValue({ data: { session: session('password-token') }, error: null })
     supabase.signOut.mockResolvedValue({ error: null })
     supabase.refreshSession.mockResolvedValue({ data: { session: null }, error: null })
@@ -88,6 +105,7 @@ describe('Supabase auth provider', () => {
 
   afterEach(() => {
     cleanup()
+    vi.useRealTimers()
     storage.clear()
     vi.unstubAllEnvs()
     vi.clearAllMocks()
@@ -100,19 +118,19 @@ describe('Supabase auth provider', () => {
     expect(isDemoMode()).toBe(false)
   })
 
-  it('shows an accessible magic-link gate and sends the redirect to this origin', async () => {
+  it('shows an accessible code gate and sends legacy-link redirects to this origin', async () => {
     const user = userEvent.setup()
     render(<AuthProvider><RouterProvider><App /></RouterProvider></AuthProvider>)
 
     expect(await screen.findByRole('heading', { name: 'Sign in to Artha' })).toBeInTheDocument()
     await user.type(screen.getByLabelText('Email address'), 'ari@example.com')
-    await user.click(screen.getByRole('button', { name: 'Email me a sign-in link' }))
+    await user.click(screen.getByRole('button', { name: 'Continue with email' }))
 
     await waitFor(() => expect(supabase.signInWithOtp).toHaveBeenCalledWith({
       email: 'ari@example.com',
       options: { emailRedirectTo: window.location.origin }
     }))
-    expect(screen.getByRole('status')).toHaveTextContent('sign-in is not complete yet')
+    expect(screen.getByRole('status')).toHaveTextContent('Enter the code from your email')
   })
 
   it('turns a returned provider network failure into safe recovery guidance', async () => {
@@ -124,11 +142,39 @@ describe('Supabase auth provider', () => {
     render(<AuthProvider><RouterProvider><App /></RouterProvider></AuthProvider>)
 
     await user.type(await screen.findByLabelText('Email address'), 'ari@example.com')
-    await user.click(screen.getByRole('button', { name: 'Email me a sign-in link' }))
+    await user.click(screen.getByRole('button', { name: 'Continue with email' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('secure sign-in service is temporarily unavailable')
     expect(screen.getByRole('alert')).toHaveTextContent('account and ledger are safe')
     expect(screen.getByRole('alert')).not.toHaveTextContent('private-project-reference')
+  })
+
+  it('keeps an unverified user signed out and accepts the same existing owner on provider confirmation', async () => {
+    const user = userEvent.setup()
+    render(<AuthProvider><EmailGate /></AuthProvider>)
+    await user.type(screen.getByLabelText('Email address'), 'ari@example.com{Enter}')
+    const input = await screen.findByLabelText('Email code')
+    await user.type(input, '000001')
+    supabase.verifyOtp.mockResolvedValueOnce({data:{session:null},error:{status:403,code:'otp_expired',message:'private expired reason'}})
+    await user.click(screen.getByRole('button',{name:'Verify code'}))
+    const firstError = (await screen.findByRole('alert')).textContent
+    expect(firstError).toContain('incorrect or has expired')
+    supabase.verifyOtp.mockResolvedValueOnce({data:{session:null},error:{status:400,message:'private incorrect reason'}})
+    await user.click(screen.getByRole('button',{name:'Verify code'}))
+    expect(screen.getByRole('alert').textContent).toBe(firstError)
+    expect(document.body).not.toHaveTextContent('private')
+    expect(screen.queryByText('Signed in as user-1')).not.toBeInTheDocument()
+    supabase.verifyOtp.mockImplementationOnce(async () => {
+      const existing = session('verified-fixture')
+      supabase.callback()?.('SIGNED_IN',existing)
+      return {data:{session:existing},error:null}
+    })
+    await user.clear(input)
+    await user.type(input,'0912345678{Enter}')
+    expect(supabase.verifyOtp).toHaveBeenLastCalledWith({type:'email',email:'ari@example.com',token:'0912345678'})
+    expect(await screen.findByText('Signed in as user-1')).toBeVisible()
+    expect(storage.length).toBe(0)
+    expect(supabase.signInWithPassword).not.toHaveBeenCalled()
   })
 
   it('turns a thrown fetch failure into the same safe recovery guidance', async () => {
@@ -137,7 +183,7 @@ describe('Supabase auth provider', () => {
     render(<AuthProvider><RouterProvider><App /></RouterProvider></AuthProvider>)
 
     await user.type(await screen.findByLabelText('Email address'), 'ari@example.com')
-    await user.click(screen.getByRole('button', { name: 'Email me a sign-in link' }))
+    await user.click(screen.getByRole('button', { name: 'Continue with email' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('secure sign-in service is temporarily unavailable')
     expect(screen.getByRole('alert')).not.toHaveTextContent('secret-provider-url')
@@ -152,9 +198,9 @@ describe('Supabase auth provider', () => {
     render(<AuthProvider><RouterProvider><App /></RouterProvider></AuthProvider>)
 
     await user.type(await screen.findByLabelText('Email address'), 'ari@example.com')
-    await user.click(screen.getByRole('button', { name: 'Email me a sign-in link' }))
+    await user.click(screen.getByRole('button', { name: 'Continue with email' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Wait a minute, then request one fresh link')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Wait a minute before trying again')
     expect(screen.getByRole('alert')).not.toHaveTextContent('private-id')
   })
 
@@ -205,23 +251,93 @@ describe('Supabase auth provider', () => {
     expect(supabase.getSession).toHaveBeenCalledTimes(2)
   })
 
+  it('bounds a hung lookup and retries without signing out, refreshing, or clearing storage', async () => {
+    vi.useFakeTimers()
+    const first = pendingRead()
+    const second = pendingRead()
+    supabase.getSession.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    storage.setItem('artha.auth', 'untouched-fixture')
+    window.history.replaceState({}, '', '/money/dashboard')
+    render(<AuthProvider><RouterProvider><App /></RouterProvider></AuthProvider>)
+    expect(screen.getByRole('status')).toHaveTextContent('Loading your secure session')
+
+    await act(async () => vi.advanceTimersByTime(SESSION_CHECK_TIMEOUT_MS))
+    expect(screen.getByRole('alert')).toHaveTextContent('We couldn’t check your sign-in')
+    expect(screen.queryByLabelText('Email address')).not.toBeInTheDocument()
+    expect(screen.queryByText('Current balances')).not.toBeInTheDocument()
+    await act(async () => supabase.callback()?.('INITIAL_SESSION', null))
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry session check' }))
+    expect(screen.getByRole('status')).toHaveTextContent('Loading your secure session')
+    await act(async () => first.finish(session('superseded-session')))
+    expect(screen.getByRole('status')).toHaveTextContent('Loading your secure session')
+    await act(async () => second.finish(null))
+    expect(screen.getByRole('heading', { name: 'Sign in to Artha' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/money/dashboard')
+    expect(storage.getItem('artha.auth')).toBe('untouched-fixture')
+    expect(supabase.signOut).not.toHaveBeenCalled()
+    expect(supabase.refreshSession).not.toHaveBeenCalled()
+  })
+
+  it.each(['rejected', 'returned'] as const)('keeps a %s network failure retryable and restores a real session event', async (mode) => {
+    if (mode === 'rejected') supabase.getSession.mockRejectedValueOnce(new TypeError('Failed to fetch private-provider-location'))
+    else supabase.getSession.mockResolvedValueOnce({ data: { session: null }, error: { name: 'AuthRetryableFetchError', message: 'private-provider-location' } })
+    render(<AuthProvider><AuthProbe /></AuthProvider>)
+
+    expect(await screen.findByText('session_unavailable')).toBeInTheDocument()
+    await act(async () => supabase.callback()?.('INITIAL_SESSION', null))
+    expect(screen.getByText('session_unavailable')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('private-provider-location')
+    await act(async () => supabase.callback()?.('SIGNED_IN', session('restored-session')))
+    expect(screen.getByText('restored-session')).toBeInTheDocument()
+    expect(supabase.signOut).not.toHaveBeenCalled()
+  })
+
+  it('gives authoritative auth events precedence over stale lookups and initial notifications', async () => {
+    vi.useFakeTimers()
+    const read = pendingRead()
+    supabase.getSession.mockReturnValueOnce(read.promise)
+    render(<AuthProvider><AuthProbe /></AuthProvider>)
+
+    await act(async () => supabase.callback()?.('TOKEN_REFRESHED', session('current-session')))
+    await act(async () => read.finish(null))
+    await act(async () => vi.advanceTimersByTime(SESSION_CHECK_TIMEOUT_MS))
+    expect(screen.getByText('current-session')).toBeInTheDocument()
+    await act(async () => supabase.callback()?.('SIGNED_OUT', null))
+    await act(async () => supabase.callback()?.('INITIAL_SESSION', session('stale-session')))
+    expect(screen.getByText('unauthenticated')).toBeInTheDocument()
+    expect(screen.queryByText('stale-session')).not.toBeInTheDocument()
+  })
+
+  it('does not treat an unrecognized provider failure as an invalid session or consume a pending callback', async () => {
+    window.history.replaceState({}, '', '/?code=pending-fixture-code')
+    supabase.getSession.mockResolvedValueOnce({
+      data: { session: null }, error: { message: 'Could not read session: invalid JSON' }
+    })
+    render(<AuthProvider><RouterProvider><App /></RouterProvider></AuthProvider>)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('We couldn’t check your sign-in')
+    expect(screen.queryByLabelText('Email address')).not.toBeInTheDocument()
+    expect(window.location.search).toBe('?code=pending-fixture-code')
+  })
+
   it('explains an expired or reused link and lets the user request a fresh one', async () => {
     window.history.replaceState({}, '', '/?error=access_denied&error_code=otp_expired&error_description=Email%20link%20is%20invalid%20or%20has%20expired')
     const user = userEvent.setup()
     render(<AuthProvider><RouterProvider><App /></RouterProvider></AuthProvider>)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('This sign-in link has expired')
-    expect(screen.getByRole('alert')).toHaveTextContent('open the newest email in this browser')
+    expect(screen.getByRole('alert')).toHaveTextContent('Request a new sign-in email below')
     expect(window.location.search).toBe('')
 
     await user.type(screen.getByLabelText('Email address'), 'ari@example.com')
-    await user.click(screen.getByRole('button', { name: 'Email me a fresh sign-in link' }))
+    await user.click(screen.getByRole('button', { name: 'Continue with email' }))
 
     await waitFor(() => expect(supabase.signInWithOtp).toHaveBeenCalledWith({
       email: 'ari@example.com',
       options: { emailRedirectTo: window.location.origin }
     }))
-    expect(screen.getByRole('status')).toHaveTextContent('sign-in is not complete yet')
+    expect(screen.getByRole('status')).toHaveTextContent('Enter the code from your email')
   })
 
   it('explains a PKCE callback opened in the wrong browser', async () => {
@@ -254,7 +370,7 @@ describe('Supabase auth provider', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Open the link in the browser that requested it')
     expect(screen.getByLabelText('Email address')).toBeEnabled()
     await user.type(screen.getByLabelText('Email address'), 'ari@example.com')
-    expect(screen.getByRole('button', { name: 'Email me a fresh sign-in link' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Continue with email' })).toBeEnabled()
   })
 
   it('keeps an expired stored session recoverable without implying a new signup', async () => {

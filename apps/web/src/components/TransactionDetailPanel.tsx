@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from './ui'
 import { formatMoney, rupeesToPaise } from '../lib/money'
 import { useModalSafety } from '../lib/useModalSafety'
+import { indiaTimestamp } from '../lib/indiaTimestamp'
 import type { CaptureCategory, LedgerAccount, Transaction, TransactionDraft } from '../types'
 
 type Mode = 'view' | 'edit' | 'remove'
@@ -25,6 +26,7 @@ export function TransactionDetailPanel({
   onVoid?: (id: string, reason: string) => Promise<void>
 }) {
   const editable = transaction.kind === 'debit' || transaction.kind === 'credit' || transaction.kind === 'transfer'
+  const recorded = indiaTimestamp(transaction.recordedAt)
   const initialSourceAccountId = String(transaction.sourceAccountId ?? accounts.find((account) => account.name.localeCompare(transaction.account, undefined, { sensitivity: 'accent' }) === 0)?.id ?? '')
   const initialDestinationAccountId = String(transaction.destinationAccountId ?? accounts.find((account) => account.name.localeCompare(transaction.destinationAccount ?? '', undefined, { sensitivity: 'accent' }) === 0)?.id ?? '')
   const [mode, setMode] = useState<Mode>('view')
@@ -122,7 +124,8 @@ export function TransactionDetailPanel({
             <p className="font-display mt-6 text-4xl font-bold tracking-[-0.05em]">{formatMoney(transaction.amountPaise)}</p>
             <dl className="mt-6 grid gap-4 rounded-2xl bg-[#f5f7f4] p-4 text-sm dark:bg-night-raised sm:grid-cols-2">
               <Detail label="Type" value={transaction.kind === 'debit' ? 'Expense' : transaction.kind === 'credit' ? 'Income' : transaction.kind === 'transfer' ? 'Transfer' : transaction.kind === 'settlement' ? 'Shared repayment' : 'Balance correction'} />
-              <Detail label="Date" value={new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${transaction.occurredAt}T12:00:00`))} />
+              <Detail label="Transaction date" value={new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${transaction.occurredAt}T12:00:00`))} />
+              {recorded && <Detail label="Added to ledger" value={recorded.full} />}
               <Detail label={transaction.kind === 'transfer' ? 'From' : 'Account'} value={transaction.account} />
               {transaction.destinationAccount && <Detail label="To" value={transaction.destinationAccount} />}
               <Detail label="Category" value={transaction.category} />

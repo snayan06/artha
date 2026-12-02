@@ -3,8 +3,10 @@ export type ThemePreference = 'light' | 'dark' | 'system'
 export const THEME_STORAGE_KEY = 'artha.theme'
 
 export function getThemePreference(): ThemePreference {
-  const stored = localStorage.getItem(THEME_STORAGE_KEY)
-  return stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system'
+  try {
+    const stored = localStorage.getItem(THEME_STORAGE_KEY)
+    return stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system'
+  } catch { return 'system' }
 }
 
 export function applyTheme(preference: ThemePreference): 'light' | 'dark' {
@@ -19,6 +21,7 @@ export function applyTheme(preference: ThemePreference): 'light' | 'dark' {
 }
 
 export function saveThemePreference(preference: ThemePreference): void {
-  localStorage.setItem(THEME_STORAGE_KEY, preference)
   applyTheme(preference)
+  try { localStorage.setItem(THEME_STORAGE_KEY, preference) }
+  catch { /* The theme still works for this visit when browser storage is unavailable. */ }
 }

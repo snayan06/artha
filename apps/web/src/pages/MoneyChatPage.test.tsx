@@ -38,6 +38,18 @@ describe('Private Money Chat', () => {
   afterEach(() => {cleanup(); vi.restoreAllMocks()})
 
   const cedar = {id:'credit-a',name:'Cedar',kind:'credit_card'} as const
+  it('labels send time separately from a backdated expense, in India time',async()=>{
+    vi.mocked(service.listDiary).mockResolvedValue({items:[expenseNote({occurredAt:'2025-08-17'})],has_more:false})
+    show();const sent=await screen.findByLabelText(/Sent 30 Nov 2026, 10:30\s*am IST/i)
+    expect(sent).toHaveAttribute('datetime',pending.created_at)
+    expect(sent).toHaveTextContent(/10:30\s*am/i)
+  })
+  it('offers reconnection instead of saying the owner turned off questions when the status check fails',async()=>{
+    vi.mocked(service.getMoneyAgentStatus).mockRejectedValueOnce(new Error('network')).mockResolvedValue({configured:true,private_reports:true,default_on:true,provider:'Cloudflare Workers AI',model:'sample'})
+    show();await userEvent.click(await screen.findByRole('button',{name:'Retry assistant'}))
+    expect(await screen.findByRole('textbox',{name:'Payment or question'})).toBeEnabled()
+    expect(screen.queryByRole('button',{name:'Retry assistant'})).toBeNull()
+  })
   it('explains image-specific unavailability on demand even if typed chat is enabled',async()=>{
     vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,default_on:true,provider:'Cloudflare Workers AI',model:'sample',image_preview:false})
     show(); await screen.findByText('Your next purchase starts here.')

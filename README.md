@@ -22,6 +22,7 @@ Artha is a private money diary with two destinations. **Chat** is where you jot 
 ## Sign in and use it
 
 1. Use your email on [Money Chat](https://artha-web-one.vercel.app/money) or your provisioned [username and password](https://artha-web-one.vercel.app/money?login=username). Each identity opens its own persistent ledger. Signing in again does not reset it or combine it with another login.
+   If your email contains a code, paste it into the Artha screen where you started. A sign-in link is still supported; open it in that same browser. To keep Artha one tap away on Android, use Chrome’s **Add to Home screen** or **Install**.
 2. Set up accounts and cards with a dated opening position. A card purchase is spending; paying the card bill is not another purchase.
 3. Capture in Chat; review and confirm when ready. Open Dashboard to check a month or a filtered account, category or merchant.
 4. Open a supporting entry for the receipt. Account maintenance, corrections, settlement and encrypted backup are supporting tools, not separate home screens.
@@ -32,14 +33,9 @@ Artha is a private money diary with two destinations. **Chat** is where you jot 
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  W["Money Chat and Dashboard · React PWA"] -->|sign in| A["Supabase Auth"]
-  W -->|authenticated request| S["FastAPI · Vercel"]
-  S -->|owner-scoped reads and confirmed writes| D[("Supabase Postgres")]
-  S -->|optional interpretation| M["Private LLM endpoint"]
-  M -->|suggestion only| S
-```
+![Artha system map: the signed-in app opens the ledger through FastAPI. Optional model requests are separate from confirmed writes.](docs/artifacts/architecture/diagrams/artha-money-backend.svg)
+
+[Editable system board](docs/artifacts/architecture/diagrams/artha-money-backend.excalidraw) · [Inside the assistant](docs/MONEY-SYSTEM.md#inside-the-money-assistant)
 
 The assistant chooses a bounded action; application code validates it, calculates money in integer paise, and builds the result. The model has no database credentials or write tool. A confirmation request is separate and safe to retry. Chat and Dashboard share the same authorization boundary. [System map and feature contracts](docs/MONEY-SYSTEM.md) · [Database structure](docs/database-schema.md) · [Earlier component diagrams](docs/artifacts/architecture/README.md).
 

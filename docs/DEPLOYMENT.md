@@ -16,6 +16,14 @@ project. All three must be owned by the user's personal account; the legacy
 Record the actual project IDs and URLs in `docs/artifacts/qa/` after creation.
 Do not record passwords, access tokens, JWTs or private keys.
 
+### Email codes without breaking existing sign-in links
+
+The client accepts a one-time email code in the same browser that opened Artha. Passwords and already-issued links remain supported. Returning users keep the same Supabase user and ledger; there is no data migration. For a hosted Supabase project **deploying the web app does not update email templates**:
+
+1. In the intended project's Authentication → Email Templates, update **Magic Link** (returning owners) and **Confirm signup** (new owners) using [the versioned Artha email](../supabase/templates/sign-in-code.html). Keep any custom branding and other unrelated settings. The body must include both the one-time code and the existing link for older clients. Save each template.
+2. Verify delivery with an inbox you control. On Android, open Artha in Chrome, request an email, copy the code from the email into Artha, then reopen the saved home-screen icon. An existing owner must see the original ledger, not onboarding. Never record the code, email body, sign-in URL, or token in a ticket.
+3. On an account without a password, keep email access as the recovery route. Do not rotate keys, disable email verification, or reset sessions to deploy a template.
+
 ## 1. Fresh Supabase project
 
 The repository contains twelve versioned migrations. They have been applied to
