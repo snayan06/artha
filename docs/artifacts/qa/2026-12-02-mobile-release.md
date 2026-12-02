@@ -8,6 +8,8 @@ write, failure and recovery scenarios use disposable fixtures.
 
 [Fixture results, device widths and outstanding checks for attachments, shared expenses, accounts and large histories](2026-12-02-mobile-checklist-fixtures.md).
 
+**Additional acceptance:** A read-only sign-in reproduced the original live refund rejection (HTTP 422) and the empty “food” follow-up. A fictional receipt sent to the configured production image-preview endpoint was classified as a transaction with the exact amount (₹217); no ledger entry was created. A forced 45-second assistant stall, lost response, and offline/reconnect verified original-message retry; 200% text on 360, 390 and 1440 px verified visible review and Send. The production image check is a single sample, not an OCR accuracy benchmark.
+
 | Task | Change / evidence | Boundary |
 |---|---|---|
 | T01 everyday categories | Resolve real owner category names and aliases, including common misspellings. The same December fixture returns ₹145 for food or Food & Dining. | Ambiguous or unknown wording asks, rather than inventing an empty report. |

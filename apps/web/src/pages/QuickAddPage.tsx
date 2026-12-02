@@ -313,7 +313,9 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
   return (
     <div className="money-review-page mx-auto max-w-2xl">
       <button onClick={leaveDraft} className="mb-5 inline-flex min-h-11 items-center gap-2 rounded-xl py-2 pr-3 text-sm font-semibold text-[#66736d] tone-muted transition hover:text-moss-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-moss-400"><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back</button>
-      {diaryReview || manual ? <div className="mb-5"><h1 ref={titleRef} tabIndex={-1} className="scroll-mt-24 text-3xl font-semibold tracking-tight">{diaryReview ? 'Review transaction' : 'Add a transaction'}</h1>{draft?.sourceText && <p aria-label="Original message" className="mt-2 break-words text-sm tone-muted">{draft.sourceText}</p>}</div> : <><div className="mb-6">
+      {diaryReview || manual ? <div className="mb-5"><h1 ref={titleRef} tabIndex={-1} className="scroll-mt-24 text-3xl font-semibold tracking-tight">{diaryReview ? 'Review transaction' : 'Add a transaction'}</h1>{draft?.sourceText && (draft.sourceText.length>140
+        ? <details className="mt-2 text-sm tone-muted"><summary>Original message</summary><p className="break-words">{draft.sourceText}</p></details>
+        : <p aria-label="Original message" className="mt-2 break-words text-sm tone-muted">{draft.sourceText}</p>)}</div> : <><div className="mb-6">
         <div className="flex items-center gap-2 text-sm font-semibold text-moss-700"><Sparkles className="h-4 w-4" aria-hidden="true" /> Quick add</div>
         <h1 className="font-display mt-2 text-balance text-3xl font-bold tracking-[-0.05em] sm:text-4xl">What would you like to do?</h1>
         <p className="mt-2 text-sm text-[#718078] tone-muted">Add a transaction or ask Artha about your ledger. Write naturally.</p>

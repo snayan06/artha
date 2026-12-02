@@ -251,11 +251,12 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     return <div className="money-warning" role="alert"><p>{failure.message}</p><button type="button" disabled={!connected} onClick={()=>void run(failure.row,failure.scope,failure.dashboard)}>Retry assistant</button></div>
   }
   const progress = (id:string,label:string) => <div key={id} className="money-actions"><span role="status">{label}</span><button type="button" onClick={()=>controllers.current.get(id)?.abort()}>Stop</button></div>
-  return <div ref={viewport.frame} className={'money-workspace'+(!dashboard && view==='recent'?' money-chat-frame':'')}>
+  return <div ref={viewport.frame} className={'money-workspace'+(!dashboard && view==='recent' ? ' money-chat-frame'+(viewport.pageFlow?' money-chat-page-flow':'') : '')}>
     <header className="money-heading"><div className="money-heading-row"><h1>{dashboard ? 'Dashboard' : view === 'archive' ? 'Chat archive' : 'Money chat'}</h1>
       {!dashboard && view==='recent' && (!!pendingCount || pendingOnly) && <button className="money-tools-link" aria-pressed={pendingOnly} onClick={()=>setPendingOnly(v=>!v)}>{pendingOnly?'All messages':`Drafts (${pendingCount}${more?'+':''})`}</button>}
       {optIn}</div>
       <p>{dashboard ? 'Your confirmed entries, at a glance.' : view === 'archive' ? 'Older conversations stay here. Nothing is deleted after 30 days.' : 'Log a payment or ask about your money.'}</p></header>
+    {!dashboard && view==='recent' && viewport.pageFlow && <button type="button" className="money-tools-link" onClick={viewport.jump}>Jump to message box ↓</button>}
     {error && <p role="alert" className="money-warning">{error} <button onClick={()=>{setError('');reload()}}>Refresh chat</button></p>}
     <p role="status" className="sr-only">{notice}</p>
     {dashboard ? <MoneyDashboard scope={scope} setScope={s => { setScope(s); setInlineAnswer(null) }} ctx={context} refresh={changedLedger} onOpen={openReceipt}>
@@ -288,7 +289,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
           {row.status==='pending' && retryAssistant(row.id)}
         </div>
       </article>)}</div></div>
-      {view==='recent' && viewport.away && <button type="button" className="money-jump" onClick={viewport.jump}>Jump to latest ↓</button>}
+      {view==='recent' && viewport.away && !viewport.pageFlow && <button type="button" className="money-jump" onClick={viewport.jump}>Jump to latest ↓</button>}
       {view === 'recent' && <div className="money-composer-area">{connected && consentKey && consent && agentStatus?.image_preview === true
         ? <MoneyScreenshot key={consentKey} consentKey={consentKey} defaultOn={defaultOn} provider={agentStatus.provider} text={text} onUse={s=>{setText(s);input.current?.focus()}}>{composer}</MoneyScreenshot>
         : composer()}</div>}
