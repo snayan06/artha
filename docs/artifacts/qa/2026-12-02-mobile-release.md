@@ -8,6 +8,10 @@ write, failure and recovery scenarios use disposable fixtures.
 
 [Fixture results, device widths and outstanding checks for attachments, shared expenses, accounts and large histories](2026-12-02-mobile-checklist-fixtures.md).
 
+**Live release:** [#78](https://github.com/snayan06/artha/pull/78), production commit `217fc61`. Read-only hosted checks: signed in, opened the dashboard refund report at 390 and 1440 px, checked its saved-time and scope labels, asked for spending then food in the same turn sequence, and distinguished recorded refunds from a pending refund question. No real chat or financial record was added by these tests.
+
+**Verification follow-up:** Automatic accessibility checks across 12 synthetic states in two themes reported no violations after the contrast fixes (195 named control occurrences). Keyboard focus, rupee announcements in the accessibility tree, and 200% text were checked; this is not screen-reader certification. The source image can now open at full size on-device, and an unclear receipt date must be supplied before copying payment details. A fresh synthetic owner restored a real encrypted file. Four Chrome runs paged through 1,003 distinct chat messages; the Dashboard's 101 matching transactions agreed with the independently calculated total. Activity search still returns up to 200 hits and now identifies that limit even after local filtering.
+
 **Additional acceptance:** A read-only sign-in reproduced the original live refund rejection (HTTP 422) and the empty “food” follow-up. A fictional receipt sent to the configured production image-preview endpoint was classified as a transaction with the exact amount (₹217); no ledger entry was created. A forced 45-second assistant stall, lost response, and offline/reconnect verified original-message retry; 200% text on 360, 390 and 1440 px verified visible review and Send. The production image check is a single sample, not an OCR accuracy benchmark.
 
 | Task | Change / evidence | Boundary |
@@ -27,13 +31,13 @@ write, failure and recovery scenarios use disposable fixtures.
 | T13 recent/drafts | Most recent conversation, dated groups, pending review filter and Jump to latest. | Draft count is scoped to the displayed messages; earlier pages can be loaded. |
 | T14 visual consistency | Common mobile nav, typography, functional controls, and light/dark dashboard checks. | No claim that every possible content combination was visually inspected. |
 | T15 wording | Distinguish entry descriptions from merchants, snapshots from current balances, and dates from reporting periods. | No invented bank-update timestamp. |
-| T16 accessibility | Named chart values in rupees, focus and keyboard regressions. | **Open:** physical VoiceOver/TalkBack and complete contrast audit. |
+| T16 accessibility | Named chart values in rupees, focus, contrast, keyboard regressions, and a short live announcement when an answer arrives. | **Open:** physical VoiceOver/TalkBack journeys; automated checks cannot cover every interaction. |
 | T17 retry/offline | Request cancellation, retry and reconnect testing; failed sends retain the original message. | Explicit confirmation remains necessary. |
 | T18 ledger invariants | Disposable SQL contracts 002–009 and API/web tests cover confirmation, replay, adjustments, splits, corrections, reversals and isolation. | Run DB contracts in CI; no destructive tests in either everyday ledger. |
 | T19 attachments | Local preview, send, removal, size/type limits and provider failure have fixture coverage. | Real camera, physical chooser and accuracy on varied receipts are separate acceptance checks. |
 | T20 shared | Empty screen points to manual shared entry. Fixtures separate own share, amount paid and settlements. | No actual family transactions used. |
-| T21 accounts/backup | Card creation and preserved draft, reconciliation, encrypted backup and empty-ledger restore contracts. | A disposable round-trip is not a guarantee for someone’s untested personal backup. |
-| T22 scale | SQL contract 010 uses 1,002 seeded transactions across a month boundary; aggregate and the last page are checked together. | Not a production performance benchmark. |
+| T21 accounts/backup | Card creation, preserved draft, reconciliation, encrypted file reopened from disk and restored to another empty owner. Receipt, chat, unfinished draft and replay checked. | Tested with disposable data. No promise about an untested personal file or external Drive. |
+| T22 scale | SQL contract 010 uses 1,002 transactions across a month boundary. Four browser runs loaded 1,003 chat messages without gaps. A separate 1,203-expense dashboard fixture reconciled ₹10,706 across 101 matching records. Local unthrottled Chrome: median older-page click 86–96 ms. | A local measurement, not a production performance guarantee. Search in Activity is explicitly limited to the first 200 hits. |
 
 ### How to retest
 

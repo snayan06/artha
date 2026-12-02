@@ -139,7 +139,12 @@ def _check_recipient(mode: str | None, expected: str | None) -> None:
         raise failure(409, "The assistant provider changed. Refresh and check Assistant settings.")
 
 
-@router.post("/agent/image-preview", response_model=ImageSuggestion, openapi_extra=REQUEST_BODY)
+@router.post(
+    "/agent/image-preview",
+    response_model=ImageSuggestion,
+    response_model_exclude_none=True,
+    openapi_extra=REQUEST_BODY,
+)
 async def image_preview(
     request: Request, response: Response, auth: AuthDependency
 ) -> ImageSuggestion:

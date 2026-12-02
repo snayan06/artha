@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RouterProvider } from '../lib/router'
@@ -22,13 +22,14 @@ describe('Screenshot review',()=>{
   }
   it('keeps selection local and only hands the reviewed text to the composer on a separate click',async()=>{
     vi.spyOn(images,'prepareScreenshot').mockResolvedValue(jpg)
-    const server=vi.spyOn(images,'readScreenshot').mockResolvedValue({kind:'transaction',suggestion:'Paid ₹50 for lunch'})
+    const server=vi.spyOn(images,'readScreenshot').mockResolvedValue({kind:'transaction',suggestion:'Paid ₹50 for lunch',occurredOn:'2025-02-28'})
     const {onUse}=show();const user=await select()
     expect(await screen.findByRole('img')).toBeVisible();expect(server).not.toHaveBeenCalled()
     expect(screen.getByText(/Send the image to Cloudflare Workers AI/)).toBeVisible()
     await user.click(screen.getByRole('button',{name:'Send screenshot'}));expect(await screen.findByText('Paid ₹50 for lunch')).toBeVisible()
+    expect(screen.getByLabelText('Payment date')).toHaveValue('2025-02-28')
     expect(onUse).not.toHaveBeenCalled();await user.click(screen.getByRole('button',{name:'Use these details'}))
-    expect(onUse).toHaveBeenCalledExactlyOnceWith('Paid ₹50 for lunch');expect(screen.queryByRole('img')).toBeNull()
+    expect(onUse).toHaveBeenCalledExactlyOnceWith('Paid ₹50 for lunch on 2025-02-28');expect(screen.queryByRole('img')).toBeNull()
   })
   it.each(['balances','clarify','transaction'] as const)('does not overwrite an existing note for %s',async(kind)=>{
     vi.spyOn(images,'prepareScreenshot').mockResolvedValue(jpg)
@@ -37,12 +38,30 @@ describe('Screenshot review',()=>{
     await user.click(await screen.findByRole('button',{name:'Send screenshot'}));await screen.findByText('Fixture suggestion')
     if(kind==='transaction'){
       expect(onUse).not.toHaveBeenCalled()
+      expect(screen.getByText(/No clear payment date/)).toBeVisible()
+      expect(screen.getByRole('button',{name:'Add to message'})).toBeDisabled()
+      fireEvent.change(screen.getByLabelText('Payment date'),{target:{value:'2025-12-01'}})
       await user.click(screen.getByRole('button',{name:'Add to message'}))
-      expect(onUse).toHaveBeenCalledExactlyOnceWith('My note · Fixture suggestion')
+      expect(onUse).toHaveBeenCalledExactlyOnceWith('My note · Fixture suggestion on 2025-12-01')
     }
     else expect(screen.queryByRole('button',{name:'Use these details'})).toBeNull()
     if(kind==='balances')expect(screen.getByRole('link',{name:/Accounts & cards/})).toHaveAttribute('href','/settings')
     if(kind!=='transaction')expect(onUse).not.toHaveBeenCalled()
+  })
+  it('opens the local original without uploading, can zoom and restores focus on close',async()=>{
+    vi.spyOn(images,'prepareScreenshot').mockResolvedValue(jpg)
+    const read=vi.spyOn(images,'readScreenshot')
+    show(); const user=await select(),trigger=await screen.findByRole('button',{name:'View original screenshot'})
+    const dialog=document.querySelector('dialog')!
+    // jsdom does not implement the native top layer.
+    dialog.showModal=()=>dialog.setAttribute('open','')
+    dialog.close=()=>{dialog.removeAttribute('open');dialog.dispatchEvent(new Event('close'))}
+    await user.click(trigger)
+    expect(screen.getByRole('dialog',{name:'Original screenshot'})).toBeVisible()
+    const zoom=screen.getByRole('button',{name:'Actual size'})
+    await user.click(zoom);expect(zoom).toHaveAttribute('aria-pressed','true')
+    await user.click(screen.getByRole('button',{name:'Close original screenshot'}))
+    expect(trigger).toHaveFocus();expect(read).not.toHaveBeenCalled()
   })
   it('discards a removed image and ignores its late answer, even if the provider completes',async()=>{
     vi.spyOn(images,'prepareScreenshot').mockResolvedValue(jpg)

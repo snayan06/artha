@@ -1,10 +1,11 @@
 import { request } from './api'
+import { isValidTransactionDate } from './date'
 
 const MiB = 1024 * 1024
 export const READABLE_IMAGE_TYPES = 'image/jpeg,image/png'
 const invalid = () => new Error('Choose a PNG or JPEG screenshot under 10 MB.')
 const tooBig = () => new Error('This image is too large. Crop it to the payment or balance you want to read.')
-export type ImageSuggestion = { kind: 'transaction' | 'balances' | 'clarify'; suggestion: string }
+export type ImageSuggestion = { kind: 'transaction' | 'balances' | 'clarify'; suggestion: string; occurredOn?: string }
 
 // Bound decoded pixel count before decoding. A tiny compressed PNG can represent a huge canvas.
 function dimensions(bytes: ArrayBuffer, type: string): [number, number] {
@@ -58,5 +59,6 @@ export async function readScreenshot(blob: Blob, signal: AbortSignal, provider?:
     body:JSON.stringify({mime_type:'image/jpeg', image_base64:btoa(binary), consent:true})})
   if (!data || typeof data !== 'object' || !('kind' in data) || !['transaction','balances','clarify'].includes(String(data.kind))
     || !('suggestion' in data) || typeof data.suggestion !== 'string' || !data.suggestion.trim() || data.suggestion.length > 220 || /[\r\n]/.test(data.suggestion)) throw new Error('Unverified suggestion.')
-  return {kind:data.kind as ImageSuggestion['kind'],suggestion:data.suggestion.trim()}
+  const occurredOn=data.kind==='transaction' && 'occurred_on' in data && typeof data.occurred_on==='string' && isValidTransactionDate(data.occurred_on) ? data.occurred_on : undefined
+  return {kind:data.kind as ImageSuggestion['kind'],suggestion:data.suggestion.trim(),...(occurredOn?{occurredOn}:{})}
 }

@@ -26,6 +26,16 @@ button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation
    Keep this height shared with the chat composer so the controls cannot overlap. */
 .private-workspace { --workspace-nav-height: calc(3.5rem + env(safe-area-inset-bottom, 0px)); }
 .private-workspace > main { padding-bottom: calc(var(--workspace-nav-height) + 1.5rem); }
+/* One secondary-text colour per theme. Small field labels and inactive filter
+   names need the same contrast as body text even though they are visually quieter. */
+html:not(.dark) .private-workspace :is(.tone-muted,.tone-subtle) { color:#52635a; }
+/* Field edges identify editable areas; retain existing validation styling. */
+.private-workspace { --workspace-field-edge:#728276; }
+html.dark .private-workspace { --workspace-field-edge:#74877b; }
+html .private-workspace :is(input,select,textarea):not([aria-invalid=true]):not(:disabled),
+html .private-workspace .money-compose { border-color:var(--workspace-field-edge); }
+.private-workspace main:focus-visible { outline:2px solid #39785d; outline-offset:-2px; }
+html.dark .private-workspace main:focus-visible { outline-color:#b3d8c1; }
 .private-workspace :is(button,a,input,select,textarea,summary):focus-visible {
   outline: 2px solid #39785d; outline-offset: 2px;
 }

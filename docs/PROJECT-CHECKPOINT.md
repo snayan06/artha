@@ -2,7 +2,9 @@
 
 Updated: 2 December 2026 (mobile audit and refund reports)
 
-**Mobile/refunds candidate:** [Acceptance register, reproducible checks and limitations](artifacts/qa/2026-12-02-mobile-release.md). The prior production build rejected the built-in refund report, and free-form food wording could return an empty result. Follow-ups now retain the last report’s verified scope and refunds are reported only from posted, explicitly labelled incoming credits. Separate chat and legacy Quick Add privacy states; phone layout, navigation, manual entry and dashboard fixes. No database migration, owner ledger mutation or change to provider permissions. A real iPhone and Android run is still required before mobile-ready sign-off.
+**Mobile/refunds:** [#78](https://github.com/snayan06/artha/pull/78) merged and deployed. Verified username sign-in, a spending → food follow-up, posted-refund lookup, and refusal to guess a pending refund date against production. A Chrome phone-sized and laptop session opened the real dashboard report without writing anything. [Acceptance register and remaining gates](artifacts/qa/2026-12-02-mobile-release.md).
+
+**Mobile follow-up:** Image previews allow on-device inspection of the original and a date check; capped Activity searches label the subtotal and scope. A private file was restored between disposable owners; this now runs in CI. Screen contrast and keyboard regressions were tested with fixtures. Still need actual Android Chrome/TalkBack and iPhone Safari/VoiceOver before calling the app mobile-ready. No ledger migration or owner data change.
 
 **Balance update hotfix:** Single-account and bulk reconciliation no longer send a future
 noon timestamp for the current India date. The database's future-date guard is unchanged.

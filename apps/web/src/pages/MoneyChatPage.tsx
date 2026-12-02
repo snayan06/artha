@@ -14,7 +14,7 @@ import { restoreReviewAnnotations } from '../lib/storedAnnotations'
 import { MoneyDashboard } from './MoneyDashboard'
 import { MoneyPendingEntry } from './MoneyPendingEntry'
 import { MoneyAnswer as Answer, MoneyAssistantPanel } from './MoneyAssistantPanel'
-import { MoneyScreenshot, type AttachmentControls } from './MoneyScreenshot'
+import { MoneyScreenshot, ScreenshotUnavailable, type AttachmentControls } from './MoneyScreenshot'
 import { ConnectionContext } from '../lib/network'
 import './moneyWorkspace.css'
 import './moneyChatLayout.css'
@@ -161,11 +161,16 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
       if (result.kind === 'draft' && !fromDashboard) {
         const reviewed = await patchDiary(row, 'pending', { format: 'review-v1', value: suggestedDraft(row, result, context) }, null)
         update(reviewed)
+        if (live.current) setNotice('Draft ready to review. Nothing has been added to the ledger.')
       } else if (result.kind !== 'draft') {
         const accountName=result.scope?.account_id ? context.accounts.find(a=>String(a.id)===result.scope?.account_id)?.name : undefined
         const answer={...result,surface:fromDashboard?'dashboard' as const:'chat' as const,
           ...(accountName && result.scope_label?{scope_label:result.scope_label.replace(/\bSelected account\b/i,()=>accountName)}:{})}
         update(await patchDiary(row, 'answered', answer, result.text))
+        if (live.current && (!fromDashboard || JSON.stringify(scopeRef.current) === JSON.stringify(askScope))) {
+          setNotice(result.kind === 'clarify' ? 'One more detail is needed. Read the new reply.' :
+            typeof result.amount_paise === 'number' ? `Answer ready: ${formatMoney(result.amount_paise)}. Details are in the report.` : 'Answer ready. Read the new report.')
+        }
         if (live.current && fromDashboard && JSON.stringify(scopeRef.current) === JSON.stringify(askScope)) {
           inlineQuestion.current = row.text; setInlineAnswer(answer)
         }
@@ -258,7 +263,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
       <p>{dashboard ? 'Your confirmed entries, at a glance.' : view === 'archive' ? 'Older conversations stay here. Nothing is deleted after 30 days.' : 'Log a payment or ask about your money.'}</p></header>
     {!dashboard && view==='recent' && viewport.pageFlow && <button type="button" className="money-tools-link" onClick={viewport.jump}>Jump to message box ↓</button>}
     {error && <p role="alert" className="money-warning">{error} <button onClick={()=>{setError('');reload()}}>Refresh chat</button></p>}
-    <p role="status" className="sr-only">{notice}</p>
+    <p role="status" aria-atomic="true" className="sr-only">{notice}</p>
     {dashboard ? <MoneyDashboard scope={scope} setScope={s => { setScope(s); setInlineAnswer(null) }} ctx={context} refresh={changedLedger} onOpen={openReceipt}>
       {tools}{provider && consent && composer()}{Object.entries(work).map(([id,s])=>progress(id,s))}{retryAssistant()}{inlineAnswer && <><Answer card={inlineAnswer} open={openReceipt}/>{inlineAnswer.kind === 'clarify' && <button disabled={!!text.trim()} onClick={()=>addDetail(inlineQuestion.current,inlineAnswer.text)}>Add a detail</button>}</>}
     </MoneyDashboard> : <>
@@ -292,7 +297,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
       {view==='recent' && viewport.away && !viewport.pageFlow && <button type="button" className="money-jump" onClick={viewport.jump}>Jump to latest ↓</button>}
       {view === 'recent' && <div className="money-composer-area">{connected && consentKey && consent && agentStatus?.image_preview === true
         ? <MoneyScreenshot key={consentKey} consentKey={consentKey} defaultOn={defaultOn} provider={agentStatus.provider} text={text} onUse={s=>{setText(s);input.current?.focus()}}>{composer}</MoneyScreenshot>
-        : composer()}</div>}
+        : <ScreenshotUnavailable reason={!connected?'Reconnect to upload a screenshot.':!agentStatus?(statusFailed?'Screenshot availability could not be checked. Type your payment details instead.':'Checking whether screenshots are available…'):provider && agentStatus.image_preview && !consent?'To attach a screenshot, turn on the assistant in Chat options.':'Screenshot reading isn’t enabled for this account. You can type payment details instead.'}>{composer}</ScreenshotUnavailable>}</div>}
     </>}
     {dashboard && secondaryLinks}
   </div>

@@ -115,6 +115,9 @@ export function TransactionsPage({
     return matchesSearch && matchesFilter && matchesAccount
   }), [account, filter, search, visibleTransactions])
   const netPaise = filtered.reduce((total, transaction) => total + (transaction.kind === 'transfer' || transaction.kind === 'settlement' || transaction.kind === 'adjustment' ? 0 : transaction.kind === 'credit' ? transaction.amountPaise : -transaction.amountPaise), 0)
+  // The search endpoint returns at most 200 matches before the local kind/account filters.
+  const boundedSearch = Boolean(search.trim() && searchResults && searchResults.length >= 200)
+  const partialActivity = !search.trim() && hasMore
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -145,11 +148,12 @@ export function TransactionsPage({
         </div>
       </Card>
 
-      <div className="mt-5 flex items-center justify-between px-1 text-xs text-[#748079] tone-muted"><span>{filtered.length} {filtered.length === 1 ? 'transaction' : 'transactions'}{searchResults && filtered.length === 200 ? ' (first 200 matches)' : ''}</span><span className="tabular-nums">Net <strong className={netPaise >= 0 ? 'text-moss-700' : 'text-ink'}>{formatMoney(netPaise, { sign: true })}</strong></span></div>
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[#748079] tone-muted"><span>{filtered.length} {filtered.length === 1 ? 'transaction' : 'transactions'}</span><span className="tabular-nums">Net of shown entries: <strong className={netPaise >= 0 ? 'text-moss-700' : 'text-ink'}>{formatMoney(netPaise, { sign: true })}</strong></span></div>
+      {boundedSearch ? <p className="mt-2 px-1 text-sm tone-muted">Showing matches from the first 200 search results. Use a more specific search to find older entries.</p> : partialActivity && <p className="mt-2 px-1 text-sm tone-muted">Older activity is available. Load more to include it in this list and subtotal.</p>}
       {loadingSelected && <p role="status" className="mt-3 rounded-2xl border border-line bg-white px-4 py-3 text-sm text-[#66746d] tone-muted dark:bg-night-surface">Loading the supporting ledger entry…</p>}
       {selectedIssue && <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"><span>{selectedIssue}</span><button type="button" onClick={() => setSelectedAttempt((current) => current + 1)} className="min-h-11 rounded-xl border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:border-amber-800 dark:bg-night-raised dark:text-amber-200">Try loading entry again</button></div>}
       <Card className="mt-3 px-5 sm:px-6">
-        {filtered.length ? <div className="divide-y divide-line">{filtered.map((transaction) => <TransactionRow key={transaction.id} transaction={transaction} onSelect={() => setSelectedId(transaction.id)} />)}</div> : <div className="py-16 text-center"><Search className="mx-auto h-7 w-7 text-[#9aa49f] tone-subtle" aria-hidden="true" /><p className="mt-3 font-semibold">No matching transactions</p><p className="mt-1 text-sm text-[#7b8781] tone-muted">Try another search or filter.</p></div>}
+        {filtered.length ? <div className="divide-y divide-line">{filtered.map((transaction) => <TransactionRow key={transaction.id} transaction={transaction} onSelect={() => setSelectedId(transaction.id)} />)}</div> : <div className="py-16 text-center"><Search className="mx-auto h-7 w-7 text-[#9aa49f] tone-subtle" aria-hidden="true" /><p className="mt-3 font-semibold">{boundedSearch ? 'No matches within these 200 results' : partialActivity ? 'No matches in the activity shown' : 'No matching transactions'}</p><p className="mt-1 text-sm text-[#7b8781] tone-muted">{partialActivity ? 'Load older activity or try a different filter.' : 'Try another search or filter.'}</p></div>}
       </Card>
       {!search.trim() && hasMore && onLoadMore && <div className="mt-4 flex justify-center"><button type="button" disabled={loadingMore} onClick={() => { setLoadingMore(true); void onLoadMore().finally(() => setLoadingMore(false)) }} className="min-h-11 rounded-xl border border-line bg-white px-5 text-sm font-semibold transition hover:border-moss-300 hover:bg-moss-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-moss-400 disabled:cursor-wait disabled:opacity-60 dark:bg-night-surface dark:hover:bg-night-raised">{loadingMore ? 'Loading older activity…' : 'Load older activity'}</button></div>}
       {selectedTransaction && (
