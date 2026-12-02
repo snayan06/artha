@@ -12,8 +12,8 @@
 .money-tabs {display:flex; gap:.75rem; border-bottom:1px solid var(--money-line); }
 .money-tabs a { display:inline-flex; align-items:center; gap:.5rem; padding:.5rem .9rem; font-weight:600; color:var(--money-muted); }
 .money-tabs a[aria-current] { border-bottom:2px solid var(--money-green); color:var(--money-green); }
-.money-heading {margin:clamp(1.15rem,3vw,2.25rem) 0 1rem;}
-.money-heading h1 { font: normal clamp(2.1rem,5vw,3.6rem)/1.12 Georgia,serif; letter-spacing:-.05em; }
+.money-heading {margin:0 0 1rem;}
+.money-heading h1 { font: 700 clamp(1.875rem,4vw,2.4rem)/1.15 'Manrope',ui-sans-serif,system-ui,sans-serif; letter-spacing:-.045em; }
 .money-heading p,.money-empty p,.money-muted,.money-companion p,.money-permissions p { color:var(--money-muted); font-size:.95rem; line-height:1.55; }
 .money-heading p { margin-top:.4rem; }
 .money-toolbar,.money-actions,.money-foot,.money-crumb { display:flex; align-items:center; flex-wrap:wrap; gap:.4rem .7rem; }
@@ -75,6 +75,23 @@
 .money-attachment-chip button {display:grid;place-items:center;width:44px;flex:none;}
 .money-screenshot:has(.money-attachment-chip) {max-height:55svh;overflow-y:auto;}
 .money-controls {align-items:end;justify-content:space-between;}
+.money-dashboard-actions {display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;}
+.money-dashboard-actions button {white-space:nowrap;}
+.money-dashboard-actions .money-dashboard-add {background:var(--money-green);color:var(--money-paper);border-color:var(--money-green);}
+.money-summary-pair {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));gap:.55rem;margin:.6rem 0;}
+.money-summary-pair .money-metric {border:1px solid var(--money-line);padding:.6rem .7rem;border-radius:.75rem;min-width:0;}
+.money-summary-pair .money-metric span {display:grid;gap:.2rem;color:var(--money-muted);font-size:.83rem;}
+.money-summary-pair .money-metric strong {color:var(--money-ink);line-height:1.15;}
+.money-summary-pair .money-absent {font-size:1rem;font-weight:550;letter-spacing:0;color:var(--money-muted);}
+@media (max-width:480px) {
+  .money-dashboard-actions .money-filter-button {min-width:44px;}
+  .money-filter-button span,.money-dashboard-add span {display:none;}
+  .money-controls label {max-width:13rem;}
+}
+.money-account-link {display:inline-flex;align-items:center;min-height:44px;color:var(--money-green);font-weight:600;text-decoration:underline;text-underline-offset:.18em;}
+.money-category-track {background:var(--money-line);border-radius:.35rem;height:.4rem;width:100%;margin:.35rem 0 .15rem;overflow:hidden;}
+.money-category-track i {display:block;height:100%;background:var(--money-green);border-radius:inherit;}
+.money-report details>summary {display:list-item;line-height:44px;font-weight:600;}
 .money-controls label,.money-filters label {display:grid;gap:.2rem;color:var(--money-muted);font-size:.8rem;font-weight:600;}
 .money-controls input,.money-filters input,.money-filters select {min-height:44px;max-width:100%;min-width:0;background:var(--money-paper);color:var(--money-ink);font-size:1rem;padding:.4rem;border:1px solid #88988d;border-radius:.5rem;}
 .money-filters,.money-filters form {display:flex;align-items:end;flex-wrap:wrap;gap:.5rem;}

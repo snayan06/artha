@@ -31,12 +31,21 @@ class Scope(Shape):
     search: Annotated[str, Field(max_length=120)] | None = None
 
 
+type ReportOperation = Literal["spending", "income", "merchants", "compare", "refunds"]
+
+
+class PreviousReport(Shape):
+    operation: ReportOperation
+    scope: Scope
+
+
 class AgentRequest(Shape):
     turn_id: UUID
     message: str = Field(min_length=1, max_length=1200)
     allow_private_model: StrictBool = False
     expected_provider: Short | None = None
     scope: Scope = Field(default_factory=Scope)
+    previous_report: PreviousReport | None = None
 
 
 class Entry(Shape):
@@ -68,7 +77,17 @@ class Overview(Shape):
 
 
 class Plan(Shape):
-    action: Literal["clarify", "explain", "prepare", "spending", "income", "merchants", "compare"]
+    action: Literal[
+        "clarify",
+        "explain",
+        "prepare",
+        "spending",
+        "income",
+        "merchants",
+        "compare",
+        "refunds",
+        "balances",
+    ]
     month: Month | None = None
     category: Short | None = None
     search: Short | None = None
@@ -115,7 +134,10 @@ ROOT_PROMPT = (
     "the rest of the purchase and let the owner select or add the account in review. "
     "If mixed, future, split, ambiguous, asking about unsupported dates/accounts "
     "or the requested metric/filters cannot be expressed by the tool, use clarify. Supplied "
-    "dashboard scope is binding. Only propose an explicit month or literal category/search "
+    "dashboard scope is binding. For a report of refunds received choose refunds, not income, "
+    "expense or prepare. Balance questions use balances. Do not call a merchant a category. "
+    "A follow-up may reference the preceding report; never infer unnamed filters for a new topic. "
+    "Only propose an explicit month or literal category/search "
     "from the user's message, never an account ID or a wider scope."
 )
 
@@ -155,7 +177,9 @@ def resolve_scope(scope: Scope, plan: Plan, message: str, today: date) -> Scope 
     # model tool call must not answer a weekly/daily question with a monthly total.
     if re.search(
         r"\b(?:yesterday|today|daily|weekly|quarters?|weeks?|weekends?|days?|"
-        r"ytd|year.to.date|last year|this year|since|between)\b|"
+        r"ytd|year.to.date|last year|this year|since|between|all.time|ever|"
+        r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+        r"(?:last|past|next) (?:\d+|two|three|six|several) months)\b|"
         r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}\b",
         words,
     ):

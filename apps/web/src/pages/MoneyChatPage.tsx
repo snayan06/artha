@@ -1,11 +1,12 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { Archive, ArrowUp, BookOpen, Check, Ellipsis, MessageCircle, RefreshCw } from 'lucide-react'
+import { ArrowUp, Check, Ellipsis } from 'lucide-react'
 import { Button } from '../components/ui'
 import { ApiError } from '../lib/api'
 import { formatMoney } from '../lib/money'
 import { AppLink, useRouter } from '../lib/router'
 import { addDiary, confirmDiary, getDiary, getMoneyAgentStatus, indiaDate, isAnswer, listDiary, patchDiary, runMoneyAgent } from '../lib/moneyChat'
 import type { AgentDraft, AgentStatus, AnswerCard, DiaryRow, DiaryView, Scope } from '../lib/moneyChat'
+import { previousReport, priorChatReport } from '../lib/moneyChat'
 import { moneyConsentEnabled, moneyConsentKey, setMoneyConsent, useMoneyConsent } from '../lib/moneyConsent'
 import type { CaptureContext, HouseholdMember, ManagedAccount, TransactionDraft } from '../types'
 import { QuickAddPage } from './QuickAddPage'
@@ -16,9 +17,12 @@ import { MoneyAnswer as Answer, MoneyAssistantPanel } from './MoneyAssistantPane
 import { MoneyScreenshot, type AttachmentControls } from './MoneyScreenshot'
 import { ConnectionContext } from '../lib/network'
 import './moneyWorkspace.css'
+import './moneyChatLayout.css'
+import { useChatViewport } from './useChatViewport'
 
 type Props = { ownerId?: string; dashboard?: boolean; initialQuestion?: string; context: CaptureContext; members: HouseholdMember[]; onConfirmed: () => void; onAccountChanged: (account: ManagedAccount) => void }
-const stamp = (value: string) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(value))
+const dayFormat = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
+const stamp = (value: string) => dayFormat.format(new Date(value))
 const initialScope = () => ({ month: indiaDate().slice(0, 7) })
 const merged = (rows: DiaryRow[], next: DiaryRow) => [next, ...rows.filter(r => r.id !== next.id)].sort((a,b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
 const emptyDraft = (row: DiaryRow): TransactionDraft => ({ kind: 'debit', sourceText: row.text, amountPaise: 0, occurredAt: indiaDate(), account: '', category: '', merchant: '', note: '', confidence: 'review', memberSplits: [] })
@@ -54,7 +58,7 @@ function expenseReceiptLine(stored: unknown, ctx: CaptureContext) {
 function SavedEntry({row, ctx, open}: {row: DiaryRow; ctx: CaptureContext; open: (id: string)=>void}) {
   const line = expenseReceiptLine(row.draft,ctx)
   return <><span className="money-state"><Check size={15} aria-hidden="true"/>{savedLabel(row.draft)}</span>
-    {line && <p>{line}</p>}{row.receipt_id && <button onClick={()=>open(row.receipt_id!)}>View receipt</button>}</>
+    {line && <p>{line}</p>}{row.receipt_id && <button onClick={()=>open(row.receipt_id!)}>View transaction</button>}</>
 }
 function suggestedDraft(row: DiaryRow, result: AgentDraft, ctx: CaptureContext): TransactionDraft {
   const d = result.draft, from = ctx.accounts.find(a => a.id === d.account_id), to = ctx.accounts.find(a => a.id === d.to_account_id)
@@ -66,39 +70,46 @@ function suggestedDraft(row: DiaryRow, result: AgentDraft, ctx: CaptureContext):
 }
 
 export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = '', context, members, onConfirmed, onAccountChanged }: Props) {
-  const { navigate } = useRouter(), openReceipt = (id: string) => navigate('/transactions', { selectedTransactionId: id })
+  const { navigate, state: routeState } = useRouter(), openReceipt = (id: string) => navigate('/transactions', { selectedTransactionId: id })
   const [view, setView] = useState<DiaryView>('recent'), [query, setQuery] = useState(''), [typedQuery, setTypedQuery] = useState('')
   const [rows, setRows] = useState<DiaryRow[]>([]), [more, setMore] = useState(false), [loading, setLoading] = useState(true)
   const [showSkipped,setShowSkipped] = useState(false)
+  const [pendingOnly,setPendingOnly] = useState(false)
+  useEffect(()=>{
+    if (!dashboard && routeState && typeof routeState==='object' && 'pendingOnly' in routeState && routeState.pendingOnly === true) {
+      setView('recent'); setPendingOnly(true)
+    }
+  },[dashboard,routeState])
   // Filter only the presentation: storage, archive membership and pagination cursors stay intact.
   const canShowSkipped = !dashboard && view === 'recent' && rows.some(r => r.status === 'cancelled')
-  const visibleRows = view === 'archive' || showSkipped ? rows : rows.filter(r => r.status !== 'cancelled')
+  const pendingCount=rows.filter(r=>r.status==='pending').length
+  const visibleRows = pendingOnly && view==='recent' ? rows.filter(r=>r.status==='pending') : view === 'archive' || showSkipped ? rows : rows.filter(r => r.status !== 'cancelled')
+  const timeline=[...visibleRows].reverse()
   const [text, setText] = useState(initialQuestion), [posting, setPosting] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
   const [scope, setScope] = useState<Scope>(initialScope), [inlineAnswer, setInlineAnswer] = useState<AnswerCard | null>(null)
-  const [clarification, setClarification] = useState(''), input = useRef<HTMLInputElement>(null), inlineQuestion = useRef('')
+  const [clarification, setClarification] = useState(''), input = useRef<HTMLTextAreaElement>(null), inlineQuestion = useRef('')
   const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null)
   // Do not enable arbitrary user text on an older server that lacks this release's capabilities.
   const consentKey = moneyConsentKey(ownerId, agentStatus?.private_reports === true && agentStatus.configured ? agentStatus.provider : undefined)
   const provider = consentKey !== null
   const defaultOn = agentStatus?.default_on === true && agentStatus.provider === 'Cloudflare Workers AI'
   const consent = useMoneyConsent(consentKey, defaultOn)
-  const connected = useContext(ConnectionContext) === 'online'
+  const connection = useContext(ConnectionContext), connected = connection === 'online'
   const [statusFailed, setStatusFailed] = useState(false)
   const [work, setWork] = useState<Record<string,string>>({}), controllers = useRef(new Map<string,AbortController>())
+  const [failure, setFailure] = useState<{row:DiaryRow;scope:Scope;dashboard:boolean;message:string}|null>(null)
   useEffect(() => {
     if (!consent) controllers.current.forEach(c => c.abort())
   }, [consent])
+  useEffect(() => {
+    if (connection === 'unreachable') controllers.current.forEach(c => c.abort('connection-lost'))
+  }, [connection])
   const [editing, setEditing] = useState<{row: DiaryRow; draft: TransactionDraft} | null>(null)
   const [epoch, setEpoch] = useState(0), [changedLedger, setChangedLedger] = useState(0)
   const gen = useRef(0), live = useRef(true), postingLock = useRef(false), sendAttempt = useRef<{id:string;text:string}|null>(null)
   const activeView = useRef(view), activeQuery = useRef(query), scopeRef = useRef(scope)
-  const revealNote = useRef('')
-  useEffect(() => {
-    const id = revealNote.current
-    if (!id) return
-    const turn = document.getElementById('money-turn-'+id)
-    if (turn) { turn.scrollIntoView?.({block:'nearest'}); revealNote.current = '' }
-  }, [rows])
+  const viewport = useChatViewport(!editing && !dashboard && view === 'recent', visibleRows.length ? visibleRows[0].id+':'+visibleRows[0].version : '',loading,pendingOnly?'pending':view)
+  const lastLoad = useRef('')
   useEffect(() => { activeView.current = view; activeQuery.current = query; scopeRef.current = scope }, [view, query, scope])
   useEffect(() => {
     live.current = true
@@ -114,7 +125,9 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   }, [reload])
   useEffect(() => {
     const key = ++gen.current
-    setLoading(true); setRows([]); setMore(false)
+    setLoading(true)
+    const dataset=JSON.stringify([view,query])
+    if (lastLoad.current!==dataset) {setRows([]); setMore(false); lastLoad.current=dataset}
     void listDiary(view, query).then(p => { if (gen.current === key) { setRows(p.items); setMore(p.has_more) } })
       .catch(() => { if (gen.current === key) setError('Your chat couldn’t load. Refresh to try again.') })
       .finally(() => { if (gen.current === key) setLoading(false) })
@@ -137,25 +150,31 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   async function run(row: DiaryRow, askScope: Scope, fromDashboard: boolean) {
     if (!consent || !moneyConsentEnabled(consentKey, defaultOn) || controllers.current.has(row.id)) return
     const abort = new AbortController(); controllers.current.set(row.id, abort)
-    const timer = window.setTimeout(() => abort.abort(), 45000)
+    let timedOut=false
+    const timer = window.setTimeout(() => {timedOut=true;abort.abort()}, 45000)
+    setFailure(null)
     setWork(v => ({ ...v, [row.id]: 'Contacting Artha…' }))
     try {
-      const result = await runMoneyAgent(row.id, row.text, askScope, abort.signal, s => { if (live.current) setWork(v => ({ ...v, [row.id]: s })) }, agentStatus?.provider)
+      const prior=fromDashboard?previousReport(inlineAnswer):priorChatReport(rows,row)
+      const result = await runMoneyAgent(row.id, row.text, askScope, abort.signal, s => { if (live.current) setWork(v => ({ ...v, [row.id]: s })) }, agentStatus?.provider,...(prior?[prior] as const:[]))
       if (!live.current || abort.signal.aborted || !moneyConsentEnabled(consentKey, defaultOn)) return
       if (result.kind === 'draft' && !fromDashboard) {
         const reviewed = await patchDiary(row, 'pending', { format: 'review-v1', value: suggestedDraft(row, result, context) }, null)
-        if (document.activeElement === input.current) revealNote.current = row.id
         update(reviewed)
       } else if (result.kind !== 'draft') {
-        update(await patchDiary(row, 'answered', result, result.text))
+        const accountName=result.scope?.account_id ? context.accounts.find(a=>String(a.id)===result.scope?.account_id)?.name : undefined
+        const answer={...result,surface:fromDashboard?'dashboard' as const:'chat' as const,
+          ...(accountName && result.scope_label?{scope_label:result.scope_label.replace(/\bSelected account\b/i,()=>accountName)}:{})}
+        update(await patchDiary(row, 'answered', answer, result.text))
         if (live.current && fromDashboard && JSON.stringify(scopeRef.current) === JSON.stringify(askScope)) {
-          inlineQuestion.current = row.text; setInlineAnswer(result)
+          inlineQuestion.current = row.text; setInlineAnswer(answer)
         }
       } else {
         setNotice('This view is read-only. Open Money chat to record a payment.')
       }
     } catch {
-      if (live.current) setError('Couldn’t read your message. Try the assistant again or add the details yourself.')
+      if (live.current && moneyConsentEnabled(consentKey,defaultOn)) setFailure({row,scope:askScope,dashboard:fromDashboard,
+        message:timedOut?'The assistant took too long. Your message is still here.':abort.signal.reason==='connection-lost'?'Connection interrupted. Your message is still here.':abort.signal.aborted?'Stopped. Your message is still here.':'The assistant couldn’t finish. Your message is still here.'})
     } finally {
       window.clearTimeout(timer); controllers.current.delete(row.id)
       if (live.current) setWork(v => { const n = { ...v }; delete n[row.id]; return n })
@@ -163,14 +182,14 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   }
   async function send() {
     const cleaned = text.trim()
-    if (!cleaned || postingLock.current) return
+    if (!cleaned || postingLock.current || !connected) return
     if (!sendAttempt.current || sendAttempt.current.text !== cleaned) sendAttempt.current = { id: crypto.randomUUID(), text: cleaned }
     postingLock.current = true; setPosting(true); setError(''); setNotice('')
     const id = sendAttempt.current.id
     try {
       const row = await addDiary(id, cleaned)
       if (!live.current) return
-      sendAttempt.current = null; setText(current => current.trim() === cleaned ? '' : current); setClarification(''); revealNote.current = row.id; update(row)
+      sendAttempt.current = null; setText(current => current.trim() === cleaned ? '' : current); setClarification(''); setPendingOnly(false); viewport.jump(); update(row)
       setNotice('Message sent.'); setInlineAnswer(null)
       if (consent && provider && row.status === 'pending') void run(row, dashboard ? scope : initialScope(), dashboard)
     } catch {
@@ -200,9 +219,13 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   if (editing && !dashboard) return <QuickAddPage key={editing.row.id} members={members} onAccountChanged={onAccountChanged}
     diaryReview={{ initial: editing.draft, close: () => setEditing(null), keep: d => perform(() => patchDiary(editing.row, 'pending', { format: 'review-v1', value: d, ...(d.sourceAccountId != null ? {paymentAccountReviewed:true} : {}) }, null), editing.row) }}
     onConfirm={d => perform(() => confirmDiary(editing.row, d), editing.row, true)} />
-  const optIn = (provider || canShowSkipped) && <details className="money-options" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open=false}} onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus()}}}>
+  const switchView = () => {setView(view === 'recent' ? 'archive' : 'recent');setPendingOnly(false);setQuery('');setTypedQuery('');setError('');setNotice('')}
+  const secondaryLinks = <footer className="money-foot"><AppLink to="/transactions">All transactions</AppLink><AppLink to="/shared">Shared balances</AppLink><AppLink to="/add">Add a transaction</AppLink><AppLink to="/settings">Accounts &amp; settings</AppLink></footer>
+  const optIn = <details className="money-options" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open=false}} onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus()}}}>
     <summary title="Chat options" aria-label="Chat options"><Ellipsis size={22} aria-hidden="true"/></summary>
     <div className="money-options-panel"><strong>Chat preferences</strong>
+    {!dashboard && <div className="money-actions"><button onClick={e=>{e.currentTarget.closest('details')!.open=false;switchView()}}>{view==='recent'?'Archive':'Recent chat'}</button><button onClick={e=>{e.currentTarget.closest('details')!.open=false;setError('');reload()}}>Refresh chat history</button></div>}
+    {!dashboard && secondaryLinks}
     {canShowSkipped && <label><input type="checkbox" checked={showSkipped} onChange={e=>setShowSkipped(e.target.checked)}/>Show skipped messages</label>}
     {provider && <><label><input type="checkbox" checked={consent} onChange={e => {
       if (!e.target.checked) controllers.current.forEach(c => c.abort())
@@ -211,53 +234,65 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     <p>{agentStatus?.provider} reads messages you send and the selected month. For drafts, it also receives account names, types, IDs and category labels. Only you can confirm a transaction.</p></>}</div>
   </details>
   const tools = <MoneyAssistantPanel scope={dashboard ? scope : initialScope()} openReceipt={openReceipt}
-    chatState={provider ? 'available' : statusFailed ? 'unknown' : agentStatus ? 'disabled' : 'checking'} version={changedLedger}/>
-  const composer = (attachment?: AttachmentControls) => <>{clarification && <p className="money-muted">Add the missing detail, then send: {clarification}</p>}<form className="money-compose" onSubmit={e => { e.preventDefault(); if (posting || attachment?.busy) return; if(attachment?.send) attachment.send(); else void send() }}>
+    chatState={provider ? consent?'available':'off' : statusFailed ? 'unknown' : agentStatus ? 'disabled' : 'checking'} version={changedLedger}/>
+  const limitedChatText=!provider || !consent ? (!agentStatus ? statusFailed ? 'Assistant status unknown. Built-in reports still work.' : 'Checking assistant availability…' : 'Free-form questions are off. Use a built-in report or enter a payment manually.') : null
+  const composer = (attachment?: AttachmentControls) => <>{clarification && <p className="money-muted">Add the missing detail, then send: {clarification}</p>}
+    {limitedChatText && <small className="money-muted" id="chat-assistant-limit">{limitedChatText}</small>}
+    <form className="money-compose" onSubmit={e => { e.preventDefault(); if (!connected || posting || attachment?.busy) return; if(attachment?.send) attachment.send(); else void send() }}>
     {attachment?.picker}
     <label className="sr-only" htmlFor="money-input">{dashboard ? 'Ask about this view' : provider && consent ? 'Payment or question' : 'Payment details'}</label>
-    <input id="money-input" name="message" ref={input} placeholder={dashboard ? 'Ask about this view…' : provider && consent ? 'Try “65 chai”…' : 'What did you pay for?'} value={text} autoComplete="off" maxLength={1200}
-      onKeyDown={e => { if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault() }} onChange={e => setText(e.target.value)} />
-    <button className="money-send" aria-label={attachment?.send ? 'Send screenshot' : dashboard ? 'Send question' : 'Send message'} disabled={posting || attachment?.busy || (!attachment?.send && !text.trim()) || (dashboard && !consent)}><ArrowUp size={20} aria-hidden="true"/></button>
+    <textarea id="money-input" aria-describedby={limitedChatText?'chat-assistant-limit':undefined} name="message" ref={input} rows={Math.min(3,Math.max(1,text.split('\n').length))} placeholder={dashboard ? 'Ask about this view…' : provider && consent ? 'Try “65 chai”…' : 'What did you pay for?'} value={text} autoComplete="off" maxLength={1200}
+      onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode!==229) {e.preventDefault();if (connected && !posting && !attachment?.busy && (!dashboard || consent)) e.currentTarget.form?.requestSubmit()} }} onChange={e => setText(e.target.value)} />
+    <button className="money-send" aria-label={attachment?.send ? 'Send screenshot' : dashboard ? 'Send question' : 'Send message'} disabled={!connected || posting || attachment?.busy || (!attachment?.send && !text.trim()) || (dashboard && !consent)}><ArrowUp size={20} aria-hidden="true"/></button>
   </form></>
-  return <div className="money-workspace">
-    <nav className="money-tabs" aria-label="Money workspace"><AppLink to="/money" aria-current={!dashboard ? 'page' : undefined}><MessageCircle size={17}/>Money chat</AppLink>
-      <AppLink to="/money/dashboard" aria-current={dashboard ? 'page' : undefined}><BookOpen size={17}/>Dashboard</AppLink></nav>
-    <header className="money-heading"><div className="money-heading-row"><h1>{dashboard ? 'Dashboard' : view === 'archive' ? 'Chat archive' : 'Money chat'}</h1>{optIn}</div>
+  function retryAssistant(rowId?: string) {
+    if (!failure || failure.dashboard !== dashboard || (rowId!=null && failure.row.id!==rowId) || !consent || !provider) return null
+    if (dashboard && JSON.stringify(scope) !== JSON.stringify(failure.scope)) return null
+    return <div className="money-warning" role="alert"><p>{failure.message}</p><button type="button" disabled={!connected} onClick={()=>void run(failure.row,failure.scope,failure.dashboard)}>Retry assistant</button></div>
+  }
+  const progress = (id:string,label:string) => <div key={id} className="money-actions"><span role="status">{label}</span><button type="button" onClick={()=>controllers.current.get(id)?.abort()}>Stop</button></div>
+  return <div ref={viewport.frame} className={'money-workspace'+(!dashboard && view==='recent'?' money-chat-frame':'')}>
+    <header className="money-heading"><div className="money-heading-row"><h1>{dashboard ? 'Dashboard' : view === 'archive' ? 'Chat archive' : 'Money chat'}</h1>
+      {!dashboard && view==='recent' && (!!pendingCount || pendingOnly) && <button className="money-tools-link" aria-pressed={pendingOnly} onClick={()=>setPendingOnly(v=>!v)}>{pendingOnly?'All messages':`Drafts (${pendingCount}${more?'+':''})`}</button>}
+      {optIn}</div>
       <p>{dashboard ? 'Your confirmed entries, at a glance.' : view === 'archive' ? 'Older conversations stay here. Nothing is deleted after 30 days.' : 'Log a payment or ask about your money.'}</p></header>
     {error && <p role="alert" className="money-warning">{error} <button onClick={()=>{setError('');reload()}}>Refresh chat</button></p>}
     <p role="status" className="sr-only">{notice}</p>
     {dashboard ? <MoneyDashboard scope={scope} setScope={s => { setScope(s); setInlineAnswer(null) }} ctx={context} refresh={changedLedger} onOpen={openReceipt}>
-      {tools}{provider && consent && composer()}{Object.values(work).map((s,i) => <p role="status" key={i}>{s}</p>)}{inlineAnswer && <><Answer card={inlineAnswer} open={openReceipt}/>{inlineAnswer.kind === 'clarify' && <button disabled={!!text.trim()} onClick={()=>addDetail(inlineQuestion.current,inlineAnswer.text)}>Add a detail</button>}</>}
+      {tools}{provider && consent && composer()}{Object.entries(work).map(([id,s])=>progress(id,s))}{retryAssistant()}{inlineAnswer && <><Answer card={inlineAnswer} open={openReceipt}/>{inlineAnswer.kind === 'clarify' && <button disabled={!!text.trim()} onClick={()=>addDetail(inlineQuestion.current,inlineAnswer.text)}>Add a detail</button>}</>}
     </MoneyDashboard> : <>
-      <div className="money-toolbar"><button onClick={() => { setView(view === 'recent' ? 'archive' : 'recent'); setQuery(''); setTypedQuery(''); setNotice('') }}><Archive size={16}/>{view === 'recent' ? 'Archive' : 'Recent chat'}</button>
-        <button onClick={()=>{setError('');reload()}} aria-label="Refresh chat history"><RefreshCw size={16}/></button></div>
+      <div ref={viewport.history} onScroll={viewport.track} className={view==='recent'?'money-chat-scroll':undefined} role="region" aria-label={pendingOnly?'Unsaved drafts':'Conversation history'} tabIndex={0}>
+      {view==='archive' && <button className="money-tools-link" onClick={switchView}>Back to recent messages</button>}
       {view === 'recent' && <details className="money-companion"><summary>Reports from your ledger</summary>{tools}</details>}
       {view === 'archive' && <form className="money-compose" onSubmit={e => { e.preventDefault(); setQuery(typedQuery.trim()) }}>
         <input aria-label="Search archive" placeholder="Search older conversations…" value={typedQuery} onChange={e=>setTypedQuery(e.target.value)} maxLength={120}/><button>Search</button></form>}
       {loading && <p role="status">Loading messages…</p>}
-      {!visibleRows.length && !more && !loading && !error && <div className="money-empty"><span aria-hidden="true">✳</span><h2>{view === 'archive' ? 'No matching messages' : 'Your next purchase starts here.'}</h2><p>{view === 'archive' ? 'Completed conversations older than 30 days move here.' : provider && consent ? 'Try “65 chai from Cash”. Check the amount and payment account, then tap Save.' : 'Type what you paid, then choose Add transaction details.'}</p></div>}
+      {!visibleRows.length && !loading && !error && <div className="money-empty"><span aria-hidden="true">✳</span><h2>{pendingOnly ? 'No drafts in these messages' : view === 'archive' ? 'No matching messages' : 'Your next purchase starts here.'}</h2><p>{pendingOnly ? (more?'Load older messages to check earlier drafts.':'Every message here has been reviewed.') : view === 'archive' ? 'Completed conversations older than 30 days move here.' : provider && consent ? 'Try “65 chai from Cash”. Check the amount and payment account, then tap Save.' : 'Type what you paid, then choose Add transaction details.'}</p></div>}
       {more && <Button variant="ghost" disabled={loading} onClick={() => void moreRows()}>Load older messages</Button>}
-      <div className="money-stream">{[...visibleRows].reverse().map(row => <article className="money-turn" key={row.id} id={'money-turn-'+row.id}>
-        <div className="money-user"><small>{stamp(row.created_at)}</small><p>{row.text}</p></div>
+      <div className="money-stream">{timeline.map((row,i) => <article className="money-turn" key={row.id} id={'money-turn-'+row.id} tabIndex={-1}>
+        {(!i || stamp(row.created_at)!==stamp(timeline[i-1].created_at)) && <p className="money-day"><time dateTime={row.created_at}>{stamp(row.created_at)}</time></p>}
+        <div className="money-user"><p>{row.text}</p></div>
         <div className="money-reply">
           {row.status === 'confirmed' ? <SavedEntry row={row} ctx={context} open={openReceipt}/>
           : row.status === 'cancelled' ? <small className="money-muted">Skipped</small>
-          : row.status === 'answered' && isAnswer(row.draft) ? <><Answer card={row.draft} open={openReceipt}/>
+          : row.status === 'answered' && isAnswer(row.draft) ? <><Answer card={row.draft} open={openReceipt} accounts={context.accounts} savedAt={row.updated_at}/>
             {view === 'recent' && row.draft.kind === 'clarify' && <button disabled={!!text.trim()} onClick={()=>addDetail(row.text,row.reply || 'What detail would you add?')}>Add a detail</button>}</>
-          : row.status === 'pending' ? work[row.id] ? <p role="status">{work[row.id]}</p>
+          : row.status === 'pending' ? work[row.id] ? progress(row.id,work[row.id])
           : <MoneyPendingEntry key={row.version} id={row.id} draft={resumeDraft(row)} stored={row.draft} ctx={context} connected={connected}
               onAccountChanged={onAccountChanged}
-              onEdit={draft=>{setError('');setEditing({row,draft})}}
+              onEdit={draft=>{viewport.remember(row.id);setError('');setEditing({row,draft})}}
               onSave={draft=>perform(()=>confirmDiary(row,draft),row,true)}
               onSkip={async()=>{update(await patchDiary(row,'cancelled',null,null));setNotice('Skipped.');input.current?.focus({preventScroll:true})}}
-              onRetry={consent && provider && !row.draft ? ()=>void run(row,initialScope(),false) : undefined}/>
+              onRetry={consent && provider && !row.draft && failure?.row.id!==row.id ? ()=>void run(row,initialScope(),false) : undefined}/>
           : <p>{row.reply || 'This reply is unavailable.'}</p>}
+          {row.status==='pending' && retryAssistant(row.id)}
         </div>
-      </article>)}</div>
+      </article>)}</div></div>
+      {view==='recent' && viewport.away && <button type="button" className="money-jump" onClick={viewport.jump}>Jump to latest ↓</button>}
       {view === 'recent' && <div className="money-composer-area">{connected && consentKey && consent && agentStatus?.image_preview === true
         ? <MoneyScreenshot key={consentKey} consentKey={consentKey} defaultOn={defaultOn} provider={agentStatus.provider} text={text} onUse={s=>{setText(s);input.current?.focus()}}>{composer}</MoneyScreenshot>
         : composer()}</div>}
     </>}
-    <footer className="money-foot"><AppLink to="/transactions">All transactions</AppLink><AppLink to="/shared">Shared balances</AppLink><AppLink to="/add">Add a transaction</AppLink><AppLink to="/settings">Accounts &amp; settings</AppLink></footer>
+    {dashboard && secondaryLinks}
   </div>
 }

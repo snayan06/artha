@@ -2,6 +2,7 @@ import { ArrowLeft, Check, ChevronRight, Info, RotateCcw, ShieldCheck, Sparkles,
 import { useContext, useEffect, useRef, useState } from 'react'
 import { Badge, Button, Card } from '../components/ui'
 import { CaptureClarificationCard } from '../components/CaptureClarificationCard'
+import { QuickAddStatus } from '../components/AiRouteStatus'
 import { TransactionMetadataReview } from '../components/TransactionMetadataReview'
 import { UnifiedEntryComposer } from '../components/UnifiedEntryComposer'
 import { NewPurchaseCard } from '../components/AccountEditor'
@@ -14,10 +15,12 @@ import { useRouter } from '../lib/router'
 import type { CaptureCategory, CaptureChoice, CaptureClarification, CaptureContext, CaptureTransactionKind, HouseholdMember, LedgerAccount, ManagedAccount, Transaction, TransactionDraft } from '../types'
 
 interface DiaryReview { initial: TransactionDraft; keep: (draft: TransactionDraft) => Promise<void>; close: () => void }
+const fieldError = (invalid: boolean) => ({'aria-invalid': invalid, 'aria-describedby': invalid ? 'review-blocker' : undefined})
 export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged }: { onConfirm: (draft: TransactionDraft, idempotencyKey?: string) => Promise<Transaction | void>; members: HouseholdMember[]; diaryReview?: DiaryReview; onAccountChanged?: (card: ManagedAccount) => void }) {
   const { state, navigate, back } = useRouter()
   const initialCapture = diaryReview ? diaryReview.initial.sourceText : (state as { capture?: string } | null)?.capture ?? ''
   const [capture, setCapture] = useState(initialCapture)
+  const [manual, setManual] = useState(false)
   const [draft, setDraft] = useState<TransactionDraft | null>(diaryReview?.initial ?? null)
   const [clarification, setClarification] = useState<CaptureClarification | null>(null)
   const [parsing, setParsing] = useState(false)
@@ -35,11 +38,14 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
   const parseGeneration = useRef(0)
   const confirmationAttempt = useRef<{ fingerprint: string; key: string } | null>(null)
   const reviewHeadingRef = useRef<HTMLHeadingElement>(null)
-  const manualRecoveryFocusPending = useRef(false)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const reviewFocusPending = useRef(Boolean(diaryReview))
+  const writing = useRef(false)
   const starterPrompts = [members[0] ? `Paid 850 for dinner yesterday, split with ${members[0].name}` : 'Paid 850 for dinner yesterday', 'Received 45,000 salary today in ICICI Bank', 'Spent 320 on Uber from HDFC Card']
 
   useEffect(() => {
     void loadContext()
+    if (!diaryReview && state && typeof state === 'object' && 'manual' in state && state.manual === true) startManualEntry(initialCapture)
     // A diary editor is keyed by note ID. Refreshing its parent must not discard edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -58,9 +64,11 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
   }, [capture, draft, success])
 
   useEffect(() => {
-    if (!draft || !manualRecoveryFocusPending.current) return
-    reviewHeadingRef.current?.focus()
-    manualRecoveryFocusPending.current = false
+    if (!draft || !reviewFocusPending.current) return
+    const heading = titleRef.current ?? reviewHeadingRef.current
+    heading?.focus({preventScroll:true})
+    heading?.scrollIntoView?.({block:'start',behavior:'instant'})
+    reviewFocusPending.current = false
   }, [draft])
 
   useEffect(() => {
@@ -89,12 +97,12 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
         return
       }
       setClarification(null)
+      reviewFocusPending.current = true
       setDraft(groundDraft(response.data, contextRef.current))
       setUsedFallback(response.demo)
     } catch (caught) {
       if (generation !== parseGeneration.current) return
       if (caught instanceof CaptureDraftUnavailableError) {
-        manualRecoveryFocusPending.current = true
         startManualEntry(caught.sourceText)
         setError(`${caught.message} Your text is still here; enter the remaining details below. Nothing was saved.`)
       } else {
@@ -106,7 +114,8 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
   }
 
   async function confirm() {
-    if (!draft || !canConfirmDraft(draft, contextRef.current, contextStatus)) return
+    if (writing.current || !connected || !draft || !canConfirmDraft(draft, contextRef.current, contextStatus)) return
+    writing.current = true
     setSaving(true)
     setError('')
     try {
@@ -117,14 +126,17 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
       const transaction = await onConfirm(draft, confirmationAttempt.current.key)
       if (transaction) setSuccess(transaction)
     } catch (caught) {
-      setError(userFacingFailure(caught, 'This draft was not saved. Please try again.'))
+      setError(caught instanceof Error && /took too long|could not reach|network/i.test(caught.message)
+        ? 'We couldn’t verify the save. Keep these details and retry; the same transaction won’t be added twice.'
+        : userFacingFailure(caught, 'We couldn’t verify the save. Check your connection and try again.'))
     } finally {
-      setSaving(false)
+      writing.current = false; setSaving(false)
     }
   }
 
   function restart() {
     invalidatePendingParse()
+    setManual(false)
     setCapture('')
     setDraft(null)
     setClarification(null)
@@ -135,10 +147,11 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
 
   function startManualEntry(sourceText = '') {
     invalidatePendingParse()
+    setManual(true)
+    reviewFocusPending.current = true
     const loadedContext = contextRef.current
-    const firstAccount = isCardPurchase({kind:'debit',sourceText}) ? undefined : loadedContext?.accounts[0]
-    const firstCategory = categoriesForKind(loadedContext, 'debit')[0]
-    setDraft({ kind: 'debit', amountPaise: 0, merchant: '', category: firstCategory?.name ?? '', account: firstAccount?.name ?? '', sourceAccountId: firstAccount?.id, occurredAt: localDateOffset(0), note: '', memberSplits: [], confidence: 'review', sourceText })
+    const firstAccount = loadedContext?.accounts.length === 1 && !isCardPurchase({kind:'debit',sourceText}) ? loadedContext.accounts[0] : undefined
+    setDraft({ kind: 'debit', amountPaise: 0, merchant: '', category: '', account: firstAccount?.name ?? '', sourceAccountId: firstAccount?.id, occurredAt: localDateOffset(0), note: '', memberSplits: [], confidence: 'review', sourceText })
     setClarification(null)
     setUsedFallback(false)
     setError('')
@@ -168,7 +181,7 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
       if (!current) return current
       const loadedContext = contextRef.current
       const eligible = sourceAccount(loadedContext, {...current,kind})
-      const source = eligible ?? (diaryReview || isCardPurchase({...current,kind}) ? undefined : loadedContext?.accounts[0])
+      const source = eligible ?? (!diaryReview && loadedContext?.accounts.length === 1 && !isCardPurchase({...current,kind}) ? loadedContext.accounts[0] : undefined)
       if (kind === 'transfer') {
         return {
           ...current,
@@ -187,7 +200,7 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
         }
       }
       const categories = categoriesForKind(loadedContext, kind)
-      const category = matchingCategory(categories, current.category) ?? categories[0]
+      const category = matchingCategory(categories, current.category)
       return {
         ...current,
         kind,
@@ -211,6 +224,12 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
   function leaveDraft() {
     if (diaryReview) {
       if (!saving && (!draft || JSON.stringify(diaryReview.initial) === JSON.stringify(draft) || window.confirm('Leave without saving these edits? Your original message will still be in chat.'))) diaryReview.close()
+      return
+    }
+    if (saving) return
+    if (manual) {
+      if (draft && (draft.amountPaise || draft.merchant.trim() || draft.category) && !window.confirm('Discard these manual edits? Your original message will stay here.')) return
+      invalidatePendingParse(); setManual(false); setDraft(null); setAddingCard(false); setError('')
       return
     }
     if ((capture.trim() || draft) && !window.confirm('Discard this unsaved transaction draft?')) return
@@ -274,8 +293,13 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
   const accounts = cardOnly ? context?.accounts.filter(a=>a.kind === 'credit_card') ?? [] : context?.accounts ?? []
   const categoryOptions = draft ? categoriesForKind(context, draft.kind) : []
   const selectedCategory = draft ? matchingCategory(categoryOptions, draft.category) : undefined
-  const confirmationDisabled = addingCard || !draft || !canConfirmDraft(draft, context, contextStatus)
-  const confirmationBlocker = draft ? confirmationBlockerFor(draft, context, contextStatus) : ''
+  const confirmationDisabled = !connected || addingCard || !draft || !canConfirmDraft(draft, context, contextStatus)
+  const confirmationBlocker = !connected ? 'Reconnect to confirm. Your edits are still here.' : draft ? confirmationBlockerFor(draft, context, contextStatus) : ''
+  const validationField = !draft || !connected || contextStatus !== 'ready' ? null
+    : draft.amountPaise <= 0 ? 'amount' : !draft.merchant.trim() || draft.merchant.length > 240 ? 'description'
+    : !isValidTransactionDate(draft.occurredAt) ? 'date' : !sourceAccount(context,draft) ? 'source'
+    : draft.kind === 'transfer' && (!accountForId(context,draft.destinationAccountId) || sameEntityId(draft.destinationAccountId,draft.sourceAccountId)) ? 'destination'
+    : draft.kind !== 'transfer' && !selectedCategory ? 'category' : null
   const showsMetadataReview = Boolean(
     draft?.kind === 'debit'
     && (draft.metadata || draft.platform || draft.subcategory || draft.categorySuggestion || draft.tags?.length)
@@ -287,15 +311,15 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
   ]
 
   return (
-    <div className="mx-auto max-w-2xl">
+    <div className="money-review-page mx-auto max-w-2xl">
       <button onClick={leaveDraft} className="mb-5 inline-flex min-h-11 items-center gap-2 rounded-xl py-2 pr-3 text-sm font-semibold text-[#66736d] tone-muted transition hover:text-moss-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-moss-400"><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back</button>
-      {diaryReview ? <div className="mb-5"><h1 className="text-3xl font-semibold tracking-tight">Review transaction</h1><p className="mt-2 break-words text-sm tone-muted">{initialCapture}</p></div> : <><div className="mb-6">
+      {diaryReview || manual ? <div className="mb-5"><h1 ref={titleRef} tabIndex={-1} className="scroll-mt-24 text-3xl font-semibold tracking-tight">{diaryReview ? 'Review transaction' : 'Add a transaction'}</h1>{draft?.sourceText && <p aria-label="Original message" className="mt-2 break-words text-sm tone-muted">{draft.sourceText}</p>}</div> : <><div className="mb-6">
         <div className="flex items-center gap-2 text-sm font-semibold text-moss-700"><Sparkles className="h-4 w-4" aria-hidden="true" /> Quick add</div>
         <h1 className="font-display mt-2 text-balance text-3xl font-bold tracking-[-0.05em] sm:text-4xl">What would you like to do?</h1>
         <p className="mt-2 text-sm text-[#718078] tone-muted">Add a transaction or ask Artha about your ledger. Write naturally.</p>
       </div>
 
-      <div role="note" aria-label="AI-assisted capture" className="mb-4 rounded-2xl border border-moss-200 bg-moss-50 px-4 py-3 text-xs leading-5 text-moss-900 dark:border-night-border dark:bg-night-raised dark:text-night-ink"><strong>AI-assisted.</strong> Artha sends this text to the configured AI provider to prepare a reviewable result. Nothing is written to your ledger until you confirm. <a href="/settings" className="font-semibold underline underline-offset-2">Settings</a> has details.</div>
+      <QuickAddStatus />
 
       <Card className="p-4 sm:p-5">
         <p className="mb-2 text-xs font-bold uppercase tracking-[0.12em] text-[#78847e] tone-muted">Your message</p>
@@ -341,9 +365,9 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
           <div className="mb-3 flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#88938d] tone-subtle">Unsaved draft</p>
-              <h2 ref={reviewHeadingRef} id="review-heading" tabIndex={-1} className="font-display mt-1 text-xl font-bold">Review the details</h2>
+              <h2 ref={reviewHeadingRef} id="review-heading" tabIndex={-1} className="font-display mt-1 scroll-mt-24 text-xl font-bold">Review the details</h2>
             </div>
-            <Badge tone={draft.confidence === 'high' ? 'green' : 'amber'}>{draft.confidence === 'high' ? 'Looks good' : 'Needs review'}</Badge>
+            <Badge tone={confirmationBlocker ? 'amber' : 'green'}>{confirmationBlocker ? 'Incomplete' : 'Ready to confirm'}</Badge>
           </div>
 
           <Card className="overflow-hidden">
@@ -351,7 +375,7 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-moss-700">{draft.kind === 'transfer' ? 'Money transferred' : draft.kind === 'credit' ? 'Money received' : 'Money spent'}</p>
               <div className="mt-2 flex items-center justify-center text-4xl font-bold tracking-[-0.05em]">
                 <span className="mr-1 text-2xl text-moss-700">₹</span>
-                <input name="amount-rupees" aria-label="Amount in rupees" type="number" inputMode="decimal" autoComplete="off" min="0" step="0.01" value={draft.amountPaise ? draft.amountPaise / 100 : ''} onChange={(event) => { const amountPaise = rupeesToPaise(Number(event.target.value) || 0); editDraft({ ...draft, amountPaise, memberSplits: equalSplits(amountPaise, draft.memberSplits.map((split) => split.memberId), members) }) }} className="min-h-11 w-40 border-0 bg-transparent text-center outline-none focus-visible:ring-2 focus-visible:ring-moss-400" />
+                <input name="amount-rupees" {...fieldError(validationField === 'amount')} aria-label="Amount in rupees" type="number" inputMode="decimal" autoComplete="off" min="0" step="0.01" value={draft.amountPaise ? draft.amountPaise / 100 : ''} onChange={(event) => { const amountPaise = rupeesToPaise(Number(event.target.value) || 0); editDraft({ ...draft, amountPaise, memberSplits: equalSplits(amountPaise, draft.memberSplits.map((split) => split.memberId), members) }) }} className="min-h-11 w-40 border-0 bg-transparent text-center outline-none focus-visible:ring-2 focus-visible:ring-moss-400" />
               </div>
             </div>
 
@@ -362,10 +386,10 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
                   {([['Expense', 'debit'], ['Income', 'credit'], ['Transfer', 'transfer']] as const).map(([label, kind]) => <label key={kind} className={`flex min-h-11 cursor-pointer items-center justify-center rounded-xl border px-3 text-sm font-semibold transition ${draft.kind === kind ? 'border-moss-700 bg-moss-100 text-moss-900' : 'border-line bg-white text-[#68756e] tone-muted'}`}><input className="sr-only" type="radio" name="transaction-type" value={kind} checked={draft.kind === kind} onChange={() => changeKind(kind)} />{label}</label>)}
                 </div>
               </fieldset>
-              {!showsMetadataReview && <DraftField label="Description" value={draft.merchant} required maxLength={240} onChange={(value) => editDraft({ ...draft, merchant: value })} />}
+              {!showsMetadataReview && <DraftField invalid={validationField === 'description'} label="Description" value={draft.merchant} required maxLength={240} onChange={(value) => editDraft({ ...draft, merchant: value })} />}
               {draft.kind === 'transfer'
                 ? <ReadOnlyField label="Category" value="Transfer" />
-                : <CategoryField categories={categoryOptions} selected={selectedCategory} onChange={(category) => editDraft({
+                : <CategoryField invalid={validationField === 'category'} categories={categoryOptions} selected={selectedCategory} onChange={(category) => editDraft({
                     ...draft,
                     category: category.name,
                     categorySuggestion: undefined,
@@ -381,12 +405,12 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
                       }
                     } : draft.metadata
                   })} />}
-              <AccountField label={draft.kind === 'transfer' ? 'Transfer from' : draft.kind === 'credit' ? 'Received in' : 'Paid from'} ariaLabel={draft.kind === 'transfer' ? 'Transfer from account' : draft.kind === 'credit' ? 'Received in account' : 'Paid from account'} accounts={accounts} selectedId={draft.sourceAccountId} onChange={(account) => editDraft({ ...draft, account: account.name, sourceAccountId: account.id })} />
+              <AccountField invalid={validationField === 'source'} label={draft.kind === 'transfer' ? 'Transfer from' : draft.kind === 'credit' ? 'Received in' : 'Paid from'} ariaLabel={draft.kind === 'transfer' ? 'Transfer from account' : draft.kind === 'credit' ? 'Received in account' : 'Paid from account'} accounts={accounts} selectedId={draft.sourceAccountId} onChange={(account) => editDraft({ ...draft, account: account.name, sourceAccountId: account.id })} />
               {cardOnly && contextStatus === 'ready' && <div className="sm:col-span-2">{addingCard
                 ? <NewPurchaseCard connected={connected} onCancel={()=>setAddingCard(false)} onCreated={cardAdded}/>
                 : <button type="button" disabled={saving || !connected} className="min-h-11 text-sm font-semibold underline" onClick={()=>setAddingCard(true)}>Add a credit card</button>}</div>}
-              {draft.kind === 'transfer' && <AccountField label="Transfer to" ariaLabel="Transfer to account" accounts={accounts} selectedId={draft.destinationAccountId} onChange={(account) => editDraft({ ...draft, destinationAccount: account.name, destinationAccountId: account.id })} />}
-              <DateField value={draft.occurredAt} onChange={(value) => editDraft({ ...draft, occurredAt: value })} />
+              {draft.kind === 'transfer' && <AccountField invalid={validationField === 'destination'} label="Transfer to" ariaLabel="Transfer to account" accounts={accounts} selectedId={draft.destinationAccountId} onChange={(account) => editDraft({ ...draft, destinationAccount: account.name, destinationAccountId: account.id })} />}
+              <DateField invalid={validationField === 'date'} value={draft.occurredAt} onChange={(value) => editDraft({ ...draft, occurredAt: value })} />
               {draft.kind === 'transfer' && (!draft.destinationAccountId || sameEntityId(draft.destinationAccountId, draft.sourceAccountId)) && <p className="mb-4 text-xs text-amber-800 sm:col-span-2">Choose a destination account that is different from the source.</p>}
             </div>
 
@@ -406,12 +430,12 @@ export function QuickAddPage({ onConfirm, members, diaryReview, onAccountChanged
 
             <div className="border-t border-line bg-[#fbfcfa] p-5 dark:bg-night-raised">
               <div className="mb-4 flex items-start gap-2 text-xs text-[#6f7b75] tone-muted"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-moss-700" aria-hidden="true" /><p><strong className="text-ink">{diaryReview ? 'Check the amount and payment account.' : 'Nothing has been saved yet.'}</strong> Confirm only after these details look right.{usedFallback && ' Parsed safely on this device while the API is unavailable.'}</p></div>
-              {confirmationBlocker && <p role="status" aria-live="polite" className="mb-3 text-xs text-amber-800">{confirmationBlocker}</p>}
+              {confirmationBlocker && <p id="review-blocker" role="status" aria-live="polite" className="mb-3 text-sm text-amber-800 dark:text-amber-200">{confirmationBlocker}</p>}
               <Button onClick={() => void confirm()} loading={saving} disabled={confirmationDisabled} className="w-full" icon={<Check className="h-4 w-4" aria-hidden="true" />}>Confirm and add transaction</Button>
               {diaryReview && <Button variant="ghost" className="mt-2 w-full" disabled={saving} onClick={async () => { setSaving(true); setError(''); try { await diaryReview.keep(draft) } catch (caught) { setError(userFacingFailure(caught, 'Draft changes could not be kept. Try again.')) } finally { setSaving(false) } }}>Keep draft for later</Button>}
             </div>
           </Card>
-          {draft.confidence === 'review' && <div className="mt-3 flex items-start gap-2 text-xs text-amber-800"><Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><div><p>One or more fields need review. Please check them carefully.</p>{draft.warnings && draft.warnings.length > 0 && <ul className="mt-1 list-disc pl-4">{draft.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}</div></div>}
+          {!!draft.warnings?.length && <div className="mt-3 flex items-start gap-2 text-sm text-amber-800 dark:text-amber-200"><Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><ul>{draft.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div>}
         </section>
       )}
     </div>
@@ -461,7 +485,7 @@ function groundDraft(draft: TransactionDraft, context: CaptureContext | null, fa
   if (!context) return draft
   const cardOnly = isCardPurchase(draft)
   const source = sourceAccount(context,draft)
-    ?? (!cardOnly && fallback && draft.sourceAccountId === undefined ? context.accounts[0] : undefined)
+    ?? (!cardOnly && fallback && draft.sourceAccountId === undefined && context.accounts.length === 1 ? context.accounts[0] : undefined)
   const destination = accountForId(context, draft.destinationAccountId)
   if (draft.kind === 'transfer') {
     return {
@@ -474,7 +498,6 @@ function groundDraft(draft: TransactionDraft, context: CaptureContext | null, fa
     }
   }
   const category = matchingCategory(categoriesForKind(context, draft.kind), draft.category)
-    ?? (fallback && !draft.category ? categoriesForKind(context, draft.kind)[0] : undefined)
   return {
     ...draft,
     account: source?.name ?? (cardOnly ? '' : draft.account),
@@ -531,11 +554,11 @@ function confirmationBlockerFor(
   return ''
 }
 
-function DraftField({ label, value, type = 'text', required = false, maxLength, onChange }: { label: string; value: string; type?: string; required?: boolean; maxLength?: number; onChange: (value: string) => void }) {
+function DraftField({ invalid, label, value, type = 'text', required = false, maxLength, onChange }: { invalid: boolean; label: string; value: string; type?: string; required?: boolean; maxLength?: number; onChange: (value: string) => void }) {
   return (
     <label className="mb-4 block">
       <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#87928c] tone-subtle">{label}</span>
-      <input name={`draft-${label.toLowerCase().replaceAll(' ', '-')}`} autoComplete="off" type={type} required={required} maxLength={maxLength} value={value} onChange={(event) => onChange(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-white px-3 text-sm font-semibold outline-none focus-visible:border-moss-400 focus-visible:ring-4 focus-visible:ring-moss-100" />
+      <input {...fieldError(invalid)} name={`draft-${label.toLowerCase().replaceAll(' ', '-')}`} autoComplete="off" type={type} required={required} maxLength={maxLength} value={value} onChange={(event) => onChange(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-white px-3 text-base font-semibold outline-none focus-visible:border-moss-400 focus-visible:ring-4 focus-visible:ring-moss-100" />
     </label>
   )
 }
@@ -544,11 +567,11 @@ function ReadOnlyField({ label, value }: { label: string; value: string }) {
   return <div className="mb-4"><span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#87928c] tone-subtle">{label}</span><p className="mt-1.5 flex min-h-11 items-center rounded-xl border border-line bg-[#f5f7f2] px-3 text-sm font-semibold">{value}</p></div>
 }
 
-function CategoryField({ categories, selected, onChange }: { categories: CaptureCategory[]; selected?: CaptureCategory; onChange: (category: CaptureCategory) => void }) {
+function CategoryField({ invalid, categories, selected, onChange }: { invalid: boolean; categories: CaptureCategory[]; selected?: CaptureCategory; onChange: (category: CaptureCategory) => void }) {
   return (
     <label className="mb-4 block">
       <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#87928c] tone-subtle">Category</span>
-      <select name="draft-category" aria-label="Category" autoComplete="off" value={selected?.name ?? ''} onChange={(event) => { const category = categories.find((item) => item.name === event.target.value); if (category) onChange(category) }} className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-white px-3 text-sm font-semibold outline-none focus-visible:border-moss-400 focus-visible:ring-4 focus-visible:ring-moss-100">
+      <select {...fieldError(invalid)} name="draft-category" aria-label="Category" autoComplete="off" value={selected?.name ?? ''} onChange={(event) => { const category = categories.find((item) => item.name === event.target.value); if (category) onChange(category) }} className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-white px-3 text-base font-semibold outline-none focus-visible:border-moss-400 focus-visible:ring-4 focus-visible:ring-moss-100">
         {!selected && <option value="" disabled>Select a category</option>}
         {categories.map((category) => <option key={String(category.id)} value={category.name}>{category.name}</option>)}
       </select>
@@ -556,12 +579,12 @@ function CategoryField({ categories, selected, onChange }: { categories: Capture
   )
 }
 
-function AccountField({ label, ariaLabel, accounts, selectedId, onChange }: { label: string; ariaLabel: string; accounts: LedgerAccount[]; selectedId?: LedgerAccount['id']; onChange: (account: LedgerAccount) => void }) {
+function AccountField({ invalid, label, ariaLabel, accounts, selectedId, onChange }: { invalid: boolean; label: string; ariaLabel: string; accounts: LedgerAccount[]; selectedId?: LedgerAccount['id']; onChange: (account: LedgerAccount) => void }) {
   const selectedIndex = accounts.findIndex((account) => sameEntityId(account.id, selectedId))
   return (
     <label className="mb-4 block">
       <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#87928c] tone-subtle">{label}</span>
-      <select name={ariaLabel.toLowerCase().replaceAll(' ', '-')} aria-label={ariaLabel} autoComplete="off" value={selectedIndex >= 0 ? String(selectedIndex) : ''} onChange={(event) => { const account = accounts[Number(event.target.value)]; if (account) onChange(account) }} className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-white px-3 text-sm font-semibold outline-none focus-visible:border-moss-400 focus-visible:ring-4 focus-visible:ring-moss-100">
+      <select {...fieldError(invalid)} name={ariaLabel.toLowerCase().replaceAll(' ', '-')} aria-label={ariaLabel} autoComplete="off" value={selectedIndex >= 0 ? String(selectedIndex) : ''} onChange={(event) => { const account = accounts[Number(event.target.value)]; if (account) onChange(account) }} className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-white px-3 text-base font-semibold outline-none focus-visible:border-moss-400 focus-visible:ring-4 focus-visible:ring-moss-100">
         {selectedIndex < 0 && <option value="" disabled>Select an account</option>}
         {accounts.map((account, index) => <option key={`${account.id ?? 'demo'}-${account.name}-${index}`} value={String(index)}>{account.name}</option>)}
       </select>
@@ -569,12 +592,12 @@ function AccountField({ label, ariaLabel, accounts, selectedId, onChange }: { la
   )
 }
 
-function DateField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+function DateField({ invalid, value, onChange }: { invalid: boolean; value: string; onChange: (value: string) => void }) {
   const today = localDateOffset(0)
   const yesterday = localDateOffset(-1)
   return (
     <div className="mb-4">
-      <label className="block"><span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#87928c] tone-subtle">Date</span><input name="transaction-date" aria-label="Transaction date" autoComplete="off" type="date" required value={value} onChange={(event) => onChange(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-white px-3 text-sm font-semibold outline-none focus-visible:border-moss-400 focus-visible:ring-4 focus-visible:ring-moss-100" /></label>
+      <label className="block"><span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#87928c] tone-subtle">Date</span><input {...fieldError(invalid)} name="transaction-date" aria-label="Transaction date" autoComplete="off" type="date" required value={value} onChange={(event) => onChange(event.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-white px-3 text-base font-semibold outline-none focus-visible:border-moss-400 focus-visible:ring-4 focus-visible:ring-moss-100" /></label>
       <div className="mt-2 grid grid-cols-2 gap-2"><button type="button" onClick={() => onChange(today)} aria-pressed={value === today} className={`min-h-11 rounded-xl border px-3 text-xs font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-moss-400 ${value === today ? 'border-moss-700 bg-moss-100 text-moss-900' : 'border-line bg-white text-[#68756e] tone-muted hover:bg-moss-50'}`}>Today</button><button type="button" onClick={() => onChange(yesterday)} aria-pressed={value === yesterday} className={`min-h-11 rounded-xl border px-3 text-xs font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-moss-400 ${value === yesterday ? 'border-moss-700 bg-moss-100 text-moss-900' : 'border-line bg-white text-[#68756e] tone-muted hover:bg-moss-50'}`}>Yesterday</button></div>
     </div>
   )

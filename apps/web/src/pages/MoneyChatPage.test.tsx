@@ -1,8 +1,9 @@
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RouterProvider } from '../lib/router'
+import { ConnectionContext } from '../lib/network'
 import * as api from '../lib/api'
 import * as service from '../lib/moneyChat'
 import { MoneyChatPage } from './MoneyChatPage'
@@ -119,7 +120,8 @@ describe('Private Money Chat', () => {
     await screen.findByText('Your next purchase starts here.')
     expect(screen.getByLabelText(/^Payment/)).toHaveValue('What changed this month?')
     expect(add).not.toHaveBeenCalled(); expect(model).not.toHaveBeenCalled()
-    const footer=within(screen.getByRole('contentinfo'))
+    await userEvent.click(screen.getByLabelText('Chat options'))
+    const footer=within(document.querySelector('.money-foot')!)
     for (const [name, path] of [['All transactions','/transactions'],['Shared balances','/shared'],['Add a transaction','/add'],['Accounts & settings','/settings']]) {
       expect(footer.getByRole('link',{name})).toHaveAttribute('href',path)
     }
@@ -143,6 +145,71 @@ describe('Private Money Chat', () => {
     await user.click(screen.getByRole('button',{name:'Send message'}))
     expect(add.mock.calls[0]).toEqual(add.mock.calls[1])
     expect(await screen.findByRole('button',{name:'Add transaction details'})).toBeVisible()
+  })
+  it('starts a dashboard handoff in the pending queue and restores the editing turn without saving',async()=>{
+    window.history.replaceState({pendingOnly:true},'','/money')
+    vi.mocked(service.listDiary).mockResolvedValue({items:[pending,{...confirmed,id:'second',text:'Already in ledger'}],has_more:false})
+    const confirm=vi.spyOn(service,'confirmDiary'),user=userEvent.setup()
+    show();const queue=await screen.findByRole('region',{name:'Unsaved drafts'})
+    await within(queue).findByText(pending.text);expect(within(queue).queryByText('Already in ledger')).toBeNull()
+    await user.click(within(queue).getByRole('button',{name:'Add transaction details'}))
+    expect(await screen.findByRole('heading',{name:'Review transaction'})).toHaveFocus()
+    await user.click(screen.getByRole('button',{name:'Back'}))
+    expect(await screen.findByRole('article')).toHaveFocus()
+    await user.click(screen.getByRole('button',{name:'All messages'}))
+    expect(await screen.findByText('Already in ledger')).toBeVisible();expect(confirm).not.toHaveBeenCalled()
+  })
+  it('stops an in-flight answer and retries the same saved question without creating a second message',async()=>{
+    const user=userEvent.setup(), question={...pending,text:'What did I spend?'}
+    vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,default_on:true,provider:'Cloudflare Workers AI',model:'hosted'})
+    const add=vi.spyOn(service,'addDiary').mockResolvedValue(question),confirm=vi.spyOn(service,'confirmDiary')
+    const run=vi.spyOn(service,'runMoneyAgent').mockImplementationOnce((_id,_text,_scope,signal)=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('aborted')))))
+      .mockResolvedValueOnce({kind:'answer',title:'December spending',text:'One matching purchase.',rows:[]})
+    vi.spyOn(service,'patchDiary').mockImplementation(async(r,status,draft,reply)=>({...r,status,draft,reply,version:2}))
+    show();await screen.findByText('Your next purchase starts here.')
+    await user.type(screen.getByLabelText(/^Payment/),question.text+'{enter}')
+    await user.click(await screen.findByRole('button',{name:'Stop'}))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Your message is still here')
+    await user.click(screen.getByRole('button',{name:'Retry assistant'}))
+    expect(await screen.findByText('One matching purchase.')).toBeVisible()
+    expect(run.mock.calls.map(c=>c[0])).toEqual([question.id,question.id]);expect(add).toHaveBeenCalledTimes(1);expect(confirm).not.toHaveBeenCalled()
+  })
+  it('times out a stalled response after 45 seconds, keeps the original message and exits the progress state',async()=>{
+    const question={...pending,text:'Show my spending'}
+    vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,default_on:true,provider:'Cloudflare Workers AI',model:'hosted'})
+    const add=vi.spyOn(service,'addDiary').mockResolvedValue(question),confirm=vi.spyOn(service,'confirmDiary')
+    vi.spyOn(service,'runMoneyAgent').mockImplementation((_id,_text,_scope,signal)=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('timeout')))))
+    show();await screen.findByText('Your next purchase starts here.')
+    const editor=screen.getByLabelText(/^Payment/);fireEvent.change(editor,{target:{value:question.text}})
+    vi.useFakeTimers()
+    try {
+      await act(async()=>{fireEvent.submit(editor.closest('form')!)})
+      expect(screen.getByRole('button',{name:'Stop'})).toBeVisible()
+      await act(async()=>{await vi.advanceTimersByTimeAsync(45_001)})
+      expect(screen.queryByRole('button',{name:'Stop'})).toBeNull()
+      expect(screen.getByRole('alert')).toHaveTextContent('The assistant took too long')
+      expect(screen.getByText(question.text)).toBeVisible();expect(screen.getByRole('button',{name:'Retry assistant'})).toBeEnabled()
+      expect(add).toHaveBeenCalledTimes(1);expect(confirm).not.toHaveBeenCalled()
+    } finally {vi.useRealTimers()}
+  })
+  it('survives a disconnect during delivery and during interpretation, preserving text and deduplicating both retries',async()=>{
+    const question={...pending,text:'What did I spend?'}, user=userEvent.setup()
+    vi.mocked(service.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,default_on:true,provider:'Cloudflare Workers AI',model:'hosted'})
+    const add=vi.spyOn(service,'addDiary').mockRejectedValueOnce(new Error('connection interrupted')).mockResolvedValueOnce(question)
+    const run=vi.spyOn(service,'runMoneyAgent').mockImplementationOnce((_id,_text,_scope,signal)=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('disconnected')))))
+      .mockResolvedValueOnce({kind:'answer',title:'Spending report',text:'Your recorded total.',rows:[]})
+    vi.spyOn(service,'patchDiary').mockImplementation(async(r,status,draft,reply)=>({...r,status,draft,reply,version:2}))
+    const confirm=vi.spyOn(service,'confirmDiary'),renderConnection=(online:boolean)=><ConnectionContext.Provider value={online?'online':'unreachable'}><RouterProvider><MoneyChatPage ownerId="sample-owner" context={context} members={[]} onConfirmed={vi.fn()} onAccountChanged={vi.fn()}/></RouterProvider></ConnectionContext.Provider>
+    const ui=render(renderConnection(true));await screen.findByText('Your next purchase starts here.')
+    const editor=screen.getByLabelText(/^Payment/);await user.type(editor,question.text+'{enter}')
+    await screen.findByText(/retry the same message/i);ui.rerender(renderConnection(false))
+    expect(editor).toHaveValue(question.text);expect(screen.getByRole('button',{name:'Send message'})).toBeDisabled()
+    ui.rerender(renderConnection(true));await user.click(screen.getByRole('button',{name:'Send message'}));await screen.findByRole('button',{name:'Stop'})
+    ui.rerender(renderConnection(false));expect(await screen.findByText(/connection interrupted/i)).toBeVisible()
+    expect(screen.getByRole('button',{name:'Retry assistant'})).toBeDisabled()
+    ui.rerender(renderConnection(true));await user.click(screen.getByRole('button',{name:'Retry assistant'}))
+    expect(await screen.findByText('Your recorded total.')).toBeVisible();expect(add.mock.calls[0]).toEqual(add.mock.calls[1])
+    expect(run.mock.calls.map(c=>c[0])).toEqual([question.id,question.id]);expect(confirm).not.toHaveBeenCalled()
   })
   it('lets an opted-in assistant suggest fields, without substituting an unknown account or posting to the ledger',async()=>{
     const user=userEvent.setup(), meal={...pending,text:'275 for office lunch at market'}
@@ -177,7 +244,7 @@ describe('Private Money Chat', () => {
     await user.selectOptions(screen.getByLabelText('Paid from account'),'0')
     expect(confirm).not.toHaveBeenCalled();expect(model).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button',{name:'Confirm and add transaction'}))
-    expect(await screen.findByRole('button',{name:/receipt/i})).toBeVisible()
+    expect(await screen.findByRole('button',{name:'View transaction'})).toBeVisible()
     expect(confirm).toHaveBeenCalledTimes(1);expect(check).toHaveBeenCalledWith('msg-a'); expect(onConfirmed).toHaveBeenCalledTimes(1)
   })
   it('opens an older saved draft in chat without asking the model again; a double tap saves a single receipt',async()=>{
@@ -203,7 +270,7 @@ describe('Private Money Chat', () => {
     expect(onConfirmed).not.toHaveBeenCalled()
     await act(async()=>{finish({...row,status:'confirmed',reply:null,draft:api.toApiDraft(confirm.mock.calls[0][1]),receipt_id:'receipt-meal',version:2})})
     expect(await turn.findByText('Expense saved')).toBeVisible()
-    expect(turn.getByRole('button',{name:/receipt/i})).toBeVisible(); expect(onConfirmed).toHaveBeenCalledTimes(1)
+    expect(turn.getByRole('button',{name:'View transaction'})).toBeVisible(); expect(onConfirmed).toHaveBeenCalledTimes(1)
   })
   it('asks which account paid when there is a choice; a retry keeps that choice and does not invent a receipt',async()=>{
     const user=userEvent.setup(), row=expenseNote()
@@ -221,7 +288,7 @@ describe('Private Money Chat', () => {
     const save=()=>screen.getByRole('button',{name:/^save/i})
     await user.click(save())
     expect(await screen.findByRole('alert')).toBeVisible()
-    expect(screen.queryByRole('button',{name:/receipt/i})).toBeNull()
+    expect(screen.queryByRole('button',{name:'View transaction'})).toBeNull()
     expect((chooser as HTMLSelectElement).selectedOptions[0]?.textContent).toBe('Lunch card')
     await user.click(save())
     expect(await within(screen.getByRole('article')).findByText('Expense saved')).toBeVisible()
@@ -268,7 +335,7 @@ describe('Private Money Chat', () => {
     expect(screen.getByText(row.text)).toBeVisible()
     expect(screen.getByText('Skipped',{exact:true})).toBeVisible()
     expect(screen.queryByText(/note kept|no transaction was added/i)).toBeNull()
-    expect(screen.queryByRole('button',{name:/save from|receipt/i})).toBeNull()
+    expect(screen.queryByRole('button',{name:/save from|view transaction/i})).toBeNull()
     expect(confirm).not.toHaveBeenCalled()
   })
   it('shows the saved amount, purchase and payment account on return; hides skipped messages',async()=>{
@@ -278,7 +345,7 @@ describe('Private Money Chat', () => {
     const confirm=vi.spyOn(service,'confirmDiary')
     show()
     expect(await screen.findByText('₹45 for Bus ticket · Everyday bank')).toBeVisible()
-    expect(screen.getByRole('button',{name:'View receipt'})).toBeVisible()
+    expect(screen.getByRole('button',{name:'View transaction'})).toBeVisible()
     expect(screen.queryByText(skipped.text)).toBeNull()
     expect(screen.queryByText(skipped.reply)).toBeNull()
     expect(confirm).not.toHaveBeenCalled()
@@ -331,6 +398,7 @@ describe('Private Money Chat', () => {
   it('requests the archive from the service without deleting or changing the ledger',async()=>{
     const user=userEvent.setup(), mutate=vi.spyOn(service,'patchDiary'),confirm=vi.spyOn(service,'confirmDiary')
     show();await screen.findByText('Your next purchase starts here.')
+    await user.click(screen.getByLabelText('Chat options'))
     await user.click(screen.getByRole('button',{name:'Archive'}));await screen.findByText('No matching messages')
     await user.type(screen.getByLabelText('Search archive'),'Market{enter}')
     await waitFor(()=>expect(service.listDiary).toHaveBeenCalledWith('archive','Market'))
@@ -490,8 +558,9 @@ describe('Private Money Chat', () => {
     show();await user.click(await screen.findByLabelText('Chat options'))
     expect(screen.queryByRole('button',{name:'Attach screenshot'})).toBeNull();await user.click(screen.getByRole('checkbox'))
     await user.click(screen.getByRole('button',{name:'Attach screenshot'}));expect(screen.getByLabelText('Choose screenshot')).toBeInTheDocument()
+    await user.click(screen.getByLabelText('Chat options'))
     await user.click(screen.getByRole('button',{name:'Archive'}));expect(screen.queryByRole('button',{name:'Attach screenshot'})).toBeNull()
-    await user.click(screen.getByRole('button',{name:'Recent chat'}));expect(screen.getByRole('button',{name:'Attach screenshot'})).toBeVisible()
+    await user.click(screen.getByRole('button',{name:'Back to recent messages'}));expect(screen.getByRole('button',{name:'Attach screenshot'})).toBeVisible()
     await user.click(screen.getByLabelText('Chat options'));await user.click(screen.getByRole('checkbox'))
     expect(screen.queryByRole('button',{name:'Attach screenshot'})).toBeNull()
   })
