@@ -2,6 +2,8 @@
 
 Updated: 2 December 2026 (mobile audit and refund reports)
 
+**Session recovery and history:** The full-page “Retry connection” was reproduced with a browser-local disruption to the signed-in setup read. An open page now rechecks temporary failures with backoff and wakes on reconnect/return; access denials do not retry automatically. Only the data needed on the current route blocks startup. Chat/archive show India send times; Activity details distinguish transaction day and ledger creation time when supplied. The web client can verify email codes; hosted email delivery requires the separate [template rollout and inbox check](DEPLOYMENT.md#email-codes-without-breaking-existing-sign-in-links). [Acceptance notes](artifacts/qa/2026-12-02-opening-artha.md).
+
 **Phone dashboard and capture:** Monthly totals and the spending breakdown come before all-date account balances. Individual balances expand on demand on mobile. The installed app uses the Artha “A”, opens Money Chat, and allows rotation. Message delivery includes session lookup in its time limit, keeps the original message for retry, and won't let an old history response hide a just-sent message. This covers reproducible client failures, not a retrospective diagnosis of a specific phone. [Checks and limits](artifacts/qa/2026-12-02-phone-dashboard-capture.md).
 
 **Mobile/refunds:** [#78](https://github.com/snayan06/artha/pull/78) merged and deployed. Verified username sign-in, a spending → food follow-up, posted-refund lookup, and refusal to guess a pending refund date against production. A Chrome phone-sized and laptop session opened the real dashboard report without writing anything. [Acceptance register and remaining gates](artifacts/qa/2026-12-02-mobile-release.md).

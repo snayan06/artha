@@ -25,6 +25,7 @@ button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation
 /* One set of destinations, a bottom bar on phones and part of the header on desktop.
    Keep this height shared with the chat composer so the controls cannot overlap. */
 .private-workspace { --workspace-nav-height: calc(3.5rem + env(safe-area-inset-bottom, 0px)); }
+html:not(.dark) .private-workspace,html:not(.dark) .private-workspace > header,html:not(.dark) .private-workspace .money-composer-area {background-color:#fafbf9;}
 .private-workspace > main { padding-bottom: calc(var(--workspace-nav-height) + 1.5rem); }
 /* One secondary-text colour per theme. Small field labels and inactive filter
    names need the same contrast as body text even though they are visually quieter. */

@@ -328,6 +328,7 @@ function mapTransaction(raw: JsonObject, accountNames: Map<string, string> = new
     destinationAccountId: entityId(raw.destination_account_id),
     movementDirection,
     occurredAt: stringValue(raw.occurred_at ?? raw.occurredAt, new Date().toISOString()).slice(0, 10),
+    recordedAt: typeof raw.created_at === 'string' ? raw.created_at : undefined,
     note: typeof (raw.notes ?? raw.note) === 'string' ? String(raw.notes ?? raw.note) : undefined,
     memberSplits,
     status: 'confirmed'

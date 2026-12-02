@@ -1,5 +1,5 @@
 .money-workspace {
-  --money-paper: #fffefa; --money-line: #dbe0d8; --money-soft: #e5eee6; --money-ink: #232d29; --money-muted: #53635b; --money-green: #235641; --money-spend: #916044;
+  --money-paper: #fff; --money-line: #dce5df; --money-soft: #eaf3ed; --money-ink: #232d29; --money-muted: #53635b; --money-green: #235641; --money-spend: #916044;
   color: var(--money-ink); max-width: 55rem; margin: 0 auto; font-size: 1rem; overflow-wrap: anywhere;
 }
 .dark .money-workspace {
@@ -27,6 +27,9 @@
 .money-user { justify-self:end; max-width:min(90%,39rem); text-align:right; }
 .money-user small,.money-report small,.money-source small {display:block; color:var(--money-muted);font-size:.8rem;}
 .money-user p { background:var(--money-soft); border-radius:1rem 1rem .25rem 1rem; padding:.65rem .95rem; text-align:left;white-space:pre-wrap;}
+.money-user .money-sent {display:block;margin:.15rem .2rem 0;color:var(--money-muted);font-size:.78rem;line-height:1.35;font-variant-numeric:tabular-nums;}
+.money-workspace .money-day {display:flex;align-items:center;gap:.65rem;color:var(--money-muted);font-size:.8rem;font-weight:600;}
+.money-day::after {content:'';height:1px;background:var(--money-line);flex:1;}
 .money-reply {width:min(100%,38rem);padding:.75rem 1rem;border-left:2px solid var(--money-line);}
 .money-reply p {margin:.2rem 0; font-size:.95rem;white-space:pre-wrap;}
 .money-state,.money-total {display:inline-flex; gap:.35rem;align-items:center;color:var(--money-green);margin-right:.75rem;}

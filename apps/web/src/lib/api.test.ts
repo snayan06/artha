@@ -247,7 +247,7 @@ describe('FastAPI adapter', () => {
         id: 'older-evidence', kind: 'expense', amount_paise: 184000,
         personal_share_paise: 184000, description: 'Older Zomato order',
         category: 'Food & Dining', source_account_id: 'account-1',
-        occurred_at: '2025-01-01T12:00:00Z', splits: []
+        occurred_at: '2025-01-01T12:00:00Z', created_at: '2025-01-04T07:18:22Z', splits: []
       })
       throw new Error(`Unexpected request: ${url}`)
     })
@@ -257,6 +257,8 @@ describe('FastAPI adapter', () => {
     await expect(getTransactionById('older-evidence')).resolves.toMatchObject({
       id: 'older-evidence',
       merchant: 'Older Zomato order',
+      occurredAt: '2025-01-01',
+      recordedAt: '2025-01-04T07:18:22Z',
       account: 'ICICI Bank'
     })
     expect(fetchMock).toHaveBeenCalledTimes(3)
