@@ -24,7 +24,8 @@ type Props = { ownerId?: string; dashboard?: boolean; initialQuestion?: string; 
 const dayFormat = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
 const stamp = (value: string) => dayFormat.format(new Date(value))
 const initialScope = () => ({ month: indiaDate().slice(0, 7) })
-const merged = (rows: DiaryRow[], next: DiaryRow) => [next, ...rows.filter(r => r.id !== next.id)].sort((a,b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
+const merged = (rows: DiaryRow[], next: DiaryRow) => rows.some(r=>r.id===next.id && r.version>next.version) ? rows :
+  [next, ...rows.filter(r => r.id !== next.id)].sort((a,b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
 const emptyDraft = (row: DiaryRow): TransactionDraft => ({ kind: 'debit', sourceText: row.text, amountPaise: 0, occurredAt: indiaDate(), account: '', category: '', merchant: '', note: '', confidence: 'review', memberSplits: [] })
 
 // Restore only the editor fields that we produced; saved JSON is data, never UI/code.
@@ -86,6 +87,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   const visibleRows = pendingOnly && view==='recent' ? rows.filter(r=>r.status==='pending') : view === 'archive' || showSkipped ? rows : rows.filter(r => r.status !== 'cancelled')
   const timeline=[...visibleRows].reverse()
   const [text, setText] = useState(initialQuestion), [posting, setPosting] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
+  const [deliveryFailed, setDeliveryFailed] = useState(false)
   const [scope, setScope] = useState<Scope>(initialScope), [inlineAnswer, setInlineAnswer] = useState<AnswerCard | null>(null)
   const [clarification, setClarification] = useState(''), input = useRef<HTMLTextAreaElement>(null), inlineQuestion = useRef('')
   const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null)
@@ -110,6 +112,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   const activeView = useRef(view), activeQuery = useRef(query), scopeRef = useRef(scope)
   const viewport = useChatViewport(!editing && !dashboard && view === 'recent', visibleRows.length ? visibleRows[0].id+':'+visibleRows[0].version : '',loading,pendingOnly?'pending':view)
   const lastLoad = useRef('')
+  const updatesDuringLoad = useRef<Map<string,DiaryRow> | null>(null)
   useEffect(() => { activeView.current = view; activeQuery.current = query; scopeRef.current = scope }, [view, query, scope])
   useEffect(() => {
     live.current = true
@@ -128,13 +131,18 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     setLoading(true)
     const dataset=JSON.stringify([view,query])
     if (lastLoad.current!==dataset) {setRows([]); setMore(false); lastLoad.current=dataset}
-    void listDiary(view, query).then(p => { if (gen.current === key) { setRows(p.items); setMore(p.has_more) } })
+    // A history response may have been read before a just-sent message or draft update.
+    const updates = new Map<string,DiaryRow>()
+    updatesDuringLoad.current = view==='recent' && !query ? updates : null
+    void listDiary(view, query).then(p => { if (gen.current === key) { setRows([...updates.values()].reduce(merged,p.items)); setMore(p.has_more) } })
       .catch(() => { if (gen.current === key) setError('Your chat couldn’t load. Refresh to try again.') })
-      .finally(() => { if (gen.current === key) setLoading(false) })
-    return () => { gen.current = key + 1 }
+      .finally(() => { if (gen.current === key) {updatesDuringLoad.current=null;setLoading(false)} })
+    return () => { gen.current = key + 1; updatesDuringLoad.current=null }
   }, [view, query, epoch])
   function update(row: DiaryRow) {
     if (!live.current) return
+    const during=updatesDuringLoad.current
+    if (during && (during.get(row.id)?.version ?? -1)<=row.version) during.set(row.id,row)
     setRows(current => current.some(r => r.id === row.id) || (activeView.current === 'recent' && !activeQuery.current)
       ? merged(current, row) : current)
   }
@@ -189,7 +197,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     const cleaned = text.trim()
     if (!cleaned || postingLock.current || !connected) return
     if (!sendAttempt.current || sendAttempt.current.text !== cleaned) sendAttempt.current = { id: crypto.randomUUID(), text: cleaned }
-    postingLock.current = true; setPosting(true); setError(''); setNotice('')
+    postingLock.current = true; setPosting(true); setDeliveryFailed(false); setError(''); setNotice('')
     const id = sendAttempt.current.id
     try {
       const row = await addDiary(id, cleaned)
@@ -198,7 +206,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
       setNotice('Message sent.'); setInlineAnswer(null)
       if (consent && provider && row.status === 'pending') void run(row, dashboard ? scope : initialScope(), dashboard)
     } catch {
-      if (live.current) setError('Couldn’t verify delivery. Retry the same message; it won’t be added twice.')
+      if (live.current) setDeliveryFailed(true)
     } finally { postingLock.current = false; if (live.current) setPosting(false) }
   }
   async function perform(action: () => Promise<DiaryRow>, original: DiaryRow, confirmed = false) {
@@ -243,6 +251,9 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   const limitedChatText=!provider || !consent ? (!agentStatus ? statusFailed ? 'Assistant status unknown. Built-in reports still work.' : 'Checking assistant availability…' : 'Free-form questions are off. Use a built-in report or enter a payment manually.') : null
   const composer = (attachment?: AttachmentControls) => <>{clarification && <p className="money-muted">Add the missing detail, then send: {clarification}</p>}
     {limitedChatText && <small className="money-muted" id="chat-assistant-limit">{limitedChatText}</small>}
+    {posting && <p className="money-muted" role="status">Sending message…</p>}
+    {deliveryFailed && <p className="money-warning" role="alert">Couldn’t verify delivery. Retry the same message; it won’t be added twice.
+      {' '}<button type="button" disabled={!connected || !!attachment?.busy || !!attachment?.send || sendAttempt.current?.text !== text.trim()} onClick={()=>void send()}>Retry send</button></p>}
     <form className="money-compose" onSubmit={e => { e.preventDefault(); if (!connected || posting || attachment?.busy) return; if(attachment?.send) attachment.send(); else void send() }}>
     {attachment?.picker}
     <label className="sr-only" htmlFor="money-input">{dashboard ? 'Ask about this view' : provider && consent ? 'Payment or question' : 'Payment details'}</label>
@@ -260,7 +271,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     <header className="money-heading"><div className="money-heading-row"><h1>{dashboard ? 'Dashboard' : view === 'archive' ? 'Chat archive' : 'Money chat'}</h1>
       {!dashboard && view==='recent' && (!!pendingCount || pendingOnly) && <button className="money-tools-link" aria-pressed={pendingOnly} onClick={()=>setPendingOnly(v=>!v)}>{pendingOnly?'All messages':`Drafts (${pendingCount}${more?'+':''})`}</button>}
       {optIn}</div>
-      <p>{dashboard ? 'Your confirmed entries, at a glance.' : view === 'archive' ? 'Older conversations stay here. Nothing is deleted after 30 days.' : 'Log a payment or ask about your money.'}</p></header>
+      {!dashboard && <p>{view === 'archive' ? 'Older conversations stay here. Nothing is deleted after 30 days.' : 'Log a payment or ask about your money.'}</p>}</header>
     {!dashboard && view==='recent' && viewport.pageFlow && <button type="button" className="money-tools-link" onClick={viewport.jump}>Jump to message box ↓</button>}
     {error && <p role="alert" className="money-warning">{error} <button onClick={()=>{setError('');reload()}}>Refresh chat</button></p>}
     <p role="status" aria-atomic="true" className="sr-only">{notice}</p>

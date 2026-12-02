@@ -578,6 +578,39 @@ describe('FastAPI adapter', () => {
     expect(request.headers).toEqual(expect.objectContaining({ Authorization: 'Bearer current-access-token' }))
   })
 
+  it('bounds sign-in lookup before chat delivery; a late token cannot send a timed-out note', async () => {
+    vi.stubEnv('VITE_API_URL', 'https://api.artha.test')
+    const { configureApiAccessTokenProvider, request } = await import('./api')
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    let finish!: (token: string) => void
+    configureApiAccessTokenProvider(() => new Promise(resolve => {finish = resolve}))
+    vi.useFakeTimers()
+    try {
+      let result: unknown
+      const attempt = request('/api/v1/money-chat/messages', {method:'POST'}).catch(error => {result = error})
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(result).toMatchObject({status:408})
+      finish('late-token')
+      await attempt
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {vi.useRealTimers()}
+  })
+
+  it('stops an assistant turn even while waiting for its session token', async () => {
+    vi.stubEnv('VITE_API_URL', 'https://api.artha.test')
+    const { configureApiAccessTokenProvider, openMoneyStream } = await import('./api')
+    const fetch = vi.fn(), abort = new AbortController()
+    vi.stubGlobal('fetch', fetch)
+    let finish!: (token: string) => void
+    configureApiAccessTokenProvider(() => new Promise(resolve => {finish = resolve}))
+    const attempt = openMoneyStream({turn_id:'sample'}, abort.signal)
+    abort.abort()
+    finish('late-token')
+    await expect(attempt).rejects.toMatchObject({name:'AbortError'})
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('hydrates the returning user profile from the server', async () => {
     vi.stubEnv('VITE_API_URL', 'https://api.artha.test')
     vi.stubEnv('VITE_DEMO_MODE', 'false')

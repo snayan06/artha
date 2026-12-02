@@ -150,9 +150,30 @@ describe('Private Money Chat', () => {
     show();await screen.findByText('Your next purchase starts here.')
     await user.type(screen.getByLabelText(/^Payment/),'275 at the market{enter}')
     expect(await screen.findByRole('alert')).toHaveTextContent('Retry the same message')
-    await user.click(screen.getByRole('button',{name:'Send message'}))
+    await user.click(screen.getByRole('button',{name:'Retry send'}))
     expect(add.mock.calls[0]).toEqual(add.mock.calls[1])
     expect(await screen.findByRole('button',{name:'Add transaction details'})).toBeVisible()
+  })
+  it('shows delivery immediately, ignores double submit, and preserves the new note when an older history load finishes', async()=>{
+    const note = {...pending,text:'32 sample juice'}
+    let finishSend!: (row:service.DiaryRow)=>void, finishHistory!: (page:{items:service.DiaryRow[];has_more:boolean})=>void
+    vi.mocked(service.listDiary).mockImplementation(()=>new Promise(resolve=>{finishHistory=resolve}))
+    const add=vi.spyOn(service,'addDiary').mockImplementation(()=>new Promise(resolve=>{finishSend=resolve}))
+    const confirm=vi.spyOn(service,'confirmDiary')
+    show()
+    const editor=screen.getByRole('textbox',{name:/^Payment/}), form=editor.closest('form')!
+    fireEvent.change(editor,{target:{value:note.text}})
+    fireEvent.submit(form);fireEvent.submit(form)
+    expect(screen.getByText('Sending message…')).toBeVisible()
+    expect(add).toHaveBeenCalledTimes(1);expect(editor).toHaveValue(note.text)
+    await act(async()=>{finishSend(note)})
+    expect(screen.queryByText('Sending message…')).toBeNull()
+    expect(screen.getByText(note.text)).toBeVisible()
+    // The old snapshot was requested before the send and does not contain this row.
+    await act(async()=>{finishHistory({items:[],has_more:false})})
+    expect(screen.getAllByText(note.text)).toHaveLength(1)
+    expect(screen.getByRole('button',{name:'Add transaction details'})).toBeVisible()
+    expect(confirm).not.toHaveBeenCalled()
   })
   it('uses document scrolling and keeps a shortcut to the message box with enlarged phone text',async()=>{
     const width=Object.getOwnPropertyDescriptor(window,'innerWidth')!,original=document.documentElement.style.fontSize

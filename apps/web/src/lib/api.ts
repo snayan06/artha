@@ -79,14 +79,33 @@ export class CaptureDraftUnavailableError extends Error {
   }
 }
 
+// getSession can wait on another tab or a token refresh. Include that wait in
+// the caller's deadline; a late session must never dispatch an abandoned write.
+async function currentAccessToken(signal: AbortSignal, lookup = accessTokenProvider): Promise<string | null> {
+  const stopped = () => new DOMException('Session lookup stopped.', 'AbortError')
+  if (signal.aborted) throw stopped()
+  let cancel!: () => void
+  const aborted = new Promise<never>((_, reject) => {
+    cancel = () => reject(stopped())
+    signal.addEventListener('abort', cancel, {once:true})
+  })
+  try {
+    return await Promise.race([lookup(), aborted])
+  } finally {
+    signal.removeEventListener('abort', cancel)
+  }
+}
+
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!API_URL) throw new Error('Demo mode')
-  const accessToken = await accessTokenProvider()
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(init?.headers as Record<string, string> | undefined) }
-  if (accessToken) headers.Authorization = `Bearer ${accessToken}`
   const method = (init?.method ?? 'GET').toUpperCase()
   const canRetry = method === 'GET' || method === 'HEAD' || Boolean(headers['Idempotency-Key']) || RETRYABLE_POST_PATHS.has(path)
   const attempts = canRetry ? 2 : 1
+  // A retry belongs to the same signed-in owner as its first attempt.
+  const ownerTokenProvider = accessTokenProvider
+  let tokenPromise: Promise<string | null> | undefined
+  const sameToken = () => tokenPromise ??= ownerTokenProvider()
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const controller = new AbortController()
@@ -95,9 +114,10 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     else init?.signal?.addEventListener('abort', cancel, { once:true })
     const timer = window.setTimeout(cancel, path === '/api/v1/money-chat/agent/image-preview' ? 45_000 : TIMEOUT_MS)
     try {
+      const accessToken = await currentAccessToken(controller.signal, sameToken)
       const response = await fetch(`${API_URL}${path}`, {
         ...init,
-        headers,
+        headers: accessToken ? {...headers, Authorization: `Bearer ${accessToken}`} : headers,
         signal: controller.signal
       })
       if (!response.ok) {
@@ -117,7 +137,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
       return await response.json() as T
     } catch (error) {
       if (init?.signal?.aborted) throw error
-      const timedOut = error instanceof Error && error.name === 'AbortError'
+      const timedOut = controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')
       const networkFailure = error instanceof TypeError
       if (attempt + 1 < attempts && (timedOut || networkFailure)) {
         await new Promise((resolve) => window.setTimeout(resolve, RETRY_DELAY_MS))
@@ -576,7 +596,7 @@ export function toApiDraft(draft: TransactionDraft): JsonObject {
 /** Streaming uses the same authenticated origin as JSON, never a model endpoint from the browser. */
 export async function openMoneyStream(body: object, signal: AbortSignal): Promise<Response> {
   if (!API_URL) throw new Error('No connected API')
-  const token = await accessTokenProvider()
+  const token = await currentAccessToken(signal)
   if (!token) throw new ApiError(401, 'Sign in again to continue.')
   const response = await fetch(API_URL + '/api/v1/money-chat/agent/stream', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', Authorization: 'Bearer ' + token },
