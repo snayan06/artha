@@ -39,11 +39,16 @@ export default defineConfig({
         theme_color: '#173f35',
         background_color: '#f5f7f2',
         display: 'standalone',
-        start_url: '/',
-        orientation: 'portrait-primary',
+        id: '/',
+        start_url: '/money',
+        scope: '/',
+        orientation: 'any',
         icons: [
-          { src: '/pwa-192x192.svg', sizes: '192x192', type: 'image/svg+xml', purpose: 'any' },
-          { src: '/pwa-512x512.svg', sizes: '512x512', type: 'image/svg+xml', purpose: 'any maskable' }
+          { src: '/artha-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/artha-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
+        ],
+        shortcuts: [
+          { name: 'Money chat', url: '/money' }, { name: 'Dashboard', url: '/money/dashboard' }
         ]
       },
       workbox: {

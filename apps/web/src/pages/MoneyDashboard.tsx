@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Plus, SlidersHorizontal } from 'lucide-react'
+import { ChevronDown, Plus, SlidersHorizontal } from 'lucide-react'
 import { getManagedAccounts } from '../lib/api'
 import { getMoneyOverview, indiaDate, type Overview, type Scope } from '../lib/moneyChat'
 import { formatMoney } from '../lib/money'
@@ -20,6 +20,7 @@ export function MoneyDashboard({ scope, setScope, ctx, refresh, onOpen, children
   const [data, setData] = useState<Overview | null>(null), [offset, setOffset] = useState(0), [epoch, setEpoch] = useState(0)
   const [busy,setBusy] = useState(false), [error,setError] = useState(false)
   const [balances, setBalances] = useState<ManagedAccount[] | null>(null), [balanceError, setBalanceError] = useState(false)
+  const [balancesOpen,setBalancesOpen] = useState(() => typeof window !== 'undefined' && window.matchMedia?.('(min-width: 768px)').matches === true)
   const [drill,setDrill] = useState<{ kind?: 'income'|'expense'; merchant?:string }>({})
   const evidence = useRef<HTMLElement>(null)
   const {navigate} = useRouter()
@@ -43,7 +44,7 @@ export function MoneyDashboard({ scope, setScope, ctx, refresh, onOpen, children
   const addEntry = () => navigate('/add',{manual:true})
   function categoryRow(group:NonNullable<Overview['categories']>[number]){
     return <li key={group.label}><button className="money-metric" onClick={()=>change({...scope,category:group.label})}>
-      <span>{group.label}<strong>{formatMoney(group.amount_paise)}</strong></span>
+      <span><span className="money-category-label">{group.label}</span><strong>{formatMoney(group.amount_paise)}</strong></span>
       <span className="money-category-track" aria-hidden="true"><i style={{width:`${Math.min(100,100*group.amount_paise/(data?.spend_paise || 1))}%`}}/></span>
     </button></li>
   }
@@ -57,11 +58,10 @@ export function MoneyDashboard({ scope, setScope, ctx, refresh, onOpen, children
       <label>Account<select aria-label="Account" value={scope.account_id || ''} onChange={e=>change({...scope,account_id:e.target.value || undefined})}><option value="">All accounts</option>{ctx.accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
       <form onSubmit={e=>{e.preventDefault();change({...scope,search:search.trim() || undefined})}}><label>Search<input maxLength={120} value={search} onChange={e=>setSearch(e.target.value)}/></label><button>Apply</button></form>
       <button onClick={()=>{setSearch('');change({month:scope.month || indiaDate().slice(0,7)})}}>Clear filters</button></div>}
-    {filtered && <p className="money-muted">Showing: {[scope.category, ctx.accounts.find(a=>a.id===scope.account_id)?.name, scope.search].filter(Boolean).join(' · ')}</p>}
+    {filtered && <div className="money-applied-scope"><p className="money-muted">Showing: {[scope.category, ctx.accounts.find(a=>a.id===scope.account_id)?.name, scope.search].filter(Boolean).join(' · ')}</p><button type="button" onClick={()=>{setSearch('');change({month:scope.month})}}>Reset view</button></div>}
     {(drill.kind || drill.merchant) && <div className="money-crumb">Viewing {drill.merchant || (drill.kind === 'income' ? 'income' : 'spending')} <button onClick={()=>showEvidence({})}>Show full view</button></div>}
     {busy && <p role="status">Checking the ledger…</p>}{error && <p role="alert" className="money-warning">The full ledger could not be checked. No estimated totals are shown. <button onClick={()=>setEpoch(n=>n+1)}>Retry report</button></p>}
-    {data && <section className="money-report" aria-label={`Income and spending for ${period}`}><h2>{scope.category && data.expense_count && !drill.kind && !drill.merchant ? 'Spending by description' : 'Money in and out'}</h2>
-      <p className="money-muted">{period}</p>
+    {data && <section className="money-report money-month-summary" aria-label={`Income and spending for ${period}`}><h2>{scope.category && data.expense_count && !drill.kind && !drill.merchant ? 'Spending by description' : 'Money in and out'}</h2>
       {scope.category && data.expense_count > 0 && !drill.kind && !drill.merchant ? <>
         {data.merchants.slice(0,3).map(m=><button className="money-metric" key={m.label} onClick={()=>showEvidence({merchant:m.label,kind:'expense'})}><span>{m.label}<strong>{formatMoney(m.amount_paise)}</strong></span></button>)}
         <p>Category total: {formatMoney(data.spend_paise)}</p></> :
@@ -69,19 +69,21 @@ export function MoneyDashboard({ scope, setScope, ctx, refresh, onOpen, children
           .filter(([, , , kind])=> !drill.kind || drill.kind === kind)
           .map(([label,amount,count,kind])=><button className={'money-metric '+kind} key={kind} onClick={()=>showEvidence({kind})}>
             <span>{label}<strong className={count?'':'money-absent'}>{count ? formatMoney(amount) : 'Not recorded'}</strong></span></button>)}</div>}
-      <small>Spending counts your share of confirmed purchases. Transfers and card repayments are not spending.</small></section>}
-    <section className="money-report" aria-label="Tracked account balances"><h2>Current balances</h2><p className="money-muted">All dates · From your ledger, not a live bank feed.</p>
-      {balanceError ? <p role="alert">Could not load balances. <button onClick={()=>setEpoch(n=>n+1)}>Retry balances</button></p> : !balances ? <p role="status">Loading balances…</p> :
-        !balances.length ? <p>No active accounts yet.</p> : <>
-          <ul>{balances.slice(0,2).map(a=><BalanceLine key={a.id} account={a}/>)}</ul>
-          {balances.length>2 && <details><summary>More accounts ({balances.length-2})</summary><ul>{balances.slice(2).map(a=><BalanceLine key={a.id} account={a}/>)}</ul></details>}
-        </>}
-      <AppLink to="/settings" className="money-account-link">Manage accounts &amp; cards</AppLink>
-    </section>
-    {!scope.category && !drill.kind && categories.length>0 && <section className="money-report" aria-label="Spending by category"><h2>Spending by category</h2><p className="money-muted">Each bar shows its share of recorded spending in this view. Select a category to see its entries.</p>
+      <small>Your share only. Excludes transfers and card repayments.</small></section>}
+    {!scope.category && !drill.kind && categories.length>0 && <section className="money-report money-category-card" aria-label="Spending by category"><h2>Spending by category</h2><p className="money-muted">Share of recorded spending</p>
       <ul>{categories.slice(0,3).map(categoryRow)}</ul>
       {categories.length>3 && <details><summary>More categories ({categories.length-3})</summary><ul>{categories.slice(3).map(categoryRow)}</ul></details>}
     </section>}
+    <section className="money-report money-balance-card" aria-label="Tracked account balances">
+      <h2><button className="money-balance-toggle" type="button" aria-expanded={balancesOpen} aria-controls="dashboard-balances" onClick={()=>setBalancesOpen(v=>!v)}>
+        <span>Current balances <small>All dates{balances?.length ? ` · ${balances.length} ${balances.length===1?'account':'accounts'}` : ''}</small></span><ChevronDown aria-hidden="true" size={20}/></button></h2>
+      <div id="dashboard-balances" hidden={!balancesOpen}>
+        <p className="money-muted">From your ledger, not a live bank feed.</p>
+        {balanceError ? <p role="alert">Could not load balances. <button onClick={()=>setEpoch(n=>n+1)}>Retry balances</button></p> : !balances ? <p role="status">Loading balances…</p> :
+          !balances.length ? <p>No active accounts yet.</p> : <ul>{balances.map(a=><BalanceLine key={a.id} account={a}/>)}</ul>}
+        <AppLink to="/settings" className="money-account-link">Manage accounts &amp; cards</AppLink>
+      </div>
+    </section>
     <button type="button" className="money-account-link" onClick={()=>navigate('/money',{pendingOnly:true})}>Review unsaved drafts →</button>
     {!drill.kind && !drill.merchant && <details className="money-companion"><summary>Reports for this view</summary>
       {children}</details>}

@@ -44,16 +44,18 @@ async function check(browser,width,height,theme,stress=false){
     const nav=p.getByRole('navigation',{name:'Money workspace'})
     await nav.waitFor()
     assert.equal(await nav.count(),1)
-    if(stress) {
-      await p.getByText('More categories (49)').click()
-      await p.getByText('More accounts (8)').click()
-      assert.equal(await p.getByText(/Description-\d+zz/).count(),100)
-    }
     const food=p.getByRole('button',{name:'Food & Dining ₹145'})
-    await food.waitFor()
-    await p.getByText('₹638',{exact:true}).waitFor()
+    const category=p.getByRole('region',{name:'Spending by category'})
+    const balances=p.getByRole('button',{name:/Current balances.*All dates/})
+    await category.waitFor();await balances.waitFor()
     const box=await nav.boundingBox()
     assert.ok(box && (width<768 ? Math.abs(box.y+box.height-height)<2 : box.y<65))
+    assert.equal(await balances.getAttribute('aria-expanded'),width>=768?'true':'false')
+    if(width<768 && !stress && height>=700) {
+      const row=await category.getByRole('button').first().boundingBox()
+      assert.ok(row && row.y+row.height<box.y,'First category is fully visible above the bottom navigation on arrival')
+      assert.ok(row.height>=44,'First category remains an adequate tap target')
+    }
     assert.equal(await p.getByRole('button',{name:'Recorded income Not recorded'}).count(),1)
     const headerContrast=await p.locator('header .tone-subtle').first().evaluate(el=>{
       const lum=str=>str.match(/\d+(?:\.\d+)?/g).slice(0,3).map((s)=>Number(s)/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4).reduce((sum,n,i)=>sum+n*[.2126,.7152,.0722][i],0)
@@ -64,10 +66,20 @@ async function check(browser,width,height,theme,stress=false){
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
     assert.equal(await p.locator('html').getAttribute('data-theme'),theme)
     if(out){fs.mkdirSync(out,{recursive:true});await p.screenshot({path:path.join(out,`overview-${width}-${theme}${stress?'-large':''}.png`)})}
+    if(width<768){await balances.click();await p.getByText('₹638',{exact:true}).waitFor();await balances.click()}
+    else await p.getByText('₹638',{exact:true}).waitFor()
+    if(stress) {
+      await p.getByText('More categories (49)').click()
+      await balances.click()
+      assert.equal(await p.getByRole('region',{name:'Tracked account balances'}).getByRole('listitem').count(),10)
+      assert.equal(await p.getByText(/Description-\d+zz/).count(),100)
+    }
     await p.getByRole('link',{name:'Skip to Main Content'}).focus();await p.keyboard.press('Enter')
     assert.equal(await p.evaluate(()=>document.activeElement.id),'main-content')
     await food.click()
     await p.getByText('Showing: Food & Dining').waitFor()
+    await p.getByRole('button',{name:'Reset view'}).click()
+    await category.waitFor()
     await nav.getByRole('link',{name:'Activity'}).click()
     await p.getByRole('heading',{level:1,name:'Transactions'}).waitFor()
     assert.equal(await nav.getByRole('link',{name:'Activity'}).getAttribute('aria-current'),'page')
@@ -84,5 +96,5 @@ async function check(browser,width,height,theme,stress=false){
 }
 ;(async()=>{
   const browser=await chromium.launch({channel:'chrome',headless:true})
-  try{for(const [w,h] of [[320,740],[360,740],[390,844],[1440,900]])for(const t of ['light','dark'])await check(browser,w,h,t);await check(browser,320,740,'dark',true)}finally{await browser.close()}
+  try{for(const [w,h] of [[320,740],[360,740],[390,844],[740,360],[1440,900]])for(const t of ['light','dark'])await check(browser,w,h,t);await check(browser,320,740,'dark',true)}finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

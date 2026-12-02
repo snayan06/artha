@@ -91,6 +91,29 @@
 .money-account-link {display:inline-flex;align-items:center;min-height:44px;color:var(--money-green);font-weight:600;text-decoration:underline;text-underline-offset:.18em;}
 .money-category-track {background:var(--money-line);border-radius:.35rem;height:.4rem;width:100%;margin:.35rem 0 .15rem;overflow:hidden;}
 .money-category-track i {display:block;height:100%;background:var(--money-green);border-radius:inherit;}
+.money-balance-card {padding-block:.55rem}
+.money-balance-toggle {display:flex;width:100%;align-items:center;justify-content:space-between;gap:.75rem;text-align:start}
+.money-balance-toggle small {font-weight:400;letter-spacing:normal}
+.money-balance-toggle svg {color:var(--money-muted);flex:none}
+.money-balance-toggle[aria-expanded="true"] svg {transform:rotate(180deg)}
+.money-balance-card [hidden] {display:none}
+.money-applied-scope {display:flex;align-items:center;justify-content:space-between;gap:.75rem}
+.money-applied-scope button {color:var(--money-green);font-weight:600;text-decoration:underline;white-space:nowrap}
+@media(max-width:767px) {
+  .money-workspace:has(.money-controls) .money-heading {margin:0 0 .35rem}
+  .money-month-summary .money-summary-pair {display:flex;flex-wrap:wrap;gap:.45rem 1rem;margin:.4rem 0}
+  .money-month-summary .money-summary-pair .money-metric {flex:1 1 max-content;min-width:min(100%,7.5rem);max-width:100%;width:auto;border:0;border-radius:.4rem;padding:.3rem 0}
+  .money-month-summary .money-metric strong {font-variant-numeric:tabular-nums}
+  .money-month-summary .money-summary-pair .expense strong:not(.money-absent) {font-size:1.65rem}
+  .money-category-card> .money-muted {font-size:.82rem}
+  .money-category-card .money-metric>span:first-child {flex-wrap:wrap;align-items:baseline;gap:.15rem .55rem}
+  .money-category-card .money-category-label {display:block;flex:1 1 9rem;min-width:0}
+  .money-category-card .money-metric strong {font-size:1.05rem;max-width:100%;width:max-content}
+}
+@media(max-width:360px) {
+  .money-toolbar.money-controls {display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:.35rem}
+  .money-controls input[type=month] {width:100%;padding-inline:.15rem;font-weight:500}
+}
 .money-report details>summary {display:list-item;line-height:44px;font-weight:600;}
 .money-controls label,.money-filters label {display:grid;gap:.2rem;color:var(--money-muted);font-size:.8rem;font-weight:600;}
 .money-controls input,.money-filters input,.money-filters select {min-height:44px;max-width:100%;min-width:0;background:var(--money-paper);color:var(--money-ink);font-size:1rem;padding:.4rem;border:1px solid #88988d;border-radius:.5rem;}

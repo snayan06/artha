@@ -49,6 +49,9 @@ html.dark .private-workspace main:focus-visible { outline-color:#b3d8c1; }
 @media (max-width:767px) {
   .private-workspace :is(input:not([type=checkbox]):not([type=radio]),select,textarea) { font-size:1rem; }
 }
+@media (max-width:767px) and (min-height:451px) {
+  .workspace-navigation a {flex-direction:column;gap:.12rem;line-height:1.15;padding:.2rem .1rem;font-size:.81rem}
+}
 @media (min-width:768px) {
   .private-workspace { --workspace-nav-height:0px; }
   .workspace-navigation { position:static; height:auto; padding:0; border:0; background:transparent; }
