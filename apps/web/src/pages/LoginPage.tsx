@@ -35,6 +35,7 @@ export function LoginPage({
   const [sending, setSending] = useState(false)
   const busy = useRef(false)
   const [sentTo, setSentTo] = useState('')
+  const [enterCode, setEnterCode] = useState(false)
   const [code, setCode] = useState('')
   const [now, setNow] = useState(Date.now)
   const cooldowns = useRef(new Map<string, number>())
@@ -44,7 +45,7 @@ export function LoginPage({
   const codeInput = useRef<HTMLInputElement>(null)
   const addressInput = useRef<HTMLInputElement>(null)
   const [error, setError] = useState('')
-  useEffect(() => { if (sentTo) codeInput.current?.focus() }, [sentTo])
+  useEffect(() => { if (sentTo && enterCode) codeInput.current?.focus() }, [sentTo, enterCode])
   useEffect(() => {
     if (!coolingDown) return
     const tick = window.setInterval(() => setNow(Date.now()), 1000)
@@ -55,13 +56,14 @@ export function LoginPage({
     setMode(next)
     setError('')
     setSentTo('')
+    setEnterCode(false)
     setCode('')
     setPassword('')
   }
 
   async function submit(resend = false) {
     if (configurationError || busy.current || !(usernameLogin ? username : email).trim()) return
-    if (sentTo && !resend && !isEmailCode(code)) return
+    if (sentTo && !resend && (!enterCode || !isEmailCode(code))) return
     busy.current = true
     setSending(true)
     setError('')
@@ -84,6 +86,7 @@ export function LoginPage({
         }
         setNow(Date.now())
         setCode('')
+        if (!sentTo) setEnterCode(import.meta.env.VITE_AUTH_EMAIL_DELIVERY === 'code')
         setSentTo(address)
       }
     } catch (caught) {
@@ -109,7 +112,7 @@ export function LoginPage({
         <Card className="p-6 sm:p-8">
           <span className="grid h-12 w-12 place-items-center rounded-2xl bg-moss-100 text-moss-800"><ShieldCheck className="h-6 w-6" aria-hidden="true" /></span>
           <h1 className="font-display mt-5 text-balance text-3xl font-bold tracking-[-0.05em]">Sign in to Artha</h1>
-          <p className="mt-3 text-sm leading-6 text-[#6e7b74] tone-muted">{usernameLogin ? 'Use your username and password to open your saved accounts, cards and transactions.' : 'Use the email address you used for your ledger. You can also sign in with a password if you have one.'}</p>
+          {!sentTo && <p className="mt-3 text-sm leading-6 text-[#6e7b74] tone-muted">{usernameLogin ? 'Use your username and password to open your saved accounts, cards and transactions.' : 'Use the email address you used for your ledger. You can also sign in with a password if you have one.'}</p>}
 
           {recovery && (
             <div role="alert" className="mt-5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
@@ -120,9 +123,11 @@ export function LoginPage({
 
           <form className="mt-7" onSubmit={(event) => { event.preventDefault(); void submit() }}>
             {sentTo ? <>
-              <p id="login-code-help" role="status" className="mb-4 break-words text-sm leading-6 tone-muted">Check <strong>{sentTo}</strong>. Enter the code from your email. If your email has a sign-in link instead, open it in the browser where you started.</p>
+              <p id="login-code-help" role="status" className="mb-4 break-words text-sm leading-6 tone-muted">Check <strong>{sentTo}</strong>. {enterCode ? 'Enter the code from your newest email.' : 'Open the sign-in link in your newest email. Use the same browser where you started.'}</p>
+              {enterCode ? <>
               <label htmlFor="login-code" className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.1em] tone-muted">Email code</label>
               <input id="login-code" ref={codeInput} type="text" name="code" inputMode="numeric" autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} aria-describedby="login-code-help" required value={code} onChange={event => setCode(normalizedEmailCode(event.target.value))} disabled={Boolean(configurationError) || sending} className="min-h-12 w-full rounded-xl border border-line bg-white px-3 text-lg font-semibold tracking-widest focus-visible:ring-2 focus-visible:ring-moss-400" />
+              </> : <button type="button" onClick={() => setEnterCode(true)} className="min-h-11 text-sm font-semibold text-moss-800">My email has a code instead</button>}
             </> : <label className="block" htmlFor={usernameLogin ? 'login-username' : 'login-email'}>
               <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.1em] text-[#7c8882] tone-muted">{usernameLogin ? 'Username' : 'Email address'}</span>
               <span className="relative block">
@@ -139,12 +144,12 @@ export function LoginPage({
                 </span>
               </label>
             )}
-            <Button type="submit" loading={sending} disabled={Boolean(configurationError) || (usePassword && !password) || Boolean(sentTo && !isEmailCode(code))} className="mt-4 w-full">{usePassword ? 'Sign in with password' : sentTo ? 'Verify code' : 'Continue with email'}</Button>
+            {(!sentTo || enterCode) && <Button type="submit" loading={sending} disabled={Boolean(configurationError) || (usePassword && !password) || Boolean(sentTo && !isEmailCode(code))} className="mt-4 w-full">{usePassword ? 'Sign in with password' : sentTo ? 'Verify code' : 'Continue with email'}</Button>}
           </form>
 
           {!sentTo && !usePassword && <button type="button" disabled={Boolean(configurationError) || sending} onClick={() => {
             if (addressInput.current?.reportValidity()) {
-              setError(''); setCode(''); setNow(Date.now()); setSentTo(email.trim())
+              setError(''); setCode(''); setEnterCode(true); setNow(Date.now()); setSentTo(email.trim())
             }
           }} className="mt-2 min-h-11 w-full rounded-xl px-3 text-sm font-semibold text-moss-800">I already have a code</button>}
 

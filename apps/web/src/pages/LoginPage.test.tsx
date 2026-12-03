@@ -8,6 +8,7 @@ describe('LoginPage', () => {
   afterEach(() => {
     cleanup()
     vi.useRealTimers()
+    vi.unstubAllEnvs()
     window.history.replaceState(null, '', '/')
   })
 
@@ -43,11 +44,15 @@ describe('LoginPage', () => {
     const send = vi.fn().mockResolvedValue(undefined), verify = vi.fn().mockResolvedValue(undefined)
     render(<LoginPage onSendCode={send} onVerifyCode={verify} onPasswordSignIn={vi.fn()} />)
     await user.type(screen.getByLabelText('Email address'), 'owner@example.com{Enter}')
+    expect(screen.getByRole('status')).toHaveTextContent('Open the sign-in link in your newest email')
+    expect(screen.queryByLabelText('Email code')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', {name: 'Verify code'})).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', {name: 'My email has a code instead'}))
     const input = await screen.findByLabelText('Email code')
     expect(input).toHaveFocus()
     expect(input).toHaveAttribute('autocomplete', 'one-time-code')
     expect(input).toHaveAttribute('inputmode', 'numeric')
-    expect(screen.getByRole('status')).toHaveTextContent('If your email has a sign-in link instead')
+    expect(screen.getByRole('status')).toHaveTextContent('Enter the code from your newest email')
     await user.paste('00 123-456')
     await user.keyboard('{Enter}')
     expect(send).toHaveBeenCalledExactlyOnceWith('owner@example.com')
@@ -74,6 +79,14 @@ describe('LoginPage', () => {
     expect(send).toHaveBeenCalledTimes(3)
     expect(screen.getByRole('button', {name:'Resend in 60s'})).toBeDisabled()
     expect(verify).not.toHaveBeenCalled()
+  })
+
+  it('opens code entry directly when the deployment explicitly uses verified code emails', async () => {
+    vi.stubEnv('VITE_AUTH_EMAIL_DELIVERY', 'code')
+    const user = userEvent.setup()
+    render(<LoginPage onSendCode={vi.fn()} onVerifyCode={vi.fn()} onPasswordSignIn={vi.fn()} />)
+    await user.type(screen.getByLabelText('Email address'), 'owner@example.com{Enter}')
+    expect(await screen.findByLabelText('Email code')).toHaveFocus()
   })
 
   it('can verify an already-issued code after reopening the app without requesting a new email', async () => {

@@ -20,9 +20,10 @@ Do not record passwords, access tokens, JWTs or private keys.
 
 The client accepts a one-time email code in the same browser that opened Artha. Passwords and already-issued links remain supported. Returning users keep the same Supabase user and ledger; there is no data migration. For a hosted Supabase project **deploying the web app does not update email templates**:
 
-1. In the intended project's Authentication → Email Templates, update **Magic Link** (returning owners) and **Confirm signup** (new owners) using [the versioned Artha email](../supabase/templates/sign-in-code.html). Keep any custom branding and other unrelated settings. The body must include both the one-time code and the existing link for older clients. Save each template.
+1. Confirm the intended project has a verified sender. On this Free project the built-in sender locks templates: [Supabase policy](https://supabase.com/changelog/46599-changes-to-email-template-customisation-on-free-tier). Connect a user-approved custom SMTP provider in Authentication → Emails → SMTP Settings; never put the SMTP secret in the browser build, repository or chat. In Authentication → Email Templates, update **Magic Link** (returning owners) and **Confirm signup** (new owners) using [the versioned Artha email](../supabase/templates/sign-in-code.html). Keep any custom branding and other unrelated settings. The body must include both the one-time code and the existing link for older clients. Save each template.
 2. Verify delivery with an inbox you control. On Android, open Artha in Chrome, request an email, copy the code from the email into Artha, then reopen the saved home-screen icon. An existing owner must see the original ledger, not onboarding. Never record the code, email body, sign-in URL, or token in a ticket.
 3. On an account without a password, keep email access as the recovery route. Do not rotate keys, disable email verification, or reset sessions to deploy a template.
+4. Only after testing new and returning inbox delivery, set the web build variable `VITE_AUTH_EMAIL_DELIVERY=code` and redeploy to open the code input first. This variable controls **instructions only**, never how Supabase sends mail. With the variable unset, links are the primary instructions and users who actually receive a code can select **My email has a code instead**.
 
 ## 1. Fresh Supabase project
 
