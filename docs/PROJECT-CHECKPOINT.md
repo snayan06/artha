@@ -1,6 +1,8 @@
 # Artha project checkpoint
 
-Updated: 2 December 2026 (mobile audit and refund reports)
+Updated: 3 December 2026 (email sign-in delivery)
+
+**Email sign-in:** The hosted default sends links. After requesting an email the UI now offers link instructions, with code entry available if the email contains one. Do not announce live numeric delivery until the sender, both hosted templates and an actual inbox sign-in pass the [rollout check](DEPLOYMENT.md#email-codes-without-breaking-existing-sign-in-links).
 
 **Session recovery and history:** The full-page “Retry connection” was reproduced with a browser-local disruption to the signed-in setup read. An open page now rechecks temporary failures with backoff and wakes on reconnect/return; access denials do not retry automatically. Only the data needed on the current route blocks startup. Chat/archive show India send times; Activity details distinguish transaction day and ledger creation time when supplied. The web client can verify email codes; hosted email delivery requires the separate [template rollout and inbox check](DEPLOYMENT.md#email-codes-without-breaking-existing-sign-in-links). [Acceptance notes](artifacts/qa/2026-12-02-opening-artha.md).
 

@@ -130,7 +130,7 @@ describe('Supabase auth provider', () => {
       email: 'ari@example.com',
       options: { emailRedirectTo: window.location.origin }
     }))
-    expect(screen.getByRole('status')).toHaveTextContent('Enter the code from your email')
+    expect(screen.getByRole('status')).toHaveTextContent('Open the sign-in link in your newest email')
   })
 
   it('turns a returned provider network failure into safe recovery guidance', async () => {
@@ -153,6 +153,7 @@ describe('Supabase auth provider', () => {
     const user = userEvent.setup()
     render(<AuthProvider><EmailGate /></AuthProvider>)
     await user.type(screen.getByLabelText('Email address'), 'ari@example.com{Enter}')
+    await user.click(screen.getByRole('button', {name:'My email has a code instead'}))
     const input = await screen.findByLabelText('Email code')
     await user.type(input, '000001')
     supabase.verifyOtp.mockResolvedValueOnce({data:{session:null},error:{status:403,code:'otp_expired',message:'private expired reason'}})
@@ -337,7 +338,7 @@ describe('Supabase auth provider', () => {
       email: 'ari@example.com',
       options: { emailRedirectTo: window.location.origin }
     }))
-    expect(screen.getByRole('status')).toHaveTextContent('Enter the code from your email')
+    expect(screen.getByRole('status')).toHaveTextContent('Open the sign-in link in your newest email')
   })
 
   it('explains a PKCE callback opened in the wrong browser', async () => {
