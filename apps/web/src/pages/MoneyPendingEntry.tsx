@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Ellipsis } from 'lucide-react'
 import { formatMoney } from '../lib/money'
-import { indiaDate } from '../lib/moneyChat'
+import { indiaDate, isBatchChildId } from '../lib/moneyChat'
 import { isValidTransactionDate } from '../lib/date'
 import { AppLink } from '../lib/router'
 import { isCardPurchase, namedPurchaseCard } from '../lib/cardPurchase'
@@ -33,10 +33,14 @@ export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, on
   const cardOnly = isCardPurchase(draft)
   const accounts = cardOnly ? ctx.accounts.filter(a => a.kind === 'credit_card') : ctx.accounts
   const reviewedAccount = !!stored && typeof stored === 'object' && 'paymentAccountReviewed' in stored && stored.paymentAccountReviewed === true
-  const named = cardOnly && !reviewedAccount ? namedPurchaseCard(draft.sourceText,accounts) : undefined
+  const batchChild = isBatchChildId(id)
+  // A verified server result can use owner-scoped evidence unavailable in the
+  // browser. Old unmarked rows retain the stricter adjacent-name check.
+  const grounded = batchChild || (!!stored && typeof stored === 'object' && 'accountGroundedV1' in stored && stored.accountGroundedV1 === true)
+  const named = cardOnly && !grounded && !reviewedAccount ? namedPurchaseCard(draft.sourceText,accounts) : undefined
   const knownAccount = draft.sourceAccountId == null ? undefined : accounts.find(a => String(a.id) === String(draft.sourceAccountId)
-    && (!cardOnly || reviewedAccount || a === named))
-  const sole = !cardOnly && accounts.length === 1 && !draft.account && draft.sourceAccountId == null ? accounts[0] : undefined
+    && (!cardOnly || grounded || reviewedAccount || a === named))
+  const sole = !batchChild && !cardOnly && accounts.length === 1 && !draft.account && draft.sourceAccountId == null ? accounts[0] : undefined
   const account = accounts.find(a => String(a.id) === chosen) ?? knownAccount ?? sole
   const categories = ctx.categories.filter(c => c.kind !== 'income')
   const inferredCategory = categories.find(c => c.name.toLowerCase() === draft.category.trim().toLowerCase())

@@ -1,6 +1,15 @@
 # Artha project checkpoint
 
-Updated: 3 December 2026 (email sign-in delivery)
+Updated: 7 December 2026 (Money Chat shorthand release)
+
+**Money Chat capture:** [Model-first shorthand and purchase lists](artifacts/qa/money-chat-shorthand.md).
+The planner sees the complete message before choosing a report, one draft or a batch. A draft
+is not a ledger entry. The personal audit is private, outside Git; no historical purchases
+were re-posted or changed. Release checks passed locally (443 web tests, 653 API tests);
+the hosted model passed the fictional shorthand replay. A Chrome fixture at 390px and 1440px
+verified that explicitly saving one of five drafts leaves four unsaved after reload. See
+[release #83, deployment checks and signed-in smoke results](https://github.com/snayan06/artha/pull/83)
+for hosted status. The browser fixture is not a physical-device test.
 
 **Email sign-in:** The hosted default sends links. After requesting an email the UI now offers link instructions, with code entry available if the email contains one. Do not announce live numeric delivery until the sender, both hosted templates and an actual inbox sign-in pass the [rollout check](DEPLOYMENT.md#email-codes-without-breaking-existing-sign-in-links).
 

@@ -1,0 +1,152 @@
+import { webcrypto } from 'node:crypto'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as diary from '../lib/moneyChat'
+import { RouterProvider } from '../lib/router'
+import { MoneyChatPage } from './MoneyChatPage'
+import type { CaptureContext } from '../types'
+
+const ctx:CaptureContext = {accounts:[{id:'bank',name:'Birch',kind:'bank'},{id:'card',name:'Cedar',kind:'credit_card'}],categories:[{id:'cat',name:'Shopping',kind:'expense'}]}
+const lines=['142 snack Cedar cc','Baker shop 117 + 189 Cedar cc','arcade 1740 Cedar cc','76 rs ice cream Birch','54 rs tea Maple bank']
+const original='  6th dec\n'+lines.join('\n')+'  '
+const plan:diary.AgentBatch={kind:'batch_draft',items:lines.map((text,i)=>({text,draft:{kind:'expense',description:['Snack','Baker shop','Arcade','Ice cream','Tea'][i],category:'Shopping',occurred_on:'2026-12-06',
+  amount_paise:[14200,30600,174000,7600,5400][i],account_id:['card','card','card','bank',null][i]}}))}
+const owner='batch-fixture-owner'
+const mount=(dashboard=false, context=ctx)=>render(<RouterProvider><MoneyChatPage ownerId={owner} dashboard={dashboard} members={[]} context={context} onConfirmed={()=>{}} onAccountChanged={()=>{}}/></RouterProvider>)
+function submit(text=original) {
+  const input=screen.getByRole('textbox',{name:/^Payment|Ask about this view/})
+  fireEvent.change(input,{target:{value:text}}); fireEvent.submit(input.closest('form')!)
+}
+
+describe('model-decided purchase lists',()=>{
+  const rows = new Map<string,diary.DiaryRow>()
+  function add(id:string,text:string):diary.DiaryRow {
+    const found=rows.get(id)
+    if (found) { if(found.text!==text) throw new Error('conflicting text'); return found }
+    const at=new Date(Date.UTC(2026,11,7,12,0,rows.size)).toISOString()
+    const note:diary.DiaryRow={id,text,status:'pending',version:1,created_at:at,updated_at:at,reply:null,draft:null,receipt_id:null}
+    rows.set(id,note);return note
+  }
+  beforeAll(()=>{if(!crypto.subtle) Object.defineProperty(globalThis,'crypto',{value:webcrypto,configurable:true})})
+  beforeEach(()=>{
+    rows.clear(); localStorage.clear(); window.history.replaceState(null,'','/money')
+    vi.spyOn(diary,'getMoneyAgentStatus').mockResolvedValue({configured:true,private_reports:true,default_on:true,provider:'Cloudflare Workers AI',model:'fixture'})
+    vi.spyOn(diary,'listDiary').mockImplementation(async()=>({items:[...rows.values()].reverse(),has_more:false}))
+    vi.spyOn(diary,'addDiary').mockImplementation(async(id,text)=>add(id,text))
+    vi.spyOn(diary,'getDiary').mockImplementation(async(id)=>{const row=rows.get(id);if(!row) throw new Error('missing');return row})
+    vi.spyOn(diary,'patchDiary').mockImplementation(async(row,status,draft,reply)=>{
+      if (rows.get(row.id)?.version!==row.version) throw new Error('version changed')
+      const next={...row,status,draft,reply,version:row.version+1};rows.set(row.id,next);return next
+    })
+    vi.spyOn(diary,'runMoneyAgent').mockResolvedValue(plan)
+    vi.spyOn(diary,'confirmDiary').mockImplementation(async(row,draft)=>{
+      const next:diary.DiaryRow={...row,status:'confirmed',version:row.version+1,draft:{kind:'expense',amount_paise:draft.amountPaise,description:draft.merchant},receipt_id:'fixture-receipt'}
+      rows.set(row.id,next);return next
+    })
+  })
+  afterEach(()=>{cleanup();vi.restoreAllMocks()})
+
+  it('sends the whole untouched note once; five date-grounded drafts are independent and only the clicked one is saved',async()=>{
+    mount();await screen.findByRole('textbox',{name:'Payment or question'});submit()
+    expect(await screen.findByText(/5 separate drafts prepared/i,{selector:'.money-reply p'})).toBeVisible()
+    const parent=Array.from(rows.values())[0]
+    expect(parent.text).toBe(original);expect(parent.status).toBe('answered')
+    expect(diary.runMoneyAgent).toHaveBeenCalledExactlyOnceWith(parent.id,original,expect.anything(),expect.any(AbortSignal),expect.any(Function),'Cloudflare Workers AI')
+    const children=[...rows.values()].slice(1)
+    expect(children.map(c=>c.text)).toEqual(lines)
+    expect(children.every(c=>c.status==='pending')).toBe(true)
+    expect(screen.getAllByText('Unsaved draft')).toHaveLength(5)
+    expect(document.querySelectorAll('time[datetime="2026-12-06"]')).toHaveLength(5)
+    const bakery=within(screen.getByRole('heading',{name:'Baker shop'}).closest('article')!)
+    expect(bakery.getByText('₹306')).toBeVisible()
+    expect(screen.getByRole('heading',{name:'Tea'}).closest('article')).toHaveTextContent('Which account did you pay from?')
+    expect(diary.confirmDiary).not.toHaveBeenCalled()
+    await userEvent.click(bakery.getByRole('button',{name:'Save from Cedar'}))
+    expect(await bakery.findByText('Expense saved')).toBeVisible()
+    expect(diary.confirmDiary).toHaveBeenCalledExactlyOnceWith(children[1],expect.objectContaining({amountPaise:30600,occurredAt:'2026-12-06',sourceAccountId:'card'}))
+    expect(screen.getAllByText('Unsaved draft')).toHaveLength(4)
+  })
+
+  it('resumes a persisted plan after loss of a child acknowledgement and reload; neither reparses nor overwrites a confirmed row',async()=>{
+    let interrupted=false
+    vi.mocked(diary.addDiary).mockImplementation(async(id,text)=>{
+      const note=add(id,text)
+      if(text===lines[1] && !interrupted) {interrupted=true;throw new Error('ack lost')}
+      return note
+    })
+    const first=mount();await screen.findByRole('textbox',{name:'Payment or question'});submit()
+    await screen.findByRole('button',{name:'Continue preparing drafts'})
+    const [parent,child,unfinished]=[...rows.values()]
+    expect(parent.draft).toMatchObject(plan);expect(unfinished.draft).toBeNull()
+    await userEvent.click(within(screen.getByRole('heading',{name:'Snack'}).closest('article')!).getByRole('button',{name:'Save from Cedar'}))
+    await screen.findByText('Expense saved',{selector:'.money-state'})
+    first.unmount();mount()
+    expect(await screen.findByText(/part of a purchase list/i)).toBeVisible()
+    const blank=within(screen.getByText(/part of a purchase list/i).closest('article')!)
+    expect(blank.queryByRole('button')).toBeNull()
+    await userEvent.click(await screen.findByRole('button',{name:'Continue preparing drafts'}))
+    expect(await screen.findByText(/5 separate drafts prepared/i,{selector:'.money-reply p'})).toBeVisible()
+    expect([...rows.values()].map(r=>r.text)).toEqual([original,...lines])
+    expect(rows.get(child.id)?.status).toBe('confirmed')
+    expect(vi.mocked(diary.addDiary).mock.calls.filter(c=>c[1]===lines[1]).map(c=>c[0])).toEqual([unfinished.id,unfinished.id])
+    expect(vi.mocked(diary.patchDiary).mock.calls.filter(c=>c[0].id===child.id)).toHaveLength(1)
+    expect(diary.runMoneyAgent).toHaveBeenCalledTimes(1);expect(diary.confirmDiary).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains the model result if both the plan acknowledgement and its follow-up read are lost',async()=>{
+    vi.mocked(diary.patchDiary).mockImplementationOnce(async(row,status,draft,reply)=>{
+      rows.set(row.id,{...row,status,draft,reply,version:row.version+1});throw new Error('lost acknowledgement')
+    })
+    vi.mocked(diary.getDiary).mockRejectedValueOnce(new Error('offline'))
+    mount();await screen.findByRole('textbox',{name:'Payment or question'});submit()
+    await userEvent.click(await screen.findByRole('button',{name:'Retry preparing drafts'}))
+    expect(await screen.findByText(/5 separate drafts prepared/i,{selector:'.money-reply p'})).toBeVisible()
+    expect(rows.size).toBe(6);expect(diary.runMoneyAgent).toHaveBeenCalledTimes(1);expect(diary.confirmDiary).not.toHaveBeenCalled()
+  })
+
+  it.each([true,false])('honors an explicitly grounded single-card alias only on a marked server result (marker=%s)',async(marked)=>{
+    const aliasCtx={...ctx,accounts:[ctx.accounts[0],{...ctx.accounts[1],name:'Cedar Platinum'}]}
+    vi.mocked(diary.runMoneyAgent).mockResolvedValue({kind:'draft',text:'Review',title:'Review',draft:plan.items[0].draft,...(marked?{account_grounded:true}:{})})
+    mount(false,aliasCtx);await screen.findByRole('textbox',{name:'Payment or question'});submit(lines[0])
+    await screen.findByRole('heading',{name:'Snack'})
+    if(marked) expect(screen.getByRole('button',{name:'Save from Cedar Platinum'})).toBeEnabled()
+    else expect(screen.getByRole('combobox',{name:'Which credit card did you use?'})).toHaveValue('')
+    expect(diary.confirmDiary).not.toHaveBeenCalled()
+  })
+
+  it('does not substitute the sole account for an unresolved tender on a verified batch',async()=>{
+    mount(false,{...ctx,accounts:[ctx.accounts[0]]});await screen.findByRole('textbox',{name:'Payment or question'});submit()
+    await screen.findByText(/5 separate drafts prepared/i,{selector:'.money-reply p'})
+    const tea=within(screen.getByRole('heading',{name:'Tea'}).closest('article')!)
+    expect(tea.getByRole('combobox',{name:'Which account did you pay from?'})).toHaveValue('')
+    expect(tea.getByRole('button',{name:'Save expense'})).toBeDisabled()
+    const snack=within(screen.getByRole('heading',{name:'Snack'}).closest('article')!)
+    expect(snack.getByText('No credit cards added yet.')).toBeVisible()
+    expect(snack.queryByRole('button',{name:'Save from Birch'})).toBeNull()
+    expect(diary.confirmDiary).not.toHaveBeenCalled()
+  })
+
+  it('does not interpret a list without consent and never falls back to client splitting',async()=>{
+    vi.mocked(diary.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,provider:'Gemini',model:'fixture'})
+    mount();await screen.findByRole('textbox',{name:'Payment details'});submit()
+    expect(await screen.findByRole('button',{name:'Add transaction details'})).toBeVisible()
+    expect([...rows.values()].map(r=>r.text)).toEqual([original]);expect(diary.runMoneyAgent).not.toHaveBeenCalled()
+    expect(diary.patchDiary).not.toHaveBeenCalled();expect(diary.confirmDiary).not.toHaveBeenCalled()
+  })
+  it('accepts an ordinary clarification for multiline text without creating any children',async()=>{
+    vi.mocked(diary.runMoneyAgent).mockResolvedValue({kind:'clarify',title:'One detail',text:'Is this a question or a list?',rows:[]})
+    mount();await screen.findByRole('textbox',{name:'Payment or question'})
+    const question='The first receipt was 120.\nWas the second one 160?'
+    submit(question);await screen.findByRole('button',{name:'Add a detail'})
+    expect([...rows.values()].map(r=>r.text)).toEqual([question]);expect(diary.runMoneyAgent).toHaveBeenCalledTimes(1)
+    expect(diary.confirmDiary).not.toHaveBeenCalled()
+  })
+  it('never materializes model-suggested drafts from a dashboard question',async()=>{
+    vi.spyOn(diary,'getMoneyOverview').mockResolvedValue({month:'2026-12',income_paise:0,spend_paise:0,income_count:0,expense_count:0,merchants:[],entries:[],source_count:0,has_more:false})
+    mount(true);await screen.findByRole('textbox',{name:'Ask about this view'});submit()
+    expect(await screen.findByText('This view is read-only. Open Money chat to record a payment.')).toBeInTheDocument()
+    expect([...rows.values()].map(r=>r.text)).toEqual([original]);expect(diary.runMoneyAgent).toHaveBeenCalledTimes(1)
+    expect(diary.patchDiary).not.toHaveBeenCalled();expect(diary.confirmDiary).not.toHaveBeenCalled()
+  })
+})

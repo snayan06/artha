@@ -43,6 +43,23 @@ describe('Money Chat stream',()=>{
     expect(req).toHaveBeenCalledWith({turn_id:turn,message:'How much?',scope,allow_private_model:true},signal)
     expect(progress).toHaveBeenCalledWith('Checking entries')
   })
+  const purchase={text:'Mock café 85',draft:{kind:'expense',description:'Mock café',amount_paise:8500,occurred_on:'2026-12-06'}}
+  it('accepts a validated batch result without rewriting the original input',async()=>{
+    const result={kind:'batch_draft',items:[purchase,{...purchase,text:'85 sample juice'}]}
+    const request=vi.spyOn(api,'openMoneyStream').mockResolvedValue(stream(event('result',{result})))
+    const input='6th dec\nMock café 85\n85 sample juice'
+    await expect(runMoneyAgent(turn,input,scope,new AbortController().signal,()=>{})).resolves.toEqual(result)
+    expect(request.mock.calls[0][0]).toMatchObject({message:input})
+  })
+  it.each([
+    [purchase],[...Array(9).fill(purchase)],[purchase,{...purchase,text:' '}],
+    [purchase,{...purchase,draft:{...purchase.draft,kind:'transfer'}}],
+    [purchase,{...purchase,draft:{...purchase.draft,occurred_on:'2026-02-31'}}],
+    [purchase,{...purchase,draft:{...purchase.draft,amount_paise:85.5}}],
+  ].map(items=>({items})))('rejects the entire malformed or out-of-bounds batch',async({items})=>{
+    vi.spyOn(api,'openMoneyStream').mockResolvedValue(stream(event('result',{kind:'batch_draft',items})))
+    await expect(runMoneyAgent(turn,'Example',scope,new AbortController().signal,()=>{})).rejects.toThrow('Unverified')
+  })
   it.each([
     [event('result',{turn_id:'other'}),'Mismatched'],
     [event('result',{kind:'answer',title:'Bad',text:'Untrusted',rows:[{id:'a',label:'A',amount_paise:1.5}]}),'Unverified'],

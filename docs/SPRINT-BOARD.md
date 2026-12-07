@@ -3,7 +3,13 @@
 Start with [`PROJECT-CHECKPOINT.md`](PROJECT-CHECKPOINT.md) for the current
 handoff, release guard and exact resume sequence.
 
-Updated: 2 December 2026
+Updated: 7 December 2026
+
+**Everyday shorthand:** [release #83 and hosted verification](https://github.com/snayan06/artha/pull/83) · [LLM-first capture and test plan](artifacts/qa/money-chat-shorthand.md).
+The release check is one backdated note, one merchant addition and a five-purchase list:
+verify dates, amounts, payment accounts and individually confirmable drafts. Then recheck known
+gaps separately: refund received vs pending, possible repeat submissions, corrections and
+category suggestions for unfamiliar merchants. Historical confirmed entries must not be rewritten.
 
 **Mobile audit / refunds:** [22-item acceptance register](artifacts/qa/2026-12-02-mobile-release.md). The core sign-off gate is a physical iPhone + Android keyboard and rotation pass; a desktop viewport is not a substitute.
 

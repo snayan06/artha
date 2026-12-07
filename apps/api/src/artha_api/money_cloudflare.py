@@ -70,7 +70,7 @@ class WorkersPlanner:
             "stream": False,
             "temperature": 0,
             # These are short typed choices, not prose. Leave the turn budget for ledger reads.
-            "max_completion_tokens": 480,
+            "max_completion_tokens": 2400 if model.__name__ == "BatchProposal" else 480,
             "chat_template_kwargs": {"enable_thinking": False},
             "messages": [
                 {
