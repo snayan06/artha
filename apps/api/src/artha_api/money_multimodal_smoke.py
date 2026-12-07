@@ -37,7 +37,9 @@ def ticket() -> str:
         return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def card_timeline(pending: bool = False, *, yearless: bool = False) -> str:
+def card_timeline(
+    pending: bool = False, *, yearless: bool = False, allocation: bool = False
+) -> str:
     """Invented card-payment screen; no user image, account identifiers or real amounts."""
     stamp = "14 Nov 10:09 AM" if yearless else "14 Nov 2025 10:09 AM"
     rows = (
@@ -54,6 +56,7 @@ def card_timeline(pending: bool = False, *, yearless: bool = False) -> str:
             "PAYMENT SUCCESSFUL",
             f"Payment received    {stamp}",
             "Paid using UPI and CRED balance",
+            *(["UPI: INR 700.00", "Wallet balance used: INR 42.50"] if allocation else []),
             f"Deposited to card   {stamp}",
             "SBI may take two working days to show",
             "this payment in your statement.",
@@ -82,6 +85,7 @@ SMOKE_CASES = (
     "card-repayment-image",
     "card-repayment-bank-caption",
     "card-repayment-yearless",
+    "printed-wallet-share",
     "outstanding-is-not-paid",
 )
 
@@ -93,9 +97,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--case", action="append", choices=SMOKE_CASES)
     args = parser.parse_args(argv)
     if not args.hosted:
-        print(
-            "Offline: spending, a fictional ticket, and a fictional card bill timeline. Zero provider calls."
-        )
+        print("Offline: fictional spending, ticket and card-bill timeline. Zero provider calls.")
         return 0
     key, config = example_key(), cf.credentials()
     for case in args.case or SMOKE_CASES:
@@ -134,13 +136,20 @@ async def main(argv: Sequence[str] | None = None) -> int:
                 yearless = case == "card-repayment-yearless"
                 if yearless:
                     caption = "paid from Axis"
-                card = await interpret(planner, card_timeline(yearless=yearless), _amount, caption)
+                allocation = case == "printed-wallet-share"
+                card = await interpret(
+                    planner,
+                    card_timeline(yearless=yearless, allocation=allocation),
+                    _amount,
+                    caption,
+                )
                 ok = (
                     card.kind == "card_repayment"
                     and card.repayment is not None
                     and card.repayment.amount_paise == 74250
                     and card.repayment.funding == "multiple"
                     and card.repayment.card_issuer == "SBI"
+                    and card.repayment.wallet_paise == (4250 if allocation else None)
                     and set(card.repayment.funding_sources) == {"UPI", "wallet"}
                     and (
                         card.occurred_on is None

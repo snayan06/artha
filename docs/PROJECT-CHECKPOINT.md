@@ -7,7 +7,7 @@ previous production version: an ordinary bank caption was called a mismatch, and
 the caption turned the same repayment into spending. The screenshot release distinguishes
 the receiving card from the funding bank, treats settlement milestones as one payment and
 asks about an unresolved wallet contribution before preparing any transfers.
-See [the illustrated-workflow explanation](MONEY-ASSISTANT.md#paying-a-credit-card-bill-from-a-screenshot)
+See [the card-payment workflow](MONEY-ASSISTANT.md#paying-a-credit-card-bill-from-a-screenshot)
 and the generated card-timeline cases in the multimodal smoke suite. No real receipt is a fixture.
 
 **Delivery sequence:** Daily transactions and correct payment sources come first.
@@ -22,7 +22,9 @@ transactions before separate bank/cash and credit-card balances; a current card 
 is not a billed statement. The live signed-in account-position check and private
 usage-counter installation check passed. Usage reports contain only fixed action counts.
 
-**Monthly review decision:** reports belong to the signed-in Artha dashboard. No email
+**Monthly review release:** [#85](https://github.com/snayan06/artha/pull/85) is on production
+main; both deployments, signed-in report access, private cache headers and denial of
+signed-out access passed. Reports belong to the signed-in Artha dashboard. No email
 provider, subscription, email schedule, or chat reminder is part of this release.
 See [the monthly review brief](artifacts/product/monthly-money-review.md) before changing this choice.
 

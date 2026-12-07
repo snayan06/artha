@@ -182,6 +182,276 @@ async def test_conflict_or_unverifiable_quotes_never_become_a_purchase(
     assert "caption_context" not in result and "occurred_on" not in result
 
 
+# These are fictional totals, accounts, dates, and model choices. A transport stub
+# simulates what OCR inferred; the real image-model path has a separate synthetic smoke.
+async def bill_preview(ready, monkeypatch, data, caption=""):
+    class Planner:
+        async def choose_jpeg(self, shape, instruction, jpeg, message=""):
+            assert message == caption
+            assert "milestones of ONE repayment" in instruction
+            base = {
+                "subject": "card_repayment",
+                "bill_status": "completed",
+                "currency": "INR",
+                "amount_paise": 86375,
+                "category": "unknown",
+            }
+            if message:
+                base.update(caption_relation="consistent", amount_quote="", date_quote="")
+            return shape.model_validate({**base, **data})
+
+    monkeypatch.setattr(routes, "GeminiPlanner", lambda *_: Planner())
+    async with client(ready) as c:
+        r = await c.post(URL, json={**payload(), **({"caption": caption} if caption else {})})
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    return r.json()
+
+
+@pytest.mark.parametrize("label", ["card_repayment", "income", "expense", "transfer"])
+async def test_card_biller_received_and_deposited_is_one_owner_repayment(ready, monkeypatch, label):
+    result = await bill_preview(
+        ready,
+        monkeypatch,
+        {
+            "subject": label,
+            "card_issuer": "Axis",
+            "funding_sources": ["UPI", "wallet"],
+            "funding": "single",  # even a mistaken model hint cannot collapse these two sources
+            "payment_date": "2025-09-18",
+            "printed_payment_date": "18 Sep",
+        },
+    )
+    assert result == {
+        "kind": "card_repayment",
+        "suggestion": "Paid ₹863.75 toward the Axis credit card bill.",
+        "repayment": {
+            "amount_paise": 86375,
+            "card_issuer": "Axis",
+            "funding": "multiple",
+            "funding_sources": ["UPI", "wallet"],
+            "printed_month": 9,
+            "printed_day": 18,
+        },
+    }  # No source IDs, per-method amounts, invented year or income/expense draft.
+
+
+@pytest.mark.parametrize(
+    ("caption", "context"),
+    [
+        ("Paid from my bank", "Paid from my bank"),
+        ("HDFC paid", "HDFC paid"),
+        ("paid via HDFC bank", "paid via HDFC bank"),
+        ("please log this payment", ""),
+    ],
+)
+async def test_caption_can_name_source_even_if_other_bank_received_payment(
+    ready, monkeypatch, caption, context
+):
+    r = await bill_preview(
+        ready,
+        monkeypatch,
+        {
+            "card_issuer": "Axis",
+            "caption_relation": "conflict",
+            "conflict_field": "direction",
+            "funding": "multiple",
+            "funding_sources": ["UPI", "wallet"],
+        },
+        caption,
+    )
+    assert r["kind"] == "card_repayment" and r["caption_context"] == context
+    assert r["repayment"]["funding"] == "multiple" and "funding_bank" not in r["repayment"]
+
+
+async def test_explicitly_different_payer_bank_is_a_specific_clarification(ready, monkeypatch):
+    r = await bill_preview(ready, monkeypatch, {"funding_bank": "Axis"}, "Paid via HDFC")
+    assert r["kind"] == "clarify" and r["reason"] == "account"
+    assert "repayment" not in r and "caption_context" not in r
+
+
+async def test_bank_caption_is_not_complementary_to_a_wallet_only_receipt(ready, monkeypatch):
+    r = await bill_preview(
+        ready, monkeypatch, {"funding": "single", "funding_sources": ["wallet"]}, "paid via HDFC"
+    )
+    assert r["kind"] == "clarify" and r["reason"] == "account"
+
+
+@pytest.mark.parametrize(
+    ("wallet", "other", "sources", "amount"),
+    [
+        ("Wallet used: ₹13.75", "", ["UPI", "wallet"], 1375),
+        ("Paid from CRED Pay balance: INR 13.75", "", ["bank", "wallet"], 1375),
+        ("₹13.75 deducted from wallet", "", ["wallet", "debit card"], 1375),
+        ("Wallet ₹13.75", "UPI INR 850", ["UPI", "wallet"], 1375),
+        ("Wallet used ₹13.75", "UPI ₹850.01", ["UPI", "wallet"], None),
+        ("Wallet ₹13.75", "", ["UPI", "wallet"], None),
+        ("UPI + wallet ₹863.75", "", ["UPI", "wallet"], None),
+        ("Wallet used ₹863.75", "", ["UPI", "wallet"], None),
+        ("Wallet used ₹930", "", ["UPI", "wallet"], None),
+        ("Wallet used ₹0", "", ["UPI", "wallet"], None),
+        ("Wallet used 13.75", "", ["UPI", "wallet"], None),
+        ("Wallet balance ₹13.75", "UPI ₹850", ["UPI", "wallet"], None),
+        ("Cashback earned in wallet: ₹13.75", "UPI ₹850", ["UPI", "wallet"], None),
+        ("Wallet used ₹13.75", "", ["wallet", "UPI", "other"], None),
+        ("Wallet used ₹13.75", "", ["wallet", "cash"], None),
+    ],
+)
+async def test_wallet_share_requires_exact_role_and_belongs_to_one_two_source_payment(
+    ready, monkeypatch, wallet, other, sources, amount
+):
+    r = await bill_preview(
+        ready,
+        monkeypatch,
+        {
+            "funding": "multiple",
+            "funding_sources": sources,
+            "wallet_allocation_quote": wallet,
+            "other_allocation_quote": other,
+        },
+    )
+    assert r["kind"] == "card_repayment"
+    assert r["repayment"].get("wallet_paise") == amount
+    assert "wallet_allocation_quote" not in r and "other_allocation_quote" not in r
+
+
+async def test_command_naming_a_different_kind_of_payment_is_not_neutral(ready, monkeypatch):
+    r = await bill_preview(
+        ready,
+        monkeypatch,
+        {
+            "subject": "expense",
+            "bill_status": "not_a_bill",
+            "caption_relation": "conflict",
+            "conflict_field": "direction",
+        },
+        "log this card repayment",
+    )
+    assert r["kind"] == "clarify" and r["reason"] == "direction"
+
+
+@pytest.mark.parametrize(
+    ("printed", "model_day", "expected", "partial"),
+    [
+        ("19 September 2025", "2025-09-19", "2025-09-19", None),
+        ("2025-09-19", None, "2025-09-19", None),
+        ("September 19", "2025-09-19", None, (9, 19)),
+        ("September 19 10:09 AM", None, None, (9, 19)),
+        ("19 September 2025, 17:24", "2025-09-19", "2025-09-19", None),
+        ("19 September 2025 at 10:09 am", None, "2025-09-19", None),
+        ("19 September 2025, 27:24", "2025-09-19", None, None),
+        ("29 Feb", None, None, (2, 29)),
+        ("30 Feb", "2025-02-28", None, None),
+        ("09/10/2025", "2025-10-09", None, None),
+        ("18 September 2025", "2025-09-19", None, None),
+        ("", "2025-09-19", None, None),
+    ],
+)
+async def test_only_full_unambiguous_receipt_evidence_can_supply_year(
+    ready, monkeypatch, printed, model_day, expected, partial
+):
+    r = await bill_preview(
+        ready,
+        monkeypatch,
+        {
+            "printed_payment_date": printed,
+            "payment_date": model_day,
+        },
+    )
+    assert r.get("occurred_on") == expected
+    observed = r["repayment"]
+    assert observed.get("printed_month") == (partial[0] if partial else None)
+    assert observed.get("printed_day") == (partial[1] if partial else None)
+
+
+@pytest.mark.parametrize(
+    ("caption_date", "expected", "reason"),
+    [
+        ("on 18 Sep", None, None),
+        ("on 18 Sep 2025", "2025-09-18", None),
+        ("on 19 Sep 2025", None, "date"),
+    ],
+)
+async def test_caption_date_cannot_accidentally_supply_missing_year_or_contradict_day(
+    ready, monkeypatch, caption_date, expected, reason
+):
+    r = await bill_preview(
+        ready,
+        monkeypatch,
+        {
+            "printed_payment_date": "18 Sep",
+            "date_quote": caption_date,
+            "amount_quote": "₹863.75",
+        },
+        f"₹863.75 {caption_date}",
+    )
+    assert r.get("occurred_on") == expected and r.get("reason") == reason
+    if not reason:
+        assert r["caption_context"] == ""  # Matching caption, not an absent/unchecked caption.
+
+
+@pytest.mark.parametrize(
+    ("visual", "reason"),
+    [
+        ({"bill_status": "not_completed"}, "status"),
+        ({"bill_status": "uncertain"}, "status"),
+        ({"bill_status": "not_a_bill"}, "status"),
+        ({"subject": "card_bill_unpaid"}, "status"),
+        ({"subject": "income", "bill_status": "not_completed"}, "status"),
+        ({"currency": "other"}, "amount"),
+        ({"amount_paise": 0}, "amount"),
+    ],
+)
+async def test_unconfirmed_or_unpriced_card_receipt_never_creates_a_movement(
+    ready, monkeypatch, visual, reason
+):
+    r = await bill_preview(ready, monkeypatch, visual, "log this payment")
+    assert r["kind"] == "clarify" and r["reason"] == reason and "repayment" not in r
+
+
+async def test_a_card_purchase_is_not_a_card_bill_and_matched_caption_is_present(
+    ready, monkeypatch
+):
+    r = await bill_preview(
+        ready,
+        monkeypatch,
+        {
+            "subject": "expense",
+            "bill_status": "not_a_bill",
+            "category": "food",
+            "card_issuer": "Axis",
+            "amount_quote": "₹863.75",
+        },
+        "₹863.75",
+    )
+    assert r == {
+        "kind": "transaction",
+        "suggestion": "Paid ₹863.75 for food",
+        "caption_context": "",
+    }
+
+
+async def test_conflicting_amount_and_source_count_unknown_never_guess_allocation(
+    ready, monkeypatch
+):
+    r = await bill_preview(
+        ready,
+        monkeypatch,
+        {
+            "amount_quote": "₹54",
+            "funding": "multiple",
+            "funding_sources": [],
+        },
+        "Paid ₹54",
+    )
+    assert r["kind"] == "clarify" and r["reason"] == "amount" and "repayment" not in r
+    result = await bill_preview(ready, monkeypatch, {"funding": "multiple"})
+    assert result["repayment"] == {
+        "amount_paise": 86375,
+        "funding": "multiple",
+        "funding_sources": [],
+    }
+
+
 @pytest.mark.parametrize(
     ("subject", "visible_date", "expected"),
     [
