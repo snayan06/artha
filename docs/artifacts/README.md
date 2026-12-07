@@ -67,6 +67,7 @@ Use lowercase kebab-case and include the milestone or date when useful:
 - [Production release acceptance](qa/2026-08-06-production-release-acceptance.md)
 - [Web Interface Guidelines audit](qa/2026-08-06-web-interface-guidelines-audit.md)
 - [V1 QA scenario matrix](qa/v1-scenario-matrix.md)
+- [Card-bill screenshots: bank captions, wallet splits and interrupted drafts](qa/card-bill-screenshots.md)
 - [V1 public-release verification](qa/v1-public-release.md)
 - [Production staging verification](qa/production-staging-verification.md)
 - [Personal Supabase launch verification](qa/2026-08-04-personal-supabase.md)

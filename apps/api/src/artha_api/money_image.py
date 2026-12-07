@@ -273,7 +273,7 @@ def _receipt_date(raw: str, today: date) -> tuple[date | None, tuple[int, int] |
 # separately labelled amounts that reconcile exactly. A bill total, an available
 # wallet balance and earned cashback must never be repurposed as wallet funding.
 _AMOUNT_TOKEN = r"(?:₹\s*|(?:rs\.?|inr)\s*)[0-9][0-9,]*(?:\.[0-9]{1,2})?"
-_WALLET_LABEL = r"(?:wallet|(?:(?:cred|amazon)\s+pay|cred|pay)\s+balance)"
+_WALLET_LABEL = r"(?:wallet(?:\s+balance)?|(?:(?:cred|amazon)\s+pay|cred|pay)\s+balance)"
 _BANK_LABEL = r"(?:upi|bank|debit card|net\s?banking)"
 _APPLIED = r"(?:used|applied|redeemed|paid|debited|contributed|deducted)"
 
@@ -290,6 +290,8 @@ def _funding_quote(value: str, label: str, today: date) -> tuple[int, bool] | No
         (True, rf"(?P<value>{_AMOUNT_TOKEN})\s+{_APPLIED}\s+(?:by|via|from|using|with)\s+{label}"),
         (False, rf"{label}{sep}(?P<value>{_AMOUNT_TOKEN})"),
     ]:
+        if not role and label == _WALLET_LABEL and re.match(r"wallet\s+balance\b", text):
+            continue  # An unlabeled account balance is not evidence that it was spent.
         if match := re.fullmatch(pattern, text):
             found = capture_values(match["value"], today, [])
             if found:

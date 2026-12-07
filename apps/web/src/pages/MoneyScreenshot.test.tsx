@@ -65,6 +65,18 @@ describe('Screenshot review',()=>{
     await user.click(screen.getByRole('button',{name:'Close original screenshot'}))
     expect(trigger).toHaveFocus();expect(read).not.toHaveBeenCalled()
   })
+  it('re-reads the same image without its conflicting caption and excludes it from the downstream draft',async()=>{
+    vi.spyOn(images,'prepareScreenshot').mockResolvedValue(jpg)
+    const read=vi.spyOn(images,'readScreenshot').mockResolvedValueOnce({kind:'clarify',suggestion:'The amounts differ.'})
+      .mockResolvedValueOnce({kind:'transaction',suggestion:'Paid ₹32',occurredOn:'2025-05-09',captionContext:'stale content'})
+    const {onUse}=show(true);const user=await select()
+    await user.click(screen.getByRole('button',{name:'Send screenshot'}))
+    await user.click(await screen.findByRole('button',{name:'Read screenshot without message'}))
+    await screen.findByText(/original message is not included/)
+    expect(read.mock.calls.map(c=>[c[0],c[3]])).toEqual([[jpg,'My note'],[jpg,'']])
+    await user.click(screen.getByRole('button',{name:'Prepare transaction draft'}))
+    expect(onUse).toHaveBeenCalledExactlyOnceWith('Paid ₹32 on 2025-05-09')
+  })
   it('discards a removed image and ignores its late answer, even if the provider completes',async()=>{
     vi.spyOn(images,'prepareScreenshot').mockResolvedValue(jpg)
     let resolve!: (value:images.ImageSuggestion)=>void
