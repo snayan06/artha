@@ -18,7 +18,7 @@ export function Shell({ children, userEmail, onSignOut, moneyWorkspace = false, 
   const overviewLabel = new Intl.DateTimeFormat('en-IN', { month: 'long' }).format(new Date())
   const privateDestinations = [
     {to:'/money',label:'Money chat',icon:MessageCircle,active:['/', '/assistant', '/money', '/add'].includes(path)},
-    {to:'/money/dashboard',label:'Dashboard',icon:BookOpen,active:['/dashboard','/money/dashboard'].includes(path)},
+    {to:'/money/dashboard',label:'Dashboard',icon:BookOpen,active:['/dashboard','/money/dashboard','/money/review'].includes(path)},
     {to:'/transactions',label:'Activity',icon:List,active:['/transactions','/shared'].includes(path)}
   ] as const
 

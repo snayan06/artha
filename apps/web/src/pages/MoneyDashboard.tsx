@@ -83,6 +83,7 @@ export function MoneyDashboard({ scope, setScope, ctx, refresh, onOpen, children
       <ul>{categories.slice(0,3).map(categoryRow)}</ul>
       {categories.length>3 && <details><summary>More categories ({categories.length-3})</summary><ul>{categories.slice(3).map(categoryRow)}</ul></details>}
     </section>}
+    <button type="button" className="money-account-link" onClick={()=>navigate('/money/review',{month:scope.month})}>Open monthly money review →</button>
     <button type="button" className="money-account-link" onClick={()=>navigate('/money',{pendingOnly:true})}>Review unsaved drafts →</button>
     {!drill.kind && !drill.merchant && <details className="money-companion"><summary>Reports for this view</summary>
       {children}</details>}

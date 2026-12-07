@@ -8,6 +8,7 @@ Updated: 7 December 2026
 | Focus | Delivery |
 | --- | --- |
 | Daily use | Show transactions first; keep bank money separate from credit-card debt. Verify typed capture and receipts with an optional message. Track use via aggregate action counts, not financial content. |
+| Monthly review | [In-app report](artifacts/product/monthly-money-review.md) for a completed month or this month to date: grouped purchases, income, received refunds, card repayments and other account movements. Email is intentionally off. |
 | Next: monthly budgets | After collecting a representative month, let the owner set expected income and a monthly limit, then compare against actual spending across bank and card. No automatic budget, income posting or changes to old months. [Acceptance checklist B1–B3](TASKS.md#next-after-daily-tracking-monthly-budgets). |
 
 **Everyday shorthand:** [release #83 and hosted verification](https://github.com/snayan06/artha/pull/83) · [LLM-first capture and test plan](artifacts/qa/money-chat-shorthand.md).

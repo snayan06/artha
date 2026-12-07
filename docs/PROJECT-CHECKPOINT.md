@@ -16,6 +16,16 @@ web and API deployments, CI, CodeQL and a signed-in model check all passed. The 
 [monthly budget backlog](TASKS.md#next-after-daily-tracking-monthly-budgets) is a later
 sprint, not a live feature. Expected salary belongs to a plan, not to the ledger until received.
 
+**Daily tracking release:** [#84](https://github.com/snayan06/artha/pull/84) merged
+to main. Both production deployments and main CI/CodeQL passed. The dashboard lists
+transactions before separate bank/cash and credit-card balances; a current card balance
+is not a billed statement. The live signed-in account-position check and private
+usage-counter installation check passed. Usage reports contain only fixed action counts.
+
+**Monthly review decision:** reports belong to the signed-in Artha dashboard. No email
+provider, subscription, email schedule, or chat reminder is part of this release.
+See [the monthly review brief](artifacts/product/monthly-money-review.md) before changing this choice.
+
 **Money Chat capture:** [Model-first shorthand and purchase lists](artifacts/qa/money-chat-shorthand.md).
 The planner sees the complete message before choosing a report, one draft or a batch. A draft
 is not a ledger entry. The personal audit is private, outside Git; no historical purchases
