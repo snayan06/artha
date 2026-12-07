@@ -46,14 +46,21 @@ class WorkersPlanner:
             raise PlannerError
         return await self._request(model, instruction, note)
 
-    async def choose_jpeg[T: BaseModel](self, model: type[T], instruction: str, jpeg: str) -> T:
+    async def choose_jpeg[T: BaseModel](
+        self, model: type[T], instruction: str, jpeg: str, caption: str = ""
+    ) -> T:
         if not 0 < len(jpeg) <= 4 * ((2 * 1024 * 1024 + 2) // 3):
             raise PlannerError
         return await self._request(
             model,
             instruction,
             [
-                {"type": "text", "text": "Classify the attached image using the schema."},
+                {
+                    "type": "text",
+                    "text": json.dumps({"user_caption": caption}, ensure_ascii=False)
+                    if caption
+                    else "Classify the attached image using the schema.",
+                },
                 {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + jpeg}},
             ],
         )

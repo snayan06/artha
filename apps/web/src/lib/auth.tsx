@@ -3,6 +3,7 @@ import { createClient, type Session, type SupabaseClient, type User } from '@sup
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { configureApiAccessTokenProvider } from './api'
 import { confirmEmailCode, requestEmailCode } from './authEmailCode'
+import { configureUsageSink } from './productUsage'
 
 export type AuthStatus = 'demo' | 'loading' | 'session_unavailable' | 'authenticated' | 'unauthenticated' | 'error'
 export const SESSION_CHECK_TIMEOUT_MS = 8_000
@@ -152,6 +153,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [recovery, setRecovery] = useState<AuthRecovery | null>(null)
   const retry = useRef<(() => void) | null>(null)
   const revision = useRef(0)
+
+  useEffect(() => {
+    const client = status === 'authenticated' && !demo ? getSupabaseClient() : null
+    configureUsageSink(client ? async action => {
+      await client.rpc('record_product_usage', { p_event: action }).abortSignal(AbortSignal.timeout(4000))
+    } : null)
+    return () => configureUsageSink(null)
+  }, [demo, status])
 
   useEffect(() => {
     if (demo) {

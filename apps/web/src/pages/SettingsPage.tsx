@@ -8,6 +8,7 @@ import { AppLink, useRouter } from '../lib/router'
 import type { AssistantRuntimeStatus, ManagedAccount } from '../types'
 import { AccountManagementPanel } from '../components/AccountManagementPanel'
 import { ChatPrivacyStatus } from '../components/AiRouteStatus'
+import { UsagePrivacy } from '../components/UsagePrivacy'
 
 type AssistantStatusState =
   | { phase: 'loading' }
@@ -86,6 +87,7 @@ export function SettingsPage({ onAccountChanged,ownerId }: { onAccountChanged?: 
           <p>Provider: {provider}, configured server-side.</p>
           {runtimeStatus?.provider==='gemini' && <p>Quick Add’s Gemini requests use <code>store=false</code>. This does not describe Money Chat or guarantee provider retention.</p>}
           <p>Vercel analytics receives no financial text, amounts, emails, account or member names, or assistant questions.</p>
+          <UsagePrivacy />
         </div>
       </details>
     </div>

@@ -156,7 +156,7 @@ class PlannerQuotaError(PlannerError):
 
 class ImagePlanner(Protocol):
     async def choose_jpeg[T: BaseModel](
-        self, model: type[T], instruction: str, jpeg: str, /
+        self, model: type[T], instruction: str, jpeg: str, caption: str = "", /
     ) -> T: ...
 
 

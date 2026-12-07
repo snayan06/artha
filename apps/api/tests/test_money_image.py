@@ -65,6 +65,123 @@ def client(app):
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
 
 
+@pytest.mark.parametrize("provider", ["gemini", "cloudflare"])
+async def test_image_and_caption_delivered_together_as_user_input(ready, monkeypatch, provider):
+    from artha_api import money_cloudflare as cf
+
+    caption = "₹217 office commute from Practice card on 6th dec 2025"
+    seen = []
+
+    def transport(request):
+        wire = json.loads(request.content)
+        if provider == "gemini":
+            parts = wire["input"]
+            assert caption not in wire["system_instruction"] and wire["store"] is False
+        else:
+            assert wire["messages"][1]["role"] == "user"
+            parts = wire["messages"][1]["content"]
+            assert caption not in wire["messages"][0]["content"]
+        assert json.loads(parts[0]["text"]) == {"user_caption": caption}
+        assert parts[1]["type"] in {"image", "image_url"}
+        facts = {
+            "subject": "expense",
+            "currency": "INR",
+            "amount_paise": 21700,
+            "category": "transport",
+            "payment_date": "2025-12-06",
+            "caption_relation": "consistent",
+            "amount_quote": "₹217",
+            "date_quote": "on 6th dec 2025",
+        }
+        output = json.dumps(facts)
+        seen.append(True)
+        if provider == "cloudflare":
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "finish_reason": "stop",
+                            "message": {"role": "assistant", "content": output},
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "status": "completed",
+                "steps": [{"type": "model_output", "content": [{"type": "text", "text": output}]}],
+            },
+        )
+
+    if provider == "cloudflare":
+        monkeypatch.setenv("ARTHA_MONEY_CHAT_PRIVATE_PROVIDER", "cloudflare")
+        monkeypatch.setenv("ARTHA_CLOUDFLARE_TIER", "free_verified")
+        monkeypatch.setenv("ARTHA_CLOUDFLARE_ACCOUNT_ID", "b" * 32)
+        monkeypatch.setenv("ARTHA_CLOUDFLARE_API_TOKEN", "synthetic-only")
+        cf_planner = cf.WorkersPlanner
+        monkeypatch.setattr(
+            cf,
+            "WorkersPlanner",
+            lambda *a: cf_planner(*a, transport=httpx.MockTransport(transport)),
+        )
+    else:
+        monkeypatch.setattr(
+            routes,
+            "GeminiPlanner",
+            lambda key: GeminiPlanner(key, transport=httpx.MockTransport(transport)),
+        )
+    async with client(ready) as c:
+        label = (await c.get(STATUS)).json()["provider"]
+        r = await c.post(
+            URL, json={**payload(), "caption": caption}, headers={"X-Artha-Provider": label}
+        )
+    assert seen == [True] and r.status_code == 200
+    assert r.json() == {
+        "kind": "transaction",
+        "suggestion": "Paid ₹217 for transport",
+        "occurred_on": "2025-12-06",
+        "caption_context": "office commute from Practice card",
+    }
+
+
+@pytest.mark.parametrize(
+    ("caption", "relation", "amount", "day"),
+    [
+        ("Paid ₹87", "conflict", "₹87", ""),
+        ("Paid ₹87", "consistent", "₹87", ""),  # model incorrectly agreed
+        ("Paid 87", "consistent", "", ""),  # model dropped conflicting literal
+        ("Paid ₹217 on 15 March 2025", "consistent", "₹217", "on 15 March 2025"),
+        ("from Cash", "consistent", "made up", ""),
+    ],
+)
+async def test_conflict_or_unverifiable_quotes_never_become_a_purchase(
+    ready, monkeypatch, caption, relation, amount, day
+):
+    class Planner:
+        async def choose_jpeg(self, model, instruction, jpeg, actual_caption):
+            assert actual_caption == caption
+            return model.model_validate(
+                {
+                    "subject": "expense",
+                    "currency": "INR",
+                    "amount_paise": 21700,
+                    "category": "transport",
+                    "payment_date": "2025-03-14",
+                    "caption_relation": relation,
+                    "amount_quote": amount,
+                    "date_quote": day,
+                }
+            )
+
+    monkeypatch.setattr(routes, "GeminiPlanner", lambda *_: Planner())
+    async with client(ready) as c:
+        result = (await c.post(URL, json={**payload(), "caption": caption})).json()
+    assert result["kind"] == "clarify" and "don’t clearly match" in result["suggestion"]
+    assert "caption_context" not in result and "occurred_on" not in result
+
+
 @pytest.mark.parametrize(
     ("subject", "visible_date", "expected"),
     [
@@ -179,6 +296,9 @@ async def test_worker_at_capacity_rejects_without_read(ready, monkeypatch):
         ({"mime_type": "image/png"}, 415),
         ({"image_base64": MARKER}, 400),
         ({"image_base64": None}, 400),
+        ({"caption": ["not text"]}, 400),
+        ({"caption": "x" * 1201}, 400),
+        ({"caption": "secret\u0000"}, 400),
     ],
 )
 async def test_invalid_request_never_echoes_body(ready, change, code):

@@ -3,7 +3,22 @@
 Start with [`PROJECT-CHECKPOINT.md`](PROJECT-CHECKPOINT.md) for the current
 handoff and release guard.
 
-Updated: 30 November 2026
+Updated: 7 December 2026
+
+## Next after daily tracking: monthly budgets
+
+These are planned, not available in the app. The owner chooses a plan for each
+India calendar month; the app does not infer a salary or a budget from the bank balance.
+
+- [ ] **B1 — Set the month.** Enter expected take-home income and a spending limit.
+  Copy last month only on request. Do not post expected salary to the ledger.
+- [ ] **B2 — Compare plan with actuals.** Show planned, spent and remaining, with
+  optional category limits. Use the owner's confirmed personal share of purchases
+  from both bank and card. Card bill payments, transfers and balance corrections
+  are not spending. State the treatment of posted refunds and test it before launch.
+- [ ] **B3 — Review and revise.** Changing a limit affects only the selected month;
+  drill through to matching transactions. Empty history means “not recorded,” not
+  proof there was no spending. Test over-budget, no-income-yet, shared and late entries.
 
 ## Money Chat release and next work
 

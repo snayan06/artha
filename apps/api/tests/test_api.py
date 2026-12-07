@@ -350,6 +350,7 @@ async def test_credit_card_payment_reduces_cash_and_outstanding_without_new_spen
     card_id = card.json()["id"]
     bank_id = account_id(bootstrapped, "HDFC UPI")
     before_dashboard = (await client.get("/api/v1/dashboard")).json()
+    before_position = (await client.get("/api/v1/accounts/position")).json()
     before_accounts = {
         account["id"]: account for account in (await client.get("/api/v1/accounts")).json()
     }
@@ -381,6 +382,9 @@ async def test_credit_card_payment_reduces_cash_and_outstanding_without_new_spen
         before_accounts[bank_id]["current_balance_paise"] - 20_000
     )
     assert after_accounts[card_id]["current_balance_paise"] == -30_000
+    after_position = (await client.get("/api/v1/accounts/position")).json()
+    assert after_position["available_paise"] == before_position["available_paise"] - 20_000
+    assert after_position["card_owed_paise"] == before_position["card_owed_paise"] - 20_000
     assert after_dashboard["total_balance_paise"] == before_dashboard["total_balance_paise"]
     assert after_dashboard["spend_paise"] == before_dashboard["spend_paise"]
     assert after_dashboard["income_paise"] == before_dashboard["income_paise"]

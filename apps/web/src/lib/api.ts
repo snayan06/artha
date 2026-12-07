@@ -771,6 +771,32 @@ export async function getManagedAccounts(): Promise<ManagedAccount[]> {
   })
 }
 
+export interface AccountPosition {
+  accounts: ManagedAccount[]
+  available: number | null
+  owed: number | null
+  cardCredit: number | null
+}
+
+export async function getAccountPosition(): Promise<AccountPosition> {
+  // The offline demo can list its accounts but does not calculate live totals.
+  if (DEMO_MODE) return {accounts: (await getManagedAccounts()).filter(a=>!a.isArchived), available:null, owed:null, cardCredit:null}
+  const raw = await request<unknown>('/api/v1/accounts/position')
+  if (!isJsonObject(raw) || !Array.isArray(raw.accounts)) throw new Error('Invalid balance summary')
+  const money = (v: unknown, signed=false): number => {
+    if (typeof v !== 'number' || !Number.isSafeInteger(v) || (!signed && v<0)) throw new Error('Invalid balance total')
+    return v
+  }
+  const accounts = raw.accounts.map(item => {
+    if (!isJsonObject(item)) throw new Error('Invalid balance row')
+    money(item.current_balance_paise, true)
+    const account = mapManagedAccount(item)
+    if (!account || account.isArchived || account.currency !== 'INR') throw new Error('Invalid balance row')
+    return account
+  })
+  return {accounts, available:money(raw.available_paise,true), owed:money(raw.card_owed_paise), cardCredit:money(raw.card_credit_paise)}
+}
+
 async function managedAccountMutation(path: string, method: 'POST' | 'PATCH', body?: unknown, key: string = crypto.randomUUID()): Promise<ManagedAccount> {
   const raw = await request<unknown>(path, {
     method,

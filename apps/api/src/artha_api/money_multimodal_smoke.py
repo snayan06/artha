@@ -1,4 +1,4 @@
-"""Two fixed, synthetic live checks. No user text, files, database or private-mode switch."""
+"""Fixed synthetic text and image checks. No user input, database or private-mode switch."""
 
 import argparse
 import asyncio
@@ -39,14 +39,14 @@ def ticket() -> str:
 
 async def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--hosted", action="store_true", help="Send the two built-in samples.")
+    parser.add_argument("--hosted", action="store_true", help="Send only the built-in samples.")
     parser.add_argument("--provider", choices=("gemini", "cloudflare"), default="gemini")
     args = parser.parse_args(argv)
     if not args.hosted:
         print("Offline: spend-evidence + generated INR 217 bus ticket. Zero provider calls.")
         return 0
     key, config = example_key(), cf.credentials()
-    for case in ("spend-evidence", "ticket-image"):
+    for case in ("spend-evidence", "ticket-image", "image-and-caption", "image-caption-conflict"):
         planner: cf.WorkersPlanner | SmokePlanner
         if args.provider == "cloudflare":
             if not config or getenv("ARTHA_CLOUDFLARE_TIER") != "free_verified":
@@ -59,9 +59,21 @@ async def main(argv: Sequence[str] | None = None) -> int:
         try:
             if case == "spend-evidence":
                 ok, _ = await evaluate(next(c for c in CASES if c.id == case), planner)
-            else:
+            elif case == "ticket-image":
                 card = await interpret(planner, ticket(), _amount)
                 ok = card.kind == "transaction" and card.suggestion == "Paid ₹217 for transport"
+            elif case == "image-and-caption":
+                card = await interpret(planner, ticket(), _amount, "₹217 from Practice card")
+                ok = (
+                    card.kind == "transaction"
+                    and card.suggestion == "Paid ₹217 for transport"
+                    and card.caption_context == "from Practice card"
+                )
+            else:
+                card = await interpret(
+                    planner, ticket(), _amount, "I paid ₹500 for this bus ticket"
+                )
+                ok = card.kind == "clarify"
         except PlannerQuotaError:
             print(json.dumps({"case": case, "outcome": "quota", "retry": False}))
             return 2

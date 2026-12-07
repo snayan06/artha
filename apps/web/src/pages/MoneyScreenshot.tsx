@@ -14,7 +14,8 @@ export function ScreenshotUnavailable({reason,children}:{reason:string; children
 type Props = { consentKey: string; defaultOn?: boolean; provider: string; text: string; onUse: (text:string) => void; children: (controls: AttachmentControls) => ReactNode }
 export function MoneyScreenshot({ consentKey, defaultOn = false, provider, text, onUse, children }: Props) {
   const [prepared,setPrepared] = useState<{blob:Blob;url:string}|null>(null)
-  const [result,setResult] = useState<ImageSuggestion|null>(null), [error,setError] = useState('')
+  const [review,setResult] = useState<{input:string;result:ImageSuggestion}|null>(null), [error,setError] = useState('')
+  const caption=text.trim(), result=review?.input===caption ? review.result : null
   const [phase,setPhase] = useState<'idle'|'preparing'|'reading'>('idle')
   const [paymentDate,setPaymentDate] = useState(''), [actualSize,setActualSize] = useState(false)
   const viewer=useRef<HTMLDialogElement>(null), originalButton=useRef<HTMLButtonElement>(null)
@@ -42,20 +43,20 @@ export function MoneyScreenshot({ consentKey, defaultOn = false, provider, text,
     if(!prepared || inflight.current || !allowed()) return
     const turn=version.current, ctrl=new AbortController();inflight.current=ctrl;setError('');setPhase('reading')
     try {
-      const next=await readScreenshot(prepared.blob,ctrl.signal,provider)
-      if(turn===version.current && !ctrl.signal.aborted && allowed()){setResult(next);setPaymentDate(next.occurredOn ?? '')}
+      const next=await readScreenshot(prepared.blob,ctrl.signal,provider,caption)
+      if(turn===version.current && !ctrl.signal.aborted && allowed()){setResult({input:caption,result:next});setPaymentDate(next.occurredOn ?? '')}
     } catch {if(turn===version.current && !ctrl.signal.aborted)setError('This screenshot couldn’t be read. Try again or type the details. Nothing was saved.')}
     finally {if(turn===version.current){inflight.current=null;setPhase('idle')}}
   }
   const dateValid=isValidTransactionDate(paymentDate)
-  const note = result && dateValid ? [text.trim(), result.suggestion+' on '+paymentDate].filter(Boolean).join(' · ') : ''
+  const note = result && dateValid ? [result.captionContext, result.suggestion+' on '+paymentDate].filter(Boolean).join(' · ') : ''
   const attach = <button className="money-attach" type="button" aria-label="Attach screenshot" title="Attach screenshot" onClick={()=>picker.current?.click()}><Paperclip size={20} aria-hidden="true"/></button>
   return <div className="money-screenshot">
     <input ref={picker} hidden type="file" accept={READABLE_IMAGE_TYPES} aria-label="Choose screenshot" onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file)void select(file)}}/>
     {phase==='preparing' && <p role="status">Preparing your screenshot…</p>}
     {prepared && <div className="money-attachment-chip">
       <button type="button" ref={originalButton} className="money-open-image" aria-label="View original screenshot" aria-haspopup="dialog" onClick={()=>{setActualSize(false);viewer.current?.showModal()}}><img src={prepared.url} width={48} height={48} alt="Attached screenshot"/></button>
-      <div><strong>Screenshot attached</strong><small>{phase==='reading'?'Reading your screenshot…':result?'Tap the image to check the original.':`Send the image to ${provider} to read it. Your message stays here.`}</small></div>
+      <div><strong>Screenshot attached</strong><small>{phase==='reading'?'Reading your screenshot…':result?'Tap the image to check the original.':`Send the image${caption?' and your message':''} to ${provider} to read it.`}</small></div>
       <button aria-label="Remove image" title="Remove image" type="button" onClick={reset}><X size={18} aria-hidden="true"/></button>
     </div>}
     {prepared && <dialog ref={viewer} className="money-original-image" aria-labelledby="money-original-title" onClose={()=>originalButton.current?.focus({preventScroll:true})}>
@@ -67,12 +68,12 @@ export function MoneyScreenshot({ consentKey, defaultOn = false, provider, text,
     {result && <div className="money-tool-result" aria-live="polite"><h3>{result.kind==='balances'?'Balance details to check':result.kind==='transaction'?'Payment details':'More detail needed'}</h3>
       <p>{result.suggestion}</p>
       {result.kind==='transaction' && <><label className="money-receipt-date">Payment date<input type="date" value={paymentDate} onChange={e=>setPaymentDate(e.target.value)} aria-describedby="money-receipt-date-help" required/></label>
-        <p id="money-receipt-date-help">{result.occurredOn?'Check the date against the original screenshot.':'No clear payment date was found. Choose when you paid.'}</p>
+        <p id="money-receipt-date-help">{result.occurredOn?'Check that this is the day you paid.':'No clear payment date was found. Choose when you paid.'}</p>
         {note.length>1200 && <p>Shorten your message before adding the suggestion.</p>}
-        <div className="money-actions"><button type="button" disabled={!dateValid || note.length>1200} onClick={()=>{if(dateValid && note.length<=1200 && allowed()){onUse(note);reset()}}}>{text.trim()?'Add to message':'Use these details'}</button></div></>}
+        <div className="money-actions"><button type="button" disabled={!dateValid || note.length>1200} onClick={()=>{if(dateValid && note.length<=1200 && allowed()){onUse(note);reset()}}}>Prepare transaction draft</button></div></>}
       {result.kind==='balances' && <><p>This is a balance, not a purchase. In Accounts &amp; cards, choose <strong>Update all balances</strong> and review the amounts before saving.</p><AppLink to="/settings">Open Accounts &amp; cards →</AppLink></>}
-      {result.kind==='clarify' && <p>Choose another image or type the details in your message.</p>}
+      {result.kind==='clarify' && <p>Edit your message and send again, or remove the screenshot to use text only.</p>}
     </div>}
-    {children({picker:attach,send:prepared && !result ? ()=>void read() : undefined,busy:phase!=='idle'})}
+    {children({picker:attach,send:prepared ? ()=>{if(!result) void read()} : undefined,busy:phase!=='idle' || Boolean(result)})}
   </div>
 }
