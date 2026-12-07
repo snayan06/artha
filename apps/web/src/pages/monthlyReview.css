@@ -1,0 +1,17 @@
+.monthly-review{--rv-border:#dbe4de;--rv-muted:#4d6358;--rv-focus:#edf5ef;--rv-accent:#245b46;max-width:44rem;margin:0 auto;color:inherit;line-height:1.5;overflow-wrap:anywhere}
+.dark .monthly-review{--rv-border:#394d43;--rv-muted:#b6c8be;--rv-focus:#1e342a;--rv-accent:#a2d6b8}
+.monthly-review header,.monthly-review footer{border-color:var(--rv-border);border-style:solid;border-width:0 0 1px;padding-bottom:1.15rem}
+.monthly-review h1{font-size:clamp(1.85rem,5vw,2.6rem);font-weight:700;letter-spacing:-.045em;line-height:1.15;margin:.3rem 0 1.1rem}
+.monthly-review h2{font-size:1.25rem;letter-spacing:-.025em;font-weight:700;margin:1.55rem 0 .55rem}
+.monthly-review h3{font-weight:650;display:flex;gap:1rem;justify-content:space-between;margin:1.1rem 0 .35rem}
+.monthly-review h3 span,.monthly-review dd,.monthly-review strong{font-variant-numeric:tabular-nums}
+.monthly-review .review-back,.monthly-review button,.monthly-review summary{color:var(--rv-accent);text-decoration:underline;text-underline-offset:3px;cursor:pointer;min-height:44px;display:inline-flex;align-items:center}
+.monthly-review .review-period{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.6rem 1rem}
+.monthly-review label{display:grid;gap:.2rem;font-weight:600}
+.monthly-review input{min-height:44px;background:transparent;color:inherit;border:1px solid var(--rv-border);border-radius:.55rem;padding:.4rem .65rem}
+.monthly-review .review-period span,.monthly-review .review-muted,.monthly-review footer,.review-rows small{color:var(--rv-muted);font-size:.875rem}
+.monthly-review .review-focus{margin:1.2rem 0;padding:1rem 1.1rem;border-inline-start:3px solid var(--rv-accent);border-radius:.25rem;background:var(--rv-focus)}
+.monthly-review .review-amount{font-size:clamp(2rem,5.5vw,2.7rem);font-weight:650;letter-spacing:-.04em;line-height:1.25}
+.monthly-review dl>div,.review-rows li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:.75rem;padding:.6rem 0;border-bottom:1px solid var(--rv-border)}
+.monthly-review dd,.review-rows strong{font-weight:650;text-align:right}.review-rows{list-style:none;padding:0;margin:0}.review-rows small{display:block;font-weight:400}
+.monthly-review .review-muted{margin-top:.5rem}.monthly-review footer{margin-top:1.8rem;padding-top:1rem;border-width:1px 0 0}
