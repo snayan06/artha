@@ -21,6 +21,7 @@ import type { AccountSetupInput, CaptureCategory, Dashboard, EntityId, LedgerAcc
 
 const SETUP_KEY = 'artha.setup.complete'
 const MoneyChat = lazy(() => import('./pages/MoneyChatPage').then(m => ({ default: m.MoneyChatPage })))
+const MonthlyReviewPage = lazy(() => import('./pages/MonthlyReviewPage'))
 const PROFILE_KEY = 'artha.profile'
 const defaultProfile: UserProfile = { displayName: 'You', householdName: 'My household', members: [], isDemo: false }
 const emptyDashboard: Dashboard = {
@@ -408,6 +409,9 @@ function LedgerApp({ userKey, userEmail, onSignOut }: { userKey?: string; userEm
   if (path === '/add') page = <QuickAddPage onConfirm={addTransaction} members={profile.members} onAccountChanged={accountChanged} />
   if (path === '/assistant' && !moneyDestination) page = <AssistantPage initialHandoff={state as { initialQuestion?: string; handoffId?: string } | null} onOpenTransaction={(id) => navigate('/transactions', { selectedTransactionId: id })} />
   if (path === '/settings') page = <SettingsPage ownerId={userKey} onAccountChanged={accountChanged} />
+  if (path === '/money/review' && userKey && !localDemo) page = <Suspense fallback={<p role="status">Opening your monthly review…</p>}>
+    <MonthlyReviewPage key={userKey} initialMonth={(state as {month?:string} | null)?.month} />
+  </Suspense>
 
   return <Shell moneyWorkspace={Boolean(moneyDestination)} privateNavigation={privateNavigation} userEmail={userEmail} onSignOut={onSignOut}>{page}</Shell>
 }

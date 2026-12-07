@@ -49,11 +49,20 @@ from .money_policy import (
     personal_planner,
     private_mode,
 )
+from .monthly_review import Month, MonthlyReview, read_monthly_review
 from .production_routes import ClientDependency, capture_context
 from .schemas import CaptureContextResponse
 from .supabase_rest import SupabaseRestClient
 
 router = APIRouter(prefix="/api/v1/money-chat", tags=["money-chat"])
+
+
+@router.get("/monthly-review", response_model=MonthlyReview)
+async def monthly_review(
+    month: Month, client: ClientDependency, response: Response
+) -> MonthlyReview:
+    response.headers["Cache-Control"] = "private, no-store"
+    return await read_monthly_review(client, month)
 
 
 async def read_overview(
