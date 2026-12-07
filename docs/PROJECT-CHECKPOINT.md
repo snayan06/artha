@@ -2,6 +2,14 @@
 
 Updated: 7 December 2026 (daily tracking and next-month planning)
 
+**Card-bill screenshot follow-up:** A fictional issuer receipt reproduced two faults on the
+previous production version: an ordinary bank caption was called a mismatch, and removing
+the caption turned the same repayment into spending. The screenshot release distinguishes
+the receiving card from the funding bank, treats settlement milestones as one payment and
+asks about an unresolved wallet contribution before preparing any transfers.
+See [the illustrated-workflow explanation](MONEY-ASSISTANT.md#paying-a-credit-card-bill-from-a-screenshot)
+and the generated card-timeline cases in the multimodal smoke suite. No real receipt is a fixture.
+
 **Delivery sequence:** Daily transactions and correct payment sources come first.
 [Shorthand release #83](https://github.com/snayan06/artha/pull/83) is on production main;
 web and API deployments, CI, CodeQL and a signed-in model check all passed. The new
