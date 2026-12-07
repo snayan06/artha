@@ -5,7 +5,7 @@ handoff, release guard and exact resume sequence.
 
 Updated: 7 December 2026
 
-**Everyday shorthand (local QA, not deployed):** [LLM-first capture and test plan](artifacts/qa/money-chat-shorthand.md).
+**Everyday shorthand:** [release #83 and hosted verification](https://github.com/snayan06/artha/pull/83) · [LLM-first capture and test plan](artifacts/qa/money-chat-shorthand.md).
 The release check is one backdated note, one merchant addition and a five-purchase list:
 verify dates, amounts, payment accounts and individually confirmable drafts. Then recheck known
 gaps separately: refund received vs pending, possible repeat submissions, corrections and
