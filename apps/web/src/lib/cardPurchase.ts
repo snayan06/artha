@@ -2,20 +2,21 @@ import type { CaptureAccount, TransactionDraft } from '../types'
 
 // This only restricts payment choices on an expense draft. It never interprets
 // an amount, converts a bill repayment into a purchase, or selects an issuer.
-const creditCard = /\bcredit[\s-]+cards?\b/i
+const cardWording = (text:string) => text.replace(/\b(?:credit[\s-]+cards?|cc)\b/gi,'credit card')
 const otherTender = /\b(?:in|by|via|with|using|from|on)\s+(?:[\w'’-]+\s+){0,3}(?:cash|upi|debit[\s-]+card|bank(?:\s+account)?|wallet)\b|\bpaid\s+cash\b|\b(?:cash|upi|bank transfer|debit card|wallet)\s+for\b/i
 const cardTender = /\b(?:by|via|with|using|from|on)\s+(?:(?!(?:for|at|in|on|to|from|and|with|cash|upi|debit|wallet)\b)[\w'’-]+\s+){0,5}credit[\s-]+card\b/i
 const cardObject = /\breplacement\s+credit[\s-]+card\b|\bcredit[\s-]+card\s+(?:holder|sleeve|replacement)\b/i
 
 export function isCardPurchase(draft: Pick<TransactionDraft, 'kind' | 'sourceText'>): boolean {
-  return draft.kind === 'debit' && creditCard.test(draft.sourceText)
-    && (cardTender.test(draft.sourceText) || !otherTender.test(draft.sourceText) && !cardObject.test(draft.sourceText))
+  const text = cardWording(draft.sourceText)
+  return draft.kind === 'debit' && /\bcredit card\b/i.test(text)
+    && (cardTender.test(text) || !otherTender.test(text) && !cardObject.test(text))
 }
 
 // Old persisted drafts predate typed-account grounding. Require a unique card
 // name attached to the tender, not a merchant elsewhere in the source sentence.
 export function namedPurchaseCard(message: string, accounts: CaptureAccount[]): CaptureAccount | undefined {
-  const normal = (s: string) => s.toLocaleLowerCase().replace(/\bcredit[\s-]+cards?\b/g,'credit card').trim().replace(/\s+/g,' ')
+  const normal = (s: string) => cardWording(s).toLocaleLowerCase().trim().replace(/\s+/g,' ')
   const text = normal(message)
   if (/\bor\b/.test(text)) return
   const tenders = [...text.matchAll(/\bcredit card\b/g)]

@@ -1,4 +1,5 @@
 import { openMoneyStream, request, toApiDraft } from './api'
+import { isValidTransactionDate } from './date'
 import type { TransactionDraft } from '../types'
 
 export type DiaryStatus = 'pending' | 'answered' | 'cancelled' | 'confirmed'
@@ -11,8 +12,9 @@ export type Scope = { month: string; category?: string; account_id?: string; sea
 export type EntrySource = { id: string; label: string; amount_paise: number }
 export type PreviousReport = {operation:ReportQuestion; scope:Scope}
 export type AnswerCard = { kind: 'answer' | 'clarify'; title: string; text: string; rows: EntrySource[]; source_count?: number; amount_paise?: number | null; operation?:ReportQuestion; scope?:Scope; scope_label?:string; calculated_at?:string; destination?:'balances'; surface?:'dashboard'|'chat' }
-export type AgentDraft = { kind: 'draft'; title: string; text: string; draft: { kind: 'expense' | 'income' | 'transfer'; amount_paise: number; description: string; occurred_on: string; account_id?: string | null; to_account_id?: string | null; category?: string | null; tags?: string[] }}
-export type AgentResult = AnswerCard | AgentDraft
+export type AgentDraft = { kind: 'draft'; title: string; text: string; account_grounded?:boolean; draft: { kind: 'expense' | 'income' | 'transfer'; amount_paise: number; description: string; occurred_on: string; account_id?: string | null; to_account_id?: string | null; category?: string | null; tags?: string[] }}
+export type AgentBatch = {kind:'batch_draft'; items:Array<{text:string;draft:AgentDraft['draft']}>}
+export type AgentResult = AnswerCard | AgentDraft | AgentBatch
 export type ReportQuestion = 'spending' | 'income' | 'merchants' | 'compare' | 'refunds'
 export type AgentStatus = { configured: boolean; private_reports: boolean; provider: string; model: string; image_preview?: boolean; default_on?: boolean }
 export type Overview = {
@@ -75,13 +77,33 @@ export function priorChatReport(rows:DiaryRow[],current:DiaryRow): PreviousRepor
   const prior=rows.find(r=>r.id!==current.id && (r.created_at<current.created_at || (r.created_at===current.created_at && r.id<current.id)))
   return prior?.status==='answered' && isAnswer(prior.draft) && prior.draft.surface==='chat' ? previousReport(prior.draft) : undefined
 }
-function isAgentDraft(v: unknown): v is AgentDraft {
-  if (!object(v) || v.kind !== 'draft' || typeof v.text !== 'string' || typeof v.title !== 'string' || !object(v.draft)) return false
-  const d = v.draft
+function draftFields(d: unknown): d is AgentDraft['draft'] {
+  if (!object(d)) return false
   return ['expense','income','transfer'].includes(String(d.kind)) && safePaise(d.amount_paise) &&
-    typeof d.description === 'string' && typeof d.occurred_on === 'string' &&
-    (d.tags == null || (Array.isArray(d.tags) && d.tags.every(t => typeof t === 'string')))
+    d.amount_paise > 0 && d.amount_paise <= 9_999_999_999 && typeof d.description === 'string' && !!d.description.trim() && d.description.length <= 160 &&
+    typeof d.occurred_on === 'string' && isValidTransactionDate(d.occurred_on) &&
+    ['account_id','to_account_id','category'].every(k=>d[k] == null || typeof d[k] === 'string' && d[k].length <= 100) &&
+    (d.tags == null || (Array.isArray(d.tags) && d.tags.length <= 8 && d.tags.every(t => typeof t === 'string' && t.length <= 32)))
 }
+function isAgentDraft(v: unknown): v is AgentDraft {
+  return object(v) && v.kind === 'draft' && typeof v.text === 'string' && typeof v.title === 'string' && draftFields(v.draft)
+}
+export function isAgentBatch(v: unknown): v is AgentBatch {
+  return object(v) && v.kind === 'batch_draft' && Array.isArray(v.items) && v.items.length >= 2 && v.items.length <= 8 &&
+    v.items.every(i=>object(i) && typeof i.text === 'string' && !!i.text.trim() && i.text.length <= 1200 &&
+      draftFields(i.draft) && i.draft.kind === 'expense')
+}
+// A child belongs to one position in a persisted, versioned plan. Retrying after
+// a lost response (even on another device) must reach that same diary row.
+export async function batchChildId(parentId:string, index:number): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('artha:money-chat:batch:v1:'+parentId+':'+index))).slice(0,16)
+  bytes[6]=(bytes[6]&0x0f)|0x80; bytes[8]=(bytes[8]&0x3f)|0x80
+  const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-')
+}
+// Ordinary compose uses random UUIDv4. A newly inserted v8 child may briefly
+// lack fields after a lost response; never reinterpret that isolated line.
+export const isBatchChildId = (id:string) => /^[\da-f]{8}-[\da-f]{4}-8[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(id)
 // Consume only completed typed events with the expected turn ID. Partial model text never becomes money.
 export async function runMoneyAgent(id: string, message: string, scope: Scope, signal: AbortSignal, progress: (s: string) => void, provider?: string, prior?:PreviousReport): Promise<AgentResult> {
   const res = await openMoneyStream({ turn_id: id, message, scope, allow_private_model: true, expected_provider: provider,...(prior?{previous_report:prior}:{}) }, signal)
@@ -107,7 +129,7 @@ export async function runMoneyAgent(id: string, message: string, scope: Scope, s
         if (type === 'error') throw new Error('The assistant could not finish. Your original note is safe.')
         if (type === 'result') {
           const result = item.result ?? item
-          if (isAnswer(result) || isAgentDraft(result)) return result
+          if (isAnswer(result) || isAgentDraft(result) || isAgentBatch(result)) return result
           throw new Error('Unverified assistant response.')
         }
       }

@@ -5,13 +5,13 @@ from __future__ import annotations
 import re
 from calendar import month_abbr, month_name
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from .money_capture_values import CaptureValues, capture_values, without_capture_date
 from .transaction_metadata import grounded_chat_tags
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -81,6 +81,7 @@ class Plan(Shape):
         "clarify",
         "explain",
         "prepare",
+        "prepare_batch",
         "spending",
         "income",
         "merchants",
@@ -132,6 +133,9 @@ ROOT_PROMPT = (
     "as a transfer. A purchase made with a credit card is an expense, not a repayment. "
     "A missing or unfamiliar payment account alone does not prevent prepare: preserve "
     "the rest of the purchase and let the owner select or add the account in review. "
+    "Terse diary lines need no verb: 'arcade 540 Cedar cc' is a purchase, cc means credit "
+    "card in payment shorthand. 'snacks 30 + 45 Birch on 6th Dec' is a single purchase "
+    "with an explicit sum and date; its trailing nickname may be the payment source. "
     "If mixed, future, split, ambiguous, asking about unsupported dates/accounts "
     "or the requested metric/filters cannot be expressed by the tool, use clarify. Supplied "
     "dashboard scope is binding. For a report of refunds received choose refunds, not income, "
@@ -279,7 +283,7 @@ def _transfer_sides(message: str) -> tuple[str, str] | None:
     return "", ""  # Multiple possible author-specified directions.
 
 
-_CREDIT_CARD = re.compile(r"\bcredit[\s-]+cards?\b", re.I)
+_CREDIT_CARD = re.compile(r"\b(?:credit[\s-]+cards?|cc)\b", re.I)
 _OTHER_TENDER = re.compile(
     r"\b(?:paid\s+)?(?:in|by|via|with|using|from|on)\s+(?:[\w'’-]+\s+){0,3}"
     r"\b(?:cash|upi|debit[\s-]+card|bank(?:\s+account)?|wallet)\b|\bpaid\s+cash\b|"
@@ -301,17 +305,18 @@ def _card_purchase(message: str) -> bool:
     if not _CREDIT_CARD.search(message):
         return False
     # A card can be the object of a purchase, e.g. a replacement paid for in cash.
-    return bool(_CARD_TENDER.search(_CREDIT_CARD.sub("credit card", message))) or not (
-        _OTHER_TENDER.search(message) or _CARD_OBJECT.search(message)
+    normal = _CREDIT_CARD.sub("credit card", message)
+    return bool(_CARD_TENDER.search(normal)) or not (
+        _OTHER_TENDER.search(normal) or _CARD_OBJECT.search(normal)
     )
 
 
-def _named_purchase_card(
+def _named_purchase_cards(
     message: str, accounts: dict[UUID, str], credit_card_ids: frozenset[UUID]
-) -> UUID | None:
+) -> set[UUID]:
     text = _CREDIT_CARD.sub("credit card", message.casefold())
     if re.search(r"\bor\b", text):
-        return None
+        return set()
     cards = {
         key: _CREDIT_CARD.sub("credit card", accounts[key].casefold())
         for key in credit_card_ids
@@ -324,7 +329,7 @@ def _named_purchase_card(
         if re.sub(r"\b(?:my|our|the|a|an|credit|cards?)\b|[\W_]+", "", name)
     }
     if not cards:
-        return None
+        return set()
     matches: set[UUID] = set()
     names = _account_spans(text, cards)
     # Use a literal, unique card name attached to the tender, not e.g. a shop whose
@@ -340,7 +345,73 @@ def _named_purchase_card(
                 or (tender.end() <= start and gap.strip() == "from")
             ):
                 matches.update(ids)
-    return next(iter(matches)) if len(matches) == 1 else None
+    return matches
+
+
+def draft_values(message: str, accounts: dict[UUID, str], today: date) -> CaptureValues | None:
+    return capture_values(message, today, _account_spans(message.casefold(), accounts))
+
+
+_NOT_CAPTURE = re.compile(
+    r"\b(?:split|shared|refund|usd|eur|pending|tomorrow|expect(?:ed|ing)?|will|"
+    r"budget|might|never|not|owe|owing|how much|how many|show my|compare)\b|[$€£?]",
+    re.I,
+)
+
+
+_BANK = re.compile(r"\bbank(?:\s+account)?\b", re.I)
+_TYPE_SUFFIX = re.compile(
+    r"(?:^|\s+)(?:bank|savings|checking|current|account|credit[\s-]+cards?|cards?|cc)$", re.I
+)
+
+
+def _purchase_labels(accounts: dict[UUID, str]) -> dict[UUID, str]:
+    # Strip only generic trailing type words. "Cedar Platinum" is not "Cedar".
+    labels: dict[UUID, str] = {}
+    for key, label in accounts.items():
+        name = label.strip().casefold()
+        while name and (shorter := _TYPE_SUFFIX.sub("", name).strip()) != name:
+            name = shorter
+        if name and name not in {"my", "our", "the", "a", "an"}:
+            labels[key] = name
+    return labels
+
+
+def _purchase_source(
+    message: str, accounts: dict[UUID, str], cards: frozenset[UUID], banks: frozenset[UUID]
+) -> UUID | None:
+    text = message.strip().casefold()
+    if re.search(r"\bor\b|/", text):
+        return None
+    short = _purchase_labels(accounts)
+    if _card_purchase(text):
+        # Distinct tender choices are not a single grounded account. A card label can
+        # itself end in 'bank', so do not treat that word alone as a second tender.
+        if re.search(r"\b(?:bank|cash|upi|wallet|credit[\s-]+card|cc)\s+(?:and|or)\b", text):
+            return None
+        card_matches = _named_purchase_cards(text, accounts, cards) | _named_purchase_cards(
+            text, short, cards
+        )
+        return next(iter(card_matches)) if len(card_matches) == 1 else None
+
+    # A literal merchant elsewhere in the note is not a payment method. Accept a single
+    # terminal nickname or one following a tender preposition, never a bare 'at <shop>'.
+    found: set[UUID] = set()
+    bank_requested = bool(_BANK.search(text))
+    for names in (accounts, short):
+        for (start, end), ids in _account_spans(text, names).items():
+            before, after = text[:start], text[end:]
+            if re.search(r"\b(?:at|for|to)\s*$", before):
+                continue
+            if (
+                re.search(r"\b(?:from|by|via|using|with|on|in|paid)\s+(?:my\s+)?$", before)
+                or re.fullmatch(r"(?:\s+(?:bank(?:\s+account)?|se))?[\s,;:().!-]*", after)
+                or re.match(r"^\s+(?:bank\b|for\b)", after)
+            ):
+                found.update(ids)
+    if bank_requested:
+        found.intersection_update(banks)
+    return next(iter(found)) if len(found) == 1 else None
 
 
 def checked_draft(
@@ -351,64 +422,22 @@ def checked_draft(
     today: date,
     *,
     credit_card_ids: frozenset[UUID] = frozenset(),
+    bank_ids: frozenset[UUID] = frozenset(),
+    purchase_evidence: str | None = None,
 ) -> Draft | None:
-    # Ground the amount in the typed note, never invent a destination, ignore AI date guesses.
-    anchor_dates = re.findall(
-        r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,3} days? ago|today|yesterday)\b", message.casefold()
-    )
-    if len(anchor_dates) > 1:
-        return None
-    anchor = anchor_dates[0] if anchor_dates else "today"
-    try:
-        expected_date = (
-            today
-            if anchor == "today"
-            else (
-                today - timedelta(days=1)
-                if anchor == "yesterday"
-                else (
-                    today - timedelta(days=int(anchor.split()[0]))
-                    if anchor.endswith("ago")
-                    else date.fromisoformat(anchor)
-                )
-            )
-        )
-    except ValueError:
-        return None
-    if draft.occurred_on != expected_date or re.search(
-        r"\b(?:last (?:week|month)|monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
-        r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
-        r"aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b",
-        message,
-        re.I,
-    ):
-        return None
-    numeric = message.casefold()
-    # An explicit account label such as "Savings (8844)" is not a second amount.
-    chars = list(numeric)
-    for a, b in _account_spans(numeric, accounts):
-        if any(c.isalpha() for c in numeric[a:b]) and any(c.isdigit() for c in numeric[a:b]):
-            chars[a:b] = " " * (b - a)
-    numeric = re.sub(r"\b\d{4}-\d{2}-\d{2}\b|\b\d+\s+days?\s+ago\b", " ", "".join(chars))
-    amounts = [
-        Decimal(n.replace(",", "")) * 100 * {"": 1, "k": 1000, "lakh": 100000, "lac": 100000}[unit]
-        for n, unit in re.findall(
-            r"(?<![\w.\-])(\d[\d,]*(?:\.\d{1,2})?)(?:\s*(k|lakh|lac))?(?![\w.])", numeric
-        )
-    ]
-    if len(amounts) != 1 or amounts[0] != draft.amount_paise or draft.occurred_on > today:
-        return None
-    if re.search(
-        r"\b(?:split|shared|refund|usd|eur|pending|tomorrow|expect(?:ed|ing)?|will|"
-        r"budget|might|never|not|owe|owing|how much|how many|show my|compare)\b|[$€£?]",
-        message,
-        re.I,
+    values = draft_values(message, accounts, today)
+    if (
+        values is None
+        or draft.occurred_on != values.occurred_on
+        or draft.amount_paise != values.amount_paise
+        or (values.addition and draft.kind != "expense")
+        or _NOT_CAPTURE.search(message)
     ):
         return None
     card_repayment = re.search(
         r"\bcard\s+(?:bill|payment|repayment)\b|"
         r"\b(?:repaid|paid\s+off)\s+(?:[\w'’-]+\s+){0,4}credit[\s-]+card\b",
-        message,
+        _CREDIT_CARD.sub("credit card", message),
         re.I,
     )
     # "bank transfer for a card sleeve" describes how a purchase was paid, not
@@ -451,8 +480,11 @@ def checked_draft(
             return None  # Both accounts occur but their roles are unspecified.
         elif re.search(r"\bfrom\b", message, re.I) and mentioned != {draft.account_id}:
             return None
-    if draft.kind == "expense" and _card_purchase(message):
-        if draft.account_id != _named_purchase_card(message, accounts, credit_card_ids):
+    if draft.kind == "expense":
+        evidence = (
+            without_capture_date(purchase_evidence) if purchase_evidence else values.without_date
+        )
+        if draft.account_id != _purchase_source(evidence, accounts, credit_card_ids, bank_ids):
             draft.account_id = None
     elif draft.account_id not in mentioned:
         draft.account_id = None

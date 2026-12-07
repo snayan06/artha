@@ -37,6 +37,8 @@ from .money_agent import (
     checked_draft,
     prior_month,
 )
+from .money_alias_evidence import evidence_message, load_aliases
+from .money_batch import BatchProposal, source_rows
 from .money_examples import ExampleId, example_result
 from .money_gemini import GEMINI_MODEL, GeminiPlanner, GeminiQuotaError, gemini_api_key
 from .money_image import NO_CACHE, REQUEST_BODY, ImageSuggestion, failure, interpret, read_image
@@ -379,6 +381,7 @@ async def run_turn(
         today=datetime.now(IST).date(),
         load_context=lambda: capture_context(client, auth),
         load_overview=load_overview,
+        alias_lookup=lambda ctx, message: load_aliases(client, auth, ctx, message),
     ):
         yield event
 
@@ -390,12 +393,19 @@ async def run_with_tools(
     today: date,
     load_context: Callable[[], Awaitable[CaptureContextResponse]],
     load_overview: Callable[[Scope, str], Awaitable[Overview]],
+    alias_lookup: Callable[[CaptureContextResponse, str], Awaitable[dict[str, UUID]]] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """Only these two read capabilities are in scope; samples bind in-memory ones."""
     yield "progress", {"text": "Understanding your question"}
     plan = await planner.choose(
         Plan,
-        ROOT_PROMPT,
+        ROOT_PROMPT + " Read the ENTIRE original message before choosing. Short diary notes "
+        "do not need a verb. A food or merchant, rupee amount, optional payment nickname "
+        "('cc' means credit card) and written date describe a completed purchase: choose prepare, "
+        "not a spending report. An amount + amount for one shop is one expense. For two to "
+        "eight purchases listed on separate lines, optionally under one date header, choose "
+        "prepare_batch. Do not turn a list of payments into one draft. Questions, alternatives, "
+        "future payments and corrections are NOT batches of expenses.",
         {
             "message": req.message,
             "selected_month": req.scope.month,
@@ -524,7 +534,7 @@ async def run_with_tools(
             else _clarify(),
         )
         return
-    if plan.action == "prepare":
+    if plan.action in ("prepare", "prepare_batch"):
         yield "progress", {"text": "Checking available accounts and categories"}
         context = await load_context()
         if len(context.accounts) > 60 or len(context.categories) > 160:
@@ -534,27 +544,100 @@ async def run_with_tools(
         credit_card_ids = frozenset(
             UUID(str(a.id)) for a in context.accounts if a.kind == "credit_card"
         )
+        bank_ids = frozenset(UUID(str(a.id)) for a in context.accounts if a.kind == "bank")
         categories: dict[str, str] = {c.name: c.kind for c in context.categories}
         yield "progress", {"text": "Preparing an unsaved draft"}
-        candidate = await planner.choose(
-            Draft,
-            ROOT_PROMPT + " Propose one review-only draft. "
+        aliases = await alias_lookup(context, req.message) if alias_lookup else {}
+        instruction = (
+            ROOT_PROMPT + " Propose review-only drafts. "
             "Amounts are integer paise. If not named, leave account IDs null. Use only listed "
-            "accounts/categories. Today and relative days mean India time. Distinguish a "
-            "merchant from the payment account. For a credit-card purchase, use kind expense "
+            "accounts/categories. Use today's India date only if no date was given. Read "
+            "written dates like '6th Dec' in the current year (or last December in January); "
+            "never substitute today for an invalid/future date. A single purchase can have "
+            "an explicit addition: '₹20.10 + 15.05' means 3515 paise. Adjacent numbers "
+            "without a plus are not an addition. Distinguish a merchant from a final payment "
+            "nickname. Unless an owner-confirmed alias specifies otherwise, 'Cedar cc' means a "
+            "specific named card and 'Cedar bank' a named bank. A bare nickname must be "
+            "unambiguous across all saved accounts; never match only part of a product name. "
+            "For a credit-card purchase, use kind expense "
             "and only identify a specifically named credit_card, never a bank with the same "
             "issuer. If the card isn't named or saved, leave account_id null; still prepare "
-            "the purchase. Paying a card bill is a transfer with two ordered accounts.",
-            {
-                "message": req.message,
-                "today": today.isoformat(),
-                "accounts": [a.model_dump(mode="json") for a in context.accounts],
-                "categories": categories,
-            },
+            "the purchase. Paying a card bill is a transfer with two ordered accounts. "
+            "Payment nicknames are NOT merchants; don't invent a merchant if only the item "
+            "is named. Known payment aliases are evidence from this owner's confirmed receipts. "
+            "Set category for each recognizable expense using an EXACT category name from the "
+            "catalog. For example, snacks, chaat, restaurant meals, ice cream and tea usually "
+            "fit Food & Dining if listed; an arcade visit is entertainment if listed. "
+            "Leave category null only if the item is genuinely unclear. Do not infer what a "
+            "person bought purely from an unfamiliar store name."
         )
-        draft = checked_draft(
-            candidate, req.message, accounts, categories, today, credit_card_ids=credit_card_ids
-        )
+        data: dict[str, Any] = {
+            "message": req.message,
+            "today": today.isoformat(),
+            "accounts": [a.model_dump(mode="json") for a in context.accounts],
+            "categories": categories,
+        }
+        if aliases:
+            data["known_payment_aliases"] = {label: str(key) for label, key in aliases.items()}
+
+        def verify(candidate: Draft, source: str) -> Draft | None:
+            return checked_draft(
+                candidate,
+                source,
+                accounts,
+                categories,
+                today,
+                credit_card_ids=credit_card_ids,
+                bank_ids=bank_ids,
+                purchase_evidence=evidence_message(
+                    source, candidate.account_id, aliases, accounts, credit_card_ids
+                ),
+            )
+
+        if plan.action == "prepare_batch":
+            data["source_lines"] = [
+                {"line": i, "text": s}
+                for i, s in enumerate((s.strip() for s in req.message.splitlines() if s.strip()), 1)
+            ]
+            proposal = await planner.choose(
+                BatchProposal,
+                instruction + " Return each purchase in source order. Number nonblank lines "
+                "from 1. Copy source_lines.line. For a date heading set shared_date_line=1; "
+                "apply its date to EVERY item. "
+                "Use each expense line exactly once; exclude the heading from items. "
+                "One merchant with e.g. 12 + 21 rupees is ONE item of 3300 paise.",
+                data,
+            )
+            sources = source_rows(proposal, req.message, today)
+            items = []
+            for raw, source, proposed in sources or []:
+                checked = verify(proposed, source)
+                if checked is None:
+                    break
+                items.append({"text": raw, "draft": checked.model_dump(mode="json")})
+            if sources and len(items) == len(sources):
+                yield (
+                    "result",
+                    _card(
+                        "batch_draft",
+                        "Review your purchases",
+                        f"{len(items)} separate drafts. Nothing has been saved.",
+                        items=items,
+                    ),
+                )
+            else:
+                yield (
+                    "result",
+                    _card(
+                        "clarify",
+                        "Check the purchase list",
+                        "I couldn't verify every amount and date. Use one purchase per line "
+                        "and an optional date at the top. Nothing was saved.",
+                    ),
+                )
+            return
+        candidate = await planner.choose(Draft, instruction, data)
+        draft = verify(candidate, req.message)
         yield (
             "result",
             _card(
@@ -562,9 +645,19 @@ async def run_with_tools(
                 "Review your entry",
                 "Nothing has been added to your ledger.",
                 draft=draft.model_dump(mode="json"),
+                **(
+                    {"account_grounded": True}
+                    if draft.kind == "expense" and draft.account_id
+                    else {}
+                ),
             )
             if draft
-            else _clarify(),
+            else _card(
+                "clarify",
+                "Check the transaction details",
+                "I couldn’t verify this entry against your message. Check the amount and date; "
+                "for an expense, try “snacks 30 + 45 on 6th Dec”. Nothing was added.",
+            ),
         )
         return
     # Owner vocabulary is resolved locally and is NOT forwarded to a provider for a report.

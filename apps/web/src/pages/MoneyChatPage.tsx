@@ -4,8 +4,8 @@ import { Button } from '../components/ui'
 import { ApiError } from '../lib/api'
 import { formatMoney } from '../lib/money'
 import { AppLink, useRouter } from '../lib/router'
-import { addDiary, confirmDiary, getDiary, getMoneyAgentStatus, indiaDate, isAnswer, listDiary, patchDiary, runMoneyAgent } from '../lib/moneyChat'
-import type { AgentDraft, AgentStatus, AnswerCard, DiaryRow, DiaryView, Scope } from '../lib/moneyChat'
+import { addDiary, batchChildId, confirmDiary, getDiary, getMoneyAgentStatus, indiaDate, isAgentBatch, isAnswer, isBatchChildId, listDiary, patchDiary, runMoneyAgent } from '../lib/moneyChat'
+import type { AgentBatch, AgentDraft, AgentStatus, AnswerCard, DiaryRow, DiaryView, Scope } from '../lib/moneyChat'
 import { previousReport, priorChatReport } from '../lib/moneyChat'
 import { moneyConsentEnabled, moneyConsentKey, setMoneyConsent, useMoneyConsent } from '../lib/moneyConsent'
 import type { CaptureContext, HouseholdMember, ManagedAccount, TransactionDraft } from '../types'
@@ -60,13 +60,22 @@ function SavedEntry({row, ctx, open}: {row: DiaryRow; ctx: CaptureContext; open:
   return <><span className="money-state"><Check size={15} aria-hidden="true"/>{savedLabel(row.draft)}</span>
     {line && <p>{line}</p>}{row.receipt_id && <button onClick={()=>open(row.receipt_id!)}>View transaction</button>}</>
 }
-function suggestedDraft(row: DiaryRow, result: AgentDraft, ctx: CaptureContext): TransactionDraft {
-  const d = result.draft, from = ctx.accounts.find(a => a.id === d.account_id), to = ctx.accounts.find(a => a.id === d.to_account_id)
+function suggestedDraft(row: DiaryRow, d: AgentDraft['draft'], ctx: CaptureContext): TransactionDraft {
+  const from = ctx.accounts.find(a => a.id === d.account_id), to = ctx.accounts.find(a => a.id === d.to_account_id)
   return { ...emptyDraft(row), kind: d.kind === 'expense' ? 'debit' : d.kind === 'income' ? 'credit' : 'transfer',
     amountPaise: d.amount_paise, merchant: d.description, occurredAt: d.occurred_on, account: from?.name ?? '',
     sourceAccountId: from?.id, destinationAccountId: to?.id, destinationAccount: to?.name,
     category: d.kind === 'transfer' ? 'Transfer' : ctx.categories.find(c => c.name.toLowerCase() === d.category?.toLowerCase())?.name ?? '',
     tags: [...new Set((d.tags ?? []).map(t => t.toLocaleLowerCase().trim()).filter(Boolean))].map(name => ({ name, normalizedName: name, source: 'model_suggested', reviewStatus: 'needs_review', selected: true, confidence: .5 })) }
+}
+
+// Reconcile a lost acknowledgement or a competing reviewer. Never overwrite a newer row.
+async function patchBatchRow(row: DiaryRow, status:'pending'|'answered', draft:unknown, reply:string|null) {
+  try { return await patchDiary(row,status,draft,reply) } catch (err) {
+    const latest = await getDiary(row.id).catch(()=>null)
+    if (latest && latest.version > row.version) return latest
+    throw err
+  }
 }
 
 export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = '', context, members, onConfirmed, onAccountChanged }: Props) {
@@ -100,7 +109,9 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   const [statusCheck, setStatusCheck] = useState(0)
   const checkAssistant = useCallback(() => setStatusCheck(n => n + 1), [])
   const [work, setWork] = useState<Record<string,string>>({}), controllers = useRef(new Map<string,AbortController>())
-  const [failure, setFailure] = useState<{row:DiaryRow;scope:Scope;dashboard:boolean;message:string}|null>(null)
+  const batchesInFlight = useRef(new Set<string>())
+  const [batchProgress,setBatchProgress] = useState<Record<string,string>>({})
+  const [failure, setFailure] = useState<{row:DiaryRow;scope:Scope;dashboard:boolean;message:string;batch?:AgentBatch}|null>(null)
   useEffect(() => {
     if (!consent) controllers.current.forEach(c => c.abort())
   }, [consent])
@@ -169,22 +180,62 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     } catch { if (gen.current === key) setError('Couldn’t load older messages. Try again.') }
     finally { if (gen.current === key) setLoading(false) }
   }
-  async function run(row: DiaryRow, askScope: Scope, fromDashboard: boolean) {
+  async function prepareBatch(parent:DiaryRow, plan:AgentBatch) {
+    if (dashboard || !live.current || batchesInFlight.current.has(parent.id)) return
+    batchesInFlight.current.add(parent.id)
+    try {
+      // The immutable plan is already in the diary. Sequential delivery bounds requests;
+      // these are plain diary writes, never additional model calls or confirmations.
+      for (const [index,item] of plan.items.entries()) {
+        if (!live.current) return
+        setBatchProgress(v=>({...v,[parent.id]:`Preparing draft ${index+1} of ${plan.items.length}…`}))
+        const id = await batchChildId(parent.id,index)
+        if (!live.current) return
+        const note = await addDiary(id,item.text)
+        if (!live.current) return
+        const ready = note.status === 'pending' && note.version === 1 && note.draft == null
+          ? await patchBatchRow(note,'pending',{format:'review-v1',batchParent:parent.id,value:suggestedDraft(note,item.draft,context)},null)
+          : note
+        update(ready)
+      }
+      if (!live.current) return
+      const reply = `${plan.items.length} separate drafts prepared. Review and save each purchase individually.`
+      update(await patchBatchRow(parent,'answered',null,reply))
+      if (live.current) setNotice(reply)
+    } catch {
+      // Leave the saved plan resumable here and after a reload. A replay cannot
+      // reinterpret the source, duplicate a child, or reset an edited or saved entry.
+      if (live.current) setNotice('Some drafts still need preparing. Continue from the original message.')
+    } finally {
+      batchesInFlight.current.delete(parent.id)
+      if (live.current) setBatchProgress(v=>{const next={...v};delete next[parent.id];return next})
+    }
+  }
+  async function run(row: DiaryRow, askScope: Scope, fromDashboard: boolean, cachedBatch?:AgentBatch) {
     if (!consent || !moneyConsentEnabled(consentKey, defaultOn) || controllers.current.has(row.id)) return
     const abort = new AbortController(); controllers.current.set(row.id, abort)
     let timedOut=false
     const timer = window.setTimeout(() => {timedOut=true;abort.abort()}, 45000)
+    let batch = cachedBatch
     setFailure(null)
-    setWork(v => ({ ...v, [row.id]: 'Contacting Artha…' }))
+    setWork(v => ({ ...v, [row.id]: batch ? 'Preparing drafts…' : 'Contacting Artha…' }))
     try {
       const prior=fromDashboard?previousReport(inlineAnswer):priorChatReport(rows,row)
-      const result = await runMoneyAgent(row.id, row.text, askScope, abort.signal, s => { if (live.current) setWork(v => ({ ...v, [row.id]: s })) }, agentStatus?.provider,...(prior?[prior] as const:[]))
+      const result = batch ?? await runMoneyAgent(row.id, row.text, askScope, abort.signal, s => { if (live.current) setWork(v => ({ ...v, [row.id]: s })) }, agentStatus?.provider,...(prior?[prior] as const:[]))
       if (!live.current || abort.signal.aborted || !moneyConsentEnabled(consentKey, defaultOn)) return
-      if (result.kind === 'draft' && !fromDashboard) {
-        const reviewed = await patchDiary(row, 'pending', { format: 'review-v1', value: suggestedDraft(row, result, context) }, null)
+      if (result.kind === 'batch_draft' && !fromDashboard) {
+        // Persist the exact validated plan before creating its first child. On a
+        // competing update, only the plan which actually won may be materialized.
+        batch = result
+        const parent = await patchBatchRow(row,'pending',{kind:'batch_draft',items:result.items},null)
+        update(parent)
+        if (parent.status === 'pending' && isAgentBatch(parent.draft)) void prepareBatch(parent,parent.draft)
+      } else if (result.kind === 'draft' && !fromDashboard) {
+        const grounded = result.account_grounded === true && result.draft.kind === 'expense' && result.draft.account_id != null
+        const reviewed = await patchDiary(row, 'pending', { format: 'review-v1', value: suggestedDraft(row, result.draft, context), ...(grounded ? {accountGroundedV1:true} : {}) }, null)
         update(reviewed)
         if (live.current) setNotice('Draft ready to review. Nothing has been added to the ledger.')
-      } else if (result.kind !== 'draft') {
+      } else if (result.kind !== 'draft' && result.kind !== 'batch_draft') {
         const accountName=result.scope?.account_id ? context.accounts.find(a=>String(a.id)===result.scope?.account_id)?.name : undefined
         const answer={...result,surface:fromDashboard?'dashboard' as const:'chat' as const,
           ...(accountName && result.scope_label?{scope_label:result.scope_label.replace(/\bSelected account\b/i,()=>accountName)}:{})}
@@ -200,23 +251,23 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
         setNotice('This view is read-only. Open Money chat to record a payment.')
       }
     } catch {
-      if (live.current && moneyConsentEnabled(consentKey,defaultOn)) setFailure({row,scope:askScope,dashboard:fromDashboard,
-        message:timedOut?'The assistant took too long. Your message is still here.':abort.signal.reason==='connection-lost'?'Connection interrupted. Your message is still here.':abort.signal.aborted?'Stopped. Your message is still here.':'The assistant couldn’t finish. Your message is still here.'})
+      if (live.current && moneyConsentEnabled(consentKey,defaultOn)) setFailure({row,scope:askScope,dashboard:fromDashboard,batch,
+        message:batch ? 'Couldn’t verify the draft list. Retry without reading your message again.' : timedOut?'The assistant took too long. Your message is still here.':abort.signal.reason==='connection-lost'?'Connection interrupted. Your message is still here.':abort.signal.aborted?'Stopped. Your message is still here.':'The assistant couldn’t finish. Your message is still here.'})
     } finally {
       window.clearTimeout(timer); controllers.current.delete(row.id)
       if (live.current) setWork(v => { const n = { ...v }; delete n[row.id]; return n })
     }
   }
   async function send() {
-    const cleaned = text.trim()
-    if (!cleaned || postingLock.current || !connected) return
-    if (!sendAttempt.current || sendAttempt.current.text !== cleaned) sendAttempt.current = { id: crypto.randomUUID(), text: cleaned }
+    const original = text
+    if (!original.trim() || postingLock.current || !connected) return
+    if (!sendAttempt.current || sendAttempt.current.text !== original) sendAttempt.current = { id: crypto.randomUUID(), text: original }
     postingLock.current = true; setPosting(true); setDeliveryFailed(false); setError(''); setNotice('')
     const id = sendAttempt.current.id
     try {
-      const row = await addDiary(id, cleaned)
+      const row = await addDiary(id, original)
       if (!live.current) return
-      sendAttempt.current = null; setText(current => current.trim() === cleaned ? '' : current); setClarification(''); setPendingOnly(false); viewport.jump(); update(row)
+      sendAttempt.current = null; setText(current => current === original ? '' : current); setClarification(''); setPendingOnly(false); viewport.jump(); update(row)
       setNotice('Message sent.'); setInlineAnswer(null)
       // A delivery retry can return the same note after another tab already reviewed it.
       if (consent && provider && row.status === 'pending' && row.draft == null) void run(row, dashboard ? scope : initialScope(), dashboard)
@@ -272,7 +323,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
       {statusFailed && <button className="money-tools-link" type="button" onClick={checkAssistant}>Retry assistant</button>}</small>}
     {posting && <p className="money-muted" role="status">Sending message…</p>}
     {deliveryFailed && <p className="money-warning" role="alert">Couldn’t verify delivery. Retry the same message; it won’t be added twice.
-      {' '}<button type="button" disabled={!connected || !!attachment?.busy || !!attachment?.send || sendAttempt.current?.text !== text.trim()} onClick={()=>void send()}>Retry send</button></p>}
+      {' '}<button type="button" disabled={!connected || !!attachment?.busy || !!attachment?.send || sendAttempt.current?.text !== text} onClick={()=>void send()}>Retry send</button></p>}
     <form className="money-compose" onSubmit={e => { e.preventDefault(); if (!connected || posting || attachment?.busy) return; if(attachment?.send) attachment.send(); else void send() }}>
     {attachment?.picker}
     <label className="sr-only" htmlFor="money-input">{dashboard ? 'Ask about this view' : provider && consent ? 'Payment or question' : 'Payment details'}</label>
@@ -283,7 +334,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   function retryAssistant(rowId?: string) {
     if (!failure || failure.dashboard !== dashboard || (rowId!=null && failure.row.id!==rowId) || !consent || !provider) return null
     if (dashboard && JSON.stringify(scope) !== JSON.stringify(failure.scope)) return null
-    return <div className="money-warning" role="alert"><p>{failure.message}</p><button type="button" disabled={!connected} onClick={()=>void run(failure.row,failure.scope,failure.dashboard)}>Retry assistant</button></div>
+    return <div className="money-warning" role="alert"><p>{failure.message}</p><button type="button" disabled={!connected} onClick={()=>void run(failure.row,failure.scope,failure.dashboard,failure.batch)}>{failure.batch?'Retry preparing drafts':'Retry assistant'}</button></div>
   }
   const progress = (id:string,label:string) => <div key={id} className="money-actions"><span role="status">{label}</span><button type="button" onClick={()=>controllers.current.get(id)?.abort()}>Stop</button></div>
   return <div ref={viewport.frame} className={'money-workspace'+(!dashboard && view==='recent' ? ' money-chat-frame'+(viewport.pageFlow?' money-chat-page-flow':'') : '')}>
@@ -315,6 +366,12 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
           : row.status === 'cancelled' ? <small className="money-muted">Skipped</small>
           : row.status === 'answered' && isAnswer(row.draft) ? <><Answer card={row.draft} open={openReceipt} accounts={context.accounts} savedAt={row.updated_at}/>
             {view === 'recent' && row.draft.kind === 'clarify' && <button disabled={!!text.trim()} onClick={()=>addDetail(row.text,row.reply || 'What detail would you add?')}>Add a detail</button>}</>
+          : row.status === 'pending' && isAgentBatch(row.draft) ? <div className="money-entry">
+            {batchProgress[row.id] ? <p role="status">{batchProgress[row.id]}</p> : <>
+              <p>Preparing {row.draft.items.length} separate drafts hasn’t finished. Your original message and review details are here.</p>
+              <button type="button" disabled={!connected} onClick={()=>{if(isAgentBatch(row.draft)) void prepareBatch(row,row.draft)}}>Continue preparing drafts</button></>}
+          </div>
+          : row.status === 'pending' && row.draft == null && isBatchChildId(row.id) ? <p>Part of a purchase list. Continue preparing drafts from the original message.</p>
           : row.status === 'pending' ? work[row.id] ? progress(row.id,work[row.id])
           : <MoneyPendingEntry key={row.version} id={row.id} draft={resumeDraft(row)} stored={row.draft} ctx={context} connected={connected}
               onAccountChanged={onAccountChanged}
