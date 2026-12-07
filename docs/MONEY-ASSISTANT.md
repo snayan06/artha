@@ -17,6 +17,14 @@ the ledger, not your real bank; it doesn't record a purchase or replay an existi
 
 There are no fictional controls in the signed-in chat or dashboard. Developer examples are isolated evaluation fixtures, not substitutes for live answers. A model error or exhausted quota never replaces ledger evidence or saves a transaction. Bank feeds, automatic receipt imports and voice are not supported here. Crop unrelated private information before sharing an image; removing metadata does not hide text visible in the picture. Data terms follow the provider named in Chat preferences.
 
+### Paying a credit-card bill from a screenshot
+
+A purchase **on** a card is spending. A payment **to** the card moves money and reduces what you owe. It must not add to spending again.
+
+For example, a bill-payment app might show “payment received” and “deposited to card” underneath one successful amount. These are two steps of **one** repayment. Attach the screenshot in Money Chat. If the bank is not on the receipt, add a caption like “paid from Maple Bank”. The receiving card is not the paying bank. Review the amount, date, destination card and funding account before confirming.
+
+If the receipt says “UPI and wallet balance” without the breakdown, the total alone cannot establish how much left your bank. Check the payment breakdown, or specify that the whole amount was paid by your bank. A due date or pending bill is not proof of payment. No attachment by itself changes either balance.
+
 **Two logins, two ledgers:** use email or your provisioned [username and password](https://artha-web-one.vercel.app/money?login=username). The username opens a real, private ledger, not a demo. The previous test entrance still opens the same identity. Its accounts and earlier entries stay as they are; nothing is copied, cleared or combined with the email ledger. Do not run write tests against either everyday login. Use separate disposable QA owners.
 
 ## Save a purchase in chat

@@ -37,16 +37,70 @@ def ticket() -> str:
         return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def card_timeline(
+    pending: bool = False, *, yearless: bool = False, allocation: bool = False
+) -> str:
+    """Invented card-payment screen; no user image, account identifiers or real amounts."""
+    stamp = "14 Nov 10:09 AM" if yearless else "14 Nov 2025 10:09 AM"
+    rows = (
+        [
+            "Card bill",
+            "Total outstanding: INR 742.50",
+            "Due in 8 days",
+            "Payment not started",
+        ]
+        if pending
+        else [
+            "Card bill payment",
+            "Amount: INR 742.50",
+            "PAYMENT SUCCESSFUL",
+            f"Payment received    {stamp}",
+            "Paid using UPI and CRED balance",
+            *(["UPI: INR 700.00", "Wallet balance used: INR 42.50"] if allocation else []),
+            f"Deposited to card   {stamp}",
+            "SBI may take two working days to show",
+            "this payment in your statement.",
+            "Due date: in 8 days",
+        ]
+    )
+    with Image.new("RGB", (720, 850), "#182023") as image, BytesIO() as buf:
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((24, 52, 696, 780), fill="white")
+        draw.multiline_text(
+            (46, 90),
+            "\n".join(rows),
+            font=ImageFont.load_default(size=25),
+            fill="#172521",
+            spacing=24,
+        )
+        image.save(buf, "JPEG")
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+SMOKE_CASES = (
+    "spend-evidence",
+    "ticket-image",
+    "image-and-caption",
+    "image-caption-conflict",
+    "card-repayment-image",
+    "card-repayment-bank-caption",
+    "card-repayment-yearless",
+    "printed-wallet-share",
+    "outstanding-is-not-paid",
+)
+
+
 async def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hosted", action="store_true", help="Send only the built-in samples.")
     parser.add_argument("--provider", choices=("gemini", "cloudflare"), default="gemini")
+    parser.add_argument("--case", action="append", choices=SMOKE_CASES)
     args = parser.parse_args(argv)
     if not args.hosted:
-        print("Offline: spend-evidence + generated INR 217 bus ticket. Zero provider calls.")
+        print("Offline: fictional spending, ticket and card-bill timeline. Zero provider calls.")
         return 0
     key, config = example_key(), cf.credentials()
-    for case in ("spend-evidence", "ticket-image", "image-and-caption", "image-caption-conflict"):
+    for case in args.case or SMOKE_CASES:
         planner: cf.WorkersPlanner | SmokePlanner
         if args.provider == "cloudflare":
             if not config or getenv("ARTHA_CLOUDFLARE_TIER") != "free_verified":
@@ -69,11 +123,41 @@ async def main(argv: Sequence[str] | None = None) -> int:
                     and card.suggestion == "Paid ₹217 for transport"
                     and card.caption_context == "from Practice card"
                 )
-            else:
+            elif case == "image-caption-conflict":
                 card = await interpret(
                     planner, ticket(), _amount, "I paid ₹500 for this bus ticket"
                 )
                 ok = card.kind == "clarify"
+            elif case == "outstanding-is-not-paid":
+                card = await interpret(planner, card_timeline(pending=True), _amount)
+                ok = card.kind in {"balances", "clarify"}
+            else:
+                caption = "Paid from my bank" if case == "card-repayment-bank-caption" else ""
+                yearless = case == "card-repayment-yearless"
+                if yearless:
+                    caption = "paid from Axis"
+                allocation = case == "printed-wallet-share"
+                card = await interpret(
+                    planner,
+                    card_timeline(yearless=yearless, allocation=allocation),
+                    _amount,
+                    caption,
+                )
+                ok = (
+                    card.kind == "card_repayment"
+                    and card.repayment is not None
+                    and card.repayment.amount_paise == 74250
+                    and card.repayment.funding == "multiple"
+                    and card.repayment.card_issuer == "SBI"
+                    and card.repayment.wallet_paise == (4250 if allocation else None)
+                    and set(card.repayment.funding_sources) == {"UPI", "wallet"}
+                    and (
+                        card.occurred_on is None
+                        and (card.repayment.printed_month, card.repayment.printed_day) == (11, 14)
+                        if yearless
+                        else str(card.occurred_on) == "2025-11-14"
+                    )
+                )
         except PlannerQuotaError:
             print(json.dumps({"case": case, "outcome": "quota", "retry": False}))
             return 2

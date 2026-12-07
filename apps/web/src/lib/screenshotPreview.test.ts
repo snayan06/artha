@@ -42,4 +42,15 @@ describe('image boundary',()=>{
     expect(JSON.parse(String(req.mock.calls[0][1]?.body))).toEqual({mime_type:'image/jpeg',image_base64:'/9j/2Q==',caption:'₹87 coffee from Practice card',consent:true})
     await expect(readScreenshot(...args)).rejects.toThrow('Unverified caption')
   })
+  it('requires a bounded repayment amount, accepts verified date parts, and never imports a caption from an image-only read',async()=>{
+    const jpg={type:'image/jpeg',size:4,arrayBuffer:async()=>new Uint8Array([255,216,255,217]).buffer} as Blob
+    const repayment={amount_paise:99550,card_issuer:'Cobalt',funding:'multiple',funding_sources:['wallet','UPI'],printed_day:9,printed_month:5}
+    const result={kind:'card_repayment',suggestion:'Card payment',repayment,caption_context:'discard this'}
+    vi.spyOn(api,'request').mockResolvedValueOnce(result).mockResolvedValueOnce({...result,repayment:{...repayment,amount_paise:0}})
+      .mockResolvedValueOnce({...result,caption_context:null}).mockResolvedValueOnce({...result,repayment:{...repayment,printed_day:31,printed_month:2}})
+    const read=(caption='')=>readScreenshot(jpg,new AbortController().signal,undefined,caption)
+    await expect(read()).resolves.toEqual({kind:'card_repayment',suggestion:'Card payment',repayment:{amountPaise:99550,cardIssuer:'Cobalt',funding:'multiple',fundingSources:['wallet','UPI'],printedDay:9,printedMonth:5}})
+    await expect(read()).rejects.toThrow('Unverified repayment');await expect(read('from bank')).rejects.toThrow('Unverified caption')
+    await expect(read()).resolves.not.toHaveProperty('repayment.printedDay')
+  })
 })

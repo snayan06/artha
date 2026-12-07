@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as diary from '../lib/moneyChat'
 import * as usage from '../lib/productUsage'
+import * as images from '../lib/screenshotPreview'
 import { RouterProvider } from '../lib/router'
 import { MoneyChatPage } from './MoneyChatPage'
 import type { CaptureContext } from '../types'
@@ -46,7 +47,28 @@ describe('model-decided purchase lists',()=>{
       rows.set(row.id,next);return next
     })
   })
-  afterEach(()=>{cleanup();vi.restoreAllMocks()})
+  afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals()})
+
+  it('prepares persisted receipt transfers without calling the expense parser; a split never debits one bank for the total',async()=>{
+    vi.stubGlobal('URL',class extends URL{static createObjectURL(){return 'blob:fixture'} static revokeObjectURL(){}})
+    vi.mocked(diary.getMoneyAgentStatus).mockResolvedValue({configured:true,private_reports:true,default_on:true,image_preview:true,provider:'Cloudflare Workers AI',model:'fixture'})
+    vi.spyOn(images,'prepareScreenshot').mockResolvedValue(new Blob(['fixture'],{type:'image/jpeg'}))
+    vi.spyOn(images,'readScreenshot').mockResolvedValue({kind:'card_repayment',suggestion:'Card payment',captionContext:'Birch paid',occurredOn:'2025-05-09',
+      repayment:{amountPaise:99550,cardIssuer:'Cedar',funding:'multiple',fundingSources:['wallet','UPI'],walletPaise:301}})
+    const context:CaptureContext={...ctx,accounts:[...ctx.accounts,{id:'wallet',name:'Pocket',kind:'wallet'}]}
+    const page=mount(false,context)
+    fireEvent.change(await screen.findByRole('textbox',{name:'Payment or question'}),{target:{value:'Birch paid'}})
+    await userEvent.upload(screen.getByLabelText('Choose screenshot'),new File(['image'],'receipt.png',{type:'image/png'}))
+    await userEvent.click(await screen.findByRole('button',{name:'Send screenshot'}))
+    await userEvent.selectOptions(await screen.findByRole('combobox',{name:'Wallet you paid from'}),'wallet')
+    await userEvent.click(screen.getByRole('button',{name:'Prepare two transfer drafts'}))
+    await screen.findByText('Two transfer drafts ready to review. Nothing saved yet.')
+    expect([...rows.values()].filter(r=>r.status==='pending').map(r=>r.draft)).toEqual([['bank',99249],['wallet',301]].map(([sourceAccountId,amountPaise])=>expect.objectContaining({
+      value:expect.objectContaining({kind:'transfer',sourceAccountId,destinationAccountId:'card',amountPaise,occurredAt:'2025-05-09'})})))
+    page.unmount();mount(false,context)
+    expect(await screen.findAllByRole('button',{name:'Review transfer'})).toHaveLength(2)
+    expect(diary.runMoneyAgent).not.toHaveBeenCalled();expect(diary.confirmDiary).not.toHaveBeenCalled()
+  })
 
   it('sends the whole untouched note once; five date-grounded drafts are independent and only the clicked one is saved',async()=>{
     const counted=vi.spyOn(usage,'trackUsage')

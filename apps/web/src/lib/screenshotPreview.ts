@@ -6,7 +6,27 @@ const MiB = 1024 * 1024
 export const READABLE_IMAGE_TYPES = 'image/jpeg,image/png'
 const invalid = () => new Error('Choose a PNG or JPEG screenshot under 10 MB.')
 const tooBig = () => new Error('This image is too large. Crop it to the payment or balance you want to read.')
-export type ImageSuggestion = { kind: 'transaction' | 'balances' | 'clarify'; suggestion: string; occurredOn?: string; captionContext?: string }
+const fundingSources = ['UPI','wallet','bank','debit card','cash','other'] as const
+export type ReceiptRepayment = { amountPaise: number; cardIssuer?: string; fundingBank?:string; walletPaise?:number; printedDay?:number; printedMonth?:number; funding: 'unknown'|'single'|'multiple'; fundingSources: (typeof fundingSources[number])[] }
+type CommonSuggestion = {suggestion:string; occurredOn?:string; captionContext?:string}
+export type ImageSuggestion = CommonSuggestion & ({kind:'transaction'|'balances'|'clarify'} | {kind:'card_repayment';repayment:ReceiptRepayment})
+
+function parseRepayment(value:unknown):ReceiptRepayment {
+  if (!value || typeof value!=='object') throw new Error('Unverified repayment.')
+  const v=value as Record<string,unknown>, sources=v.funding_sources
+  if (typeof v.amount_paise!=='number' || !Number.isSafeInteger(v.amount_paise) || v.amount_paise<=0 || v.amount_paise>99_999_999_999 ||
+      !Array.isArray(sources) || sources.length>6 || !sources.every(s=>fundingSources.some(x=>x===s)) ||
+      !(v.funding==='unknown'||v.funding==='single'||v.funding==='multiple') ||
+      [v.card_issuer,v.funding_bank].some(n=>n!=null && (typeof n!=='string' || n.length>80 || /[\r\n]/.test(n)))) throw new Error('Unverified repayment.')
+  const partial = typeof v.printed_day==='number' && typeof v.printed_month==='number' && isValidTransactionDate('2000-'+String(v.printed_month).padStart(2,'0')+'-'+String(v.printed_day).padStart(2,'0'))
+  const wallet=v.wallet_paise
+  if(wallet!=null && (v.funding!=='multiple' || new Set(sources).size!==2 || !sources.includes('wallet') || !sources.some(s=>['UPI','bank','debit card'].includes(s)) ||
+    typeof wallet!=='number'||!Number.isSafeInteger(wallet)||wallet<=0||wallet>=v.amount_paise)) throw new Error('Unverified wallet portion.')
+  return {amountPaise:v.amount_paise, funding:v.funding,fundingSources:sources,
+    ...(typeof wallet==='number'?{walletPaise:wallet}:{}),
+    ...(partial ? {printedDay:v.printed_day as number,printedMonth:v.printed_month as number} : {}),
+    ...(typeof v.card_issuer==='string' ? {cardIssuer:v.card_issuer}:{}),...(typeof v.funding_bank==='string'?{fundingBank:v.funding_bank}:{})}
+}
 
 // Bound decoded pixel count before decoding. A tiny compressed PNG can represent a huge canvas.
 function dimensions(bytes: ArrayBuffer, type: string): [number, number] {
@@ -61,11 +81,15 @@ export async function readScreenshot(blob: Blob, signal: AbortSignal, provider?:
   const data = await request<unknown>('/api/v1/money-chat/agent/image-preview',{method:'POST',cache:'no-store',signal,
     headers: provider ? {'X-Artha-Provider':provider} : {},
     body:JSON.stringify({mime_type:'image/jpeg', image_base64:btoa(binary), consent:true,...(caption?{caption}:{})})})
-  if (!data || typeof data !== 'object' || !('kind' in data) || !['transaction','balances','clarify'].includes(String(data.kind))
+  if (!data || typeof data !== 'object' || !('kind' in data) || !['transaction','balances','clarify','card_repayment'].includes(String(data.kind))
     || !('suggestion' in data) || typeof data.suggestion !== 'string' || !data.suggestion.trim() || data.suggestion.length > 220 || /[\r\n]/.test(data.suggestion)) throw new Error('Unverified suggestion.')
-  const occurredOn=data.kind==='transaction' && 'occurred_on' in data && typeof data.occurred_on==='string' && isValidTransactionDate(data.occurred_on) ? data.occurred_on : undefined
+  const isPayment=data.kind==='transaction' || data.kind==='card_repayment'
+  const occurredOn=isPayment && 'occurred_on' in data && typeof data.occurred_on==='string' && isValidTransactionDate(data.occurred_on) ? data.occurred_on : undefined
   const captionContext='caption_context' in data ? data.caption_context : undefined
-  if (data.kind==='transaction' && caption && (typeof captionContext!=='string' || captionContext.length>1200)) throw new Error('Unverified caption.')
+  if (isPayment && caption && (typeof captionContext!=='string' || captionContext.length>1200)) throw new Error('Unverified caption.')
+  const base={suggestion:data.suggestion.trim(),...(occurredOn?{occurredOn}:{}),...(caption && typeof captionContext==='string'?{captionContext}:{})}
+  const validated: ImageSuggestion=data.kind==='card_repayment' ? {...base,kind:'card_repayment',repayment:parseRepayment('repayment' in data?data.repayment:null)}
+    : {...base,kind:data.kind as 'clarify'|'balances'|'transaction'}
   trackUsage('screenshot_read')
-  return {kind:data.kind as ImageSuggestion['kind'],suggestion:data.suggestion.trim(),...(occurredOn?{occurredOn}:{}),...(typeof captionContext==='string'?{captionContext}:{})}
+  return validated
 }

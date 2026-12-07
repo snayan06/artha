@@ -3,6 +3,7 @@ import { ArrowUp, Check, Ellipsis } from 'lucide-react'
 import { Button } from '../components/ui'
 import { ApiError } from '../lib/api'
 import { formatMoney } from '../lib/money'
+import { isValidTransactionDate } from '../lib/date'
 import { trackUsage } from '../lib/productUsage'
 import { AppLink, useRouter } from '../lib/router'
 import { addDiary, batchChildId, confirmDiary, getDiary, getMoneyAgentStatus, indiaDate, isAgentBatch, isAnswer, isBatchChildId, listDiary, patchDiary, runMoneyAgent } from '../lib/moneyChat'
@@ -77,6 +78,37 @@ async function patchBatchRow(row: DiaryRow, status:'pending'|'answered', draft:u
     if (latest && latest.version > row.version) return latest
     throw err
   }
+}
+
+// A receipt plan contains only the reviewed transfer facts; never store its image,
+// OCR or caption. Retain display names so a renamed account does not change the
+// immutable child message on retry. Resolve IDs/types against today's ledger.
+const receiptFormat='receipt-transfers-v1'
+const receiptParentText='Prepare card repayment from screenshot'
+const receiptParentId=(id:string)=>'a47a85'+id.slice(6)
+const isReceiptPlan=(v:unknown):v is {format:typeof receiptFormat;legs?:unknown} =>
+  !!v && typeof v==='object' && 'format' in v && v.format===receiptFormat
+const isReceiptShell=(r:DiaryRow)=>r.id.startsWith('a47a85') && r.text===receiptParentText
+function checkedReceiptLegs(value:unknown,ctx:CaptureContext):TransactionDraft[]|null {
+  if(!Array.isArray(value) || value.length<1 || value.length>2) return null
+  const result:TransactionDraft[]=[]
+  const safeLabel=(s:unknown):s is string=>typeof s==='string' && !!s.trim() && s.length<=160 && !/[\r\n]/.test(s)
+  const today=indiaDate()
+  for(const leg of value){
+    if(!leg || typeof leg!=='object') return null
+    const {sourceAccountId,destinationAccountId,account,destinationAccount,amountPaise,occurredAt}=leg
+    const from=ctx.accounts.find(a=>a.id===sourceAccountId),to=ctx.accounts.find(a=>a.id===destinationAccountId)
+    if(!from || !to || !['bank','cash','wallet'].includes(from.kind) || to.kind!=='credit_card'
+      || from.id===to.id || !Number.isSafeInteger(amountPaise) || amountPaise<=0
+      || amountPaise>9_999_999_999 || !safeLabel(account) || !safeLabel(destinationAccount)
+      || typeof occurredAt!=='string' || !isValidTransactionDate(occurredAt) || occurredAt>today
+      || (value.length===2 && (result.length===0 ? from.kind!=='bank' : from.kind!=='wallet'))
+      || result.some(d=>d.destinationAccountId!==to.id || d.occurredAt!==occurredAt || d.sourceAccountId===from.id)) return null
+    result.push({kind:'transfer',merchant:'Card repayment · '+destinationAccount,category:'Transfer',confidence:'review',
+      memberSplits:[],note:'',amountPaise,occurredAt,account,destinationAccount,sourceAccountId:from.id,destinationAccountId:to.id,
+      sourceText:`Card bill repayment: ${formatMoney(amountPaise)} from ${account} to ${destinationAccount} on ${occurredAt}`})
+  }
+  return result.reduce((n,d)=>n+d.amountPaise,0)<=9_999_999_999 ? result : null
 }
 
 export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = '', context, members, onConfirmed, onAccountChanged }: Props) {
@@ -278,6 +310,57 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
       if (live.current) setDeliveryFailed(true)
     } finally { postingLock.current = false; if (live.current) setPosting(false) }
   }
+  async function finishReceiptPlan(parent:DiaryRow){
+    if(!live.current) throw new Error('Unavailable')
+    update(parent)
+    if(parent.status==='answered') return // previous completion acknowledgement was lost
+    const drafts=isReceiptPlan(parent.draft) ? checkedReceiptLegs(parent.draft.legs,context) : null
+    if(parent.status!=='pending' || !drafts) throw new Error('Unverified plan')
+    let unsaved=0
+    for(const [index,draft] of drafts.entries()){
+      if(!live.current) throw new Error('Unavailable')
+      const row=await addDiary(await batchChildId(parent.id,index),draft.sourceText)
+      if(!live.current) throw new Error('Unavailable')
+      const ready=row.status==='pending' && row.version===1 && row.draft==null
+        ? await patchBatchRow(row,'pending',{format:'review-v1',receiptParent:parent.id,value:draft},null) : row
+      if(!live.current) throw new Error('Unavailable')
+      // Never resurrect a transfer already confirmed, edited or skipped on another device.
+      if(ready.status==='pending' && resumeDraft(ready).kind!=='transfer') throw new Error('Unverified transfer')
+      update(ready)
+      if(ready.status==='pending') unsaved++
+    }
+    const reply=drafts.length===1?'Transfer draft prepared.':'Two transfer drafts prepared.'
+    const completed=await patchBatchRow(parent,'answered',null,reply)
+    if(!live.current) throw new Error('Unavailable')
+    if(completed.status!=='answered') throw new Error('Refresh the repayment review')
+    update(completed)
+    setPendingOnly(false);viewport.jump()
+    setNotice(unsaved===drafts.length
+      ? (unsaved===1?'Transfer draft ready to review. Nothing saved yet.':'Two transfer drafts ready to review. Nothing saved yet.')
+      : 'Repayment preparation completed. Previously reviewed entries were not changed.')
+  }
+  async function prepareReceiptTransfers(id:string,drafts:TransactionDraft[]){
+    if (!connected || dashboard || postingLock.current || !live.current || !drafts.every(d=>d.kind==='transfer')) throw new Error('Unavailable')
+    const legs=drafts.map(({sourceAccountId,destinationAccountId,account,destinationAccount,amountPaise,occurredAt})=>
+      ({sourceAccountId,destinationAccountId,account,destinationAccount,amountPaise,occurredAt}))
+    if(!checkedReceiptLegs(legs,context)) throw new Error('Invalid transfer')
+    postingLock.current=true;setPosting(true)
+    try {
+      const shell=await addDiary(receiptParentId(id),receiptParentText)
+      if(!live.current) throw new Error('Unavailable')
+      const parent=shell.status==='pending' && shell.version===1 && shell.draft==null
+        ? await patchBatchRow(shell,'pending',{format:receiptFormat,legs},null) : shell
+      await finishReceiptPlan(parent)
+      if(live.current){setText(current=>current===text?'':current);setClarification('')}
+    } finally {postingLock.current=false;if(live.current)setPosting(false)}
+  }
+  async function resumeReceipt(parent:DiaryRow){
+    if(!connected || dashboard || postingLock.current || !live.current) return
+    postingLock.current=true;setPosting(true);setError('')
+    try {await finishReceiptPlan(parent)}
+    catch {if(live.current)setError('Couldn’t finish preparing this repayment. Reconnect and continue this same plan.')}
+    finally {postingLock.current=false;if(live.current)setPosting(false)}
+  }
   async function perform(action: () => Promise<DiaryRow>, original: DiaryRow, confirmed = false) {
     try {
       const saved = await action()
@@ -369,12 +452,19 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
           : row.status === 'cancelled' ? <small className="money-muted">Skipped</small>
           : row.status === 'answered' && isAnswer(row.draft) ? <><Answer card={row.draft} open={openReceipt} accounts={context.accounts} savedAt={row.updated_at}/>
             {view === 'recent' && row.draft.kind === 'clarify' && <button disabled={!!text.trim()} onClick={()=>addDetail(row.text,row.reply || 'What detail would you add?')}>Add a detail</button>}</>
+          : row.status==='pending' && isReceiptPlan(row.draft) ? <div className="money-entry">
+              {checkedReceiptLegs(row.draft.legs,context)
+                ? <><p>Your repayment details are saved. Continue preparing the same transfer drafts without uploading the screenshot again.</p>
+                  <button type="button" disabled={!connected || posting} onClick={()=>void resumeReceipt(row)}>Continue preparing repayment</button></>
+                : <p>This repayment plan can’t be verified against your current accounts. Check Accounts &amp; cards and review any existing transfer drafts. No new drafts will be created from this plan.</p>}
+            </div>
+          : row.status==='pending' && row.draft==null && isReceiptShell(row) ? <p>The repayment details didn’t finish uploading. No transfers were prepared from this request. Reattach the screenshot to start again.</p>
           : row.status === 'pending' && isAgentBatch(row.draft) ? <div className="money-entry">
             {batchProgress[row.id] ? <p role="status">{batchProgress[row.id]}</p> : <>
               <p>Preparing {row.draft.items.length} separate drafts hasn’t finished. Your original message and review details are here.</p>
               <button type="button" disabled={!connected} onClick={()=>{if(isAgentBatch(row.draft)) void prepareBatch(row,row.draft)}}>Continue preparing drafts</button></>}
           </div>
-          : row.status === 'pending' && row.draft == null && isBatchChildId(row.id) ? <p>Part of a purchase list. Continue preparing drafts from the original message.</p>
+          : row.status === 'pending' && row.draft == null && isBatchChildId(row.id) ? <p>{row.text.startsWith('Card bill repayment:')?'Part of a card repayment.':'Part of a purchase list.'} Continue preparing drafts from the original message.</p>
           : row.status === 'pending' ? work[row.id] ? progress(row.id,work[row.id])
           : <MoneyPendingEntry key={row.version} id={row.id} draft={resumeDraft(row)} stored={row.draft} ctx={context} connected={connected}
               onAccountChanged={onAccountChanged}
@@ -388,7 +478,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
       </article>})}</div></div>
       {view==='recent' && viewport.away && !viewport.pageFlow && <button type="button" className="money-jump" onClick={viewport.jump}>Jump to latest ↓</button>}
       {view === 'recent' && <div className="money-composer-area">{connected && consentKey && consent && agentStatus?.image_preview === true
-        ? <MoneyScreenshot key={consentKey} consentKey={consentKey} defaultOn={defaultOn} provider={agentStatus.provider} text={text} onUse={s=>{setText(s);void send(s);input.current?.focus()}}>{composer}</MoneyScreenshot>
+        ? <MoneyScreenshot key={consentKey} consentKey={consentKey} defaultOn={defaultOn} provider={agentStatus.provider} text={text} accounts={context.accounts} onPrepareTransfers={prepareReceiptTransfers} onUse={s=>{setText(s);void send(s);input.current?.focus()}}>{composer}</MoneyScreenshot>
         : <ScreenshotUnavailable reason={!connected?'Reconnect to upload a screenshot.':!agentStatus?(statusFailed?'Screenshot availability could not be checked. Type your payment details instead.':'Checking whether screenshots are available…'):provider && agentStatus.image_preview && !consent?'To attach a screenshot, turn on the assistant in Chat options.':'Screenshot reading isn’t enabled for this account. You can type payment details instead.'}>{composer}</ScreenshotUnavailable>}</div>}
     </>}
     {dashboard && secondaryLinks}
