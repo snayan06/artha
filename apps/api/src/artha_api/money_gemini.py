@@ -104,7 +104,7 @@ class GeminiPlanner:
         return await self._choose(model, instruction, payload)
 
     async def choose_jpeg[T: BaseModel](
-        self, model: type[T], instruction: str, jpeg_base64: str
+        self, model: type[T], instruction: str, jpeg_base64: str, caption: str = ""
     ) -> T:
         """Only accepts an already reduced, re-encoded image from the private preview route."""
         if not 0 < len(jpeg_base64) <= 4 * ((2 * 1024 * 1024 + 2) // 3):
@@ -113,7 +113,12 @@ class GeminiPlanner:
             model,
             instruction,
             [
-                {"type": "text", "text": "Classify the attached image using the schema."},
+                {
+                    "type": "text",
+                    "text": json.dumps({"user_caption": caption}, ensure_ascii=False)
+                    if caption
+                    else "Classify the attached image using the schema.",
+                },
                 {"type": "image", "mime_type": "image/jpeg", "data": jpeg_base64},
             ],
             max_reply=MAX_REPLY_BYTES + len(jpeg_base64),

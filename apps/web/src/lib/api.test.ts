@@ -35,6 +35,22 @@ describe('FastAPI adapter', () => {
     vi.resetModules()
   })
 
+  it('rejects incomplete balances instead of rendering zero or dropping an account', async () => {
+    vi.stubEnv('VITE_API_URL', 'https://api.artha.test')
+    vi.stubEnv('VITE_DEMO_MODE', 'false')
+    const good={id:'bank',name:'Sample bank',kind:'bank',currency:'INR',current_balance_paise:5400}
+    const base={accounts:[good],available_paise:5400,card_owed_paise:750,card_credit_paise:220}
+    const fetchMock=vi.fn()
+    vi.stubGlobal('fetch',fetchMock)
+    const {getAccountPosition}=await import('./api')
+    for(const response of [{...base,accounts:[{...good,current_balance_paise:null}]},{...base,card_owed_paise:-10},{...base,available_paise:null}]) {
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(response)))
+      await expect(getAccountPosition()).rejects.toThrow(/balance/)
+    }
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(base)))
+    await expect(getAccountPosition()).resolves.toMatchObject({available:5400,owed:750,cardCredit:220})
+  })
+
   it('accepts the exact unified-intent route contract', async () => {
     vi.stubEnv('VITE_API_URL', 'https://api.artha.test')
     vi.stubEnv('VITE_DEMO_MODE', 'false')

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as api from './api'
+import * as usage from './productUsage'
 import { prepareScreenshot, readScreenshot } from './screenshotPreview'
 const png = (w:number,h:number)=>{const bytes=new Uint8Array(24),v=new DataView(bytes.buffer);v.setUint32(0,0x89504e47);v.setUint32(4,0x0d0a1a0a);v.setUint32(12,0x49484452);v.setUint32(16,w);v.setUint32(20,h);return bytes.buffer}
 describe('image boundary',()=>{
@@ -11,6 +12,7 @@ describe('image boundary',()=>{
     await expect(prepareScreenshot({type,size,arrayBuffer:async()=>bytes} as File)).rejects.toThrow()
   })
   it('sends exactly the resized JPEG only by explicit operation and validates model output',async()=>{
+    const counted=vi.spyOn(usage,'trackUsage')
     const jpg={type:'image/jpeg',size:4,arrayBuffer:async()=>new Uint8Array([255,216,255,217]).buffer} as Blob
     const req=vi.spyOn(api,'request').mockResolvedValueOnce({kind:'balances',suggestion:'Check balance'}).mockResolvedValueOnce({kind:'write',suggestion:'unsafe'})
     const signal=new AbortController().signal
@@ -22,6 +24,7 @@ describe('image boundary',()=>{
     const ctrl=new AbortController();ctrl.abort()
     await expect(readScreenshot(jpg,ctrl.signal)).rejects.toThrow()
     expect(req).toHaveBeenCalledTimes(2)
+    expect(counted.mock.calls).toEqual([['screenshot_sent'],['screenshot_read'],['screenshot_sent']])
   })
   it.each([
     ['transaction','2024-02-29','2024-02-29'],['transaction','2025-02-29',undefined],
@@ -30,5 +33,13 @@ describe('image boundary',()=>{
     vi.spyOn(api,'request').mockResolvedValue({kind,suggestion:'Sample',occurred_on})
     const jpg={type:'image/jpeg',size:4,arrayBuffer:async()=>new Uint8Array([255,216,255,217]).buffer} as Blob
     expect((await readScreenshot(jpg,new AbortController().signal)).occurredOn).toBe(expected)
+  })
+  it('sends caption and normalized image in the same consented request and refuses a caption-unaware response',async()=>{
+    const jpg={type:'image/jpeg',size:4,arrayBuffer:async()=>new Uint8Array([255,216,255,217]).buffer} as Blob
+    const req=vi.spyOn(api,'request').mockResolvedValueOnce({kind:'transaction',suggestion:'Paid ₹87',caption_context:'coffee from Practice card'}).mockResolvedValue({kind:'transaction',suggestion:'Paid ₹87'})
+    const args=[jpg,new AbortController().signal,'Cloudflare Workers AI','  ₹87 coffee from Practice card  '] as const
+    expect((await readScreenshot(...args)).captionContext).toBe('coffee from Practice card')
+    expect(JSON.parse(String(req.mock.calls[0][1]?.body))).toEqual({mime_type:'image/jpeg',image_base64:'/9j/2Q==',caption:'₹87 coffee from Practice card',consent:true})
+    await expect(readScreenshot(...args)).rejects.toThrow('Unverified caption')
   })
 })

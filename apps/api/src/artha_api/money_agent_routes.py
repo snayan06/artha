@@ -158,7 +158,7 @@ async def image_preview(
     if _image_slots.locked():
         raise failure(429, "Screenshot preview is busy. Please try again in a moment.")
     async with _image_slots:
-        image = await read_image(request)
+        image, caption = await read_image(request)
         response.headers.update(NO_CACHE)
         try:
             planner: ImagePlanner
@@ -168,7 +168,7 @@ async def image_preview(
                 planner = GeminiPlanner(key)
             else:
                 raise PlannerError
-            return await interpret(planner, image, _amount)
+            return await interpret(planner, image, _amount, caption)
         except PlannerQuotaError:
             raise failure(
                 429, "Screenshot preview is at capacity. Type the details instead."

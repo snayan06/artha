@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as diary from '../lib/moneyChat'
+import * as usage from '../lib/productUsage'
 import { RouterProvider } from '../lib/router'
 import { MoneyChatPage } from './MoneyChatPage'
 import type { CaptureContext } from '../types'
@@ -48,6 +49,7 @@ describe('model-decided purchase lists',()=>{
   afterEach(()=>{cleanup();vi.restoreAllMocks()})
 
   it('sends the whole untouched note once; five date-grounded drafts are independent and only the clicked one is saved',async()=>{
+    const counted=vi.spyOn(usage,'trackUsage')
     mount();await screen.findByRole('textbox',{name:'Payment or question'});submit()
     expect(await screen.findByText(/5 separate drafts prepared/i,{selector:'.money-reply p'})).toBeVisible()
     const parent=Array.from(rows.values())[0]
@@ -66,6 +68,7 @@ describe('model-decided purchase lists',()=>{
     expect(await bakery.findByText('Expense saved')).toBeVisible()
     expect(diary.confirmDiary).toHaveBeenCalledExactlyOnceWith(children[1],expect.objectContaining({amountPaise:30600,occurredAt:'2026-12-06',sourceAccountId:'card'}))
     expect(screen.getAllByText('Unsaved draft')).toHaveLength(4)
+    expect(counted.mock.calls).toEqual([['chat_sent'],['batch_ready'],['entry_saved']])
   })
 
   it('resumes a persisted plan after loss of a child acknowledgement and reload; neither reparses nor overwrites a confirmed row',async()=>{

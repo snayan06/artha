@@ -159,6 +159,37 @@ async def test_production_capture_context_is_household_scoped_and_grounded() -> 
     )
 
 
+async def test_account_position_requires_owner_and_only_reads_active_accounts() -> None:
+    class PositionClient(FakeCaptureContextClient):
+        balances = [{"account_id": ACCOUNT_ID, "balance_paise": -2510}]
+
+        async def rpc(self, name: str, payload: dict[str, Any] | None = None) -> Any:
+            if name == "get_account_balances":
+                assert payload == {"p_household_id": HOUSEHOLD_ID}
+                return self.balances
+            return await super().rpc(name, payload)
+
+    client = PositionClient(accounts=[
+        {"id": ACCOUNT_ID, "name": "Demo", "account_type": "credit_card",
+         "opening_balance_paise": 0, "currency": "INR"},
+    ], categories=[])
+    auth = AuthContext(user_id=USER_ID)
+    position = await production_routes.current_account_position(
+        cast(SupabaseRestClient, client), auth
+    )
+    assert position["card_owed_paise"] == 2510 and position["available_paise"] == 0
+    assert client.params_by_path["accounts"]["household_id"] == f"eq.{HOUSEHOLD_ID}"
+    assert client.params_by_path["accounts"]["is_archived"] == "eq.false"
+    client.balances = []
+    with pytest.raises(HTTPException) as unavailable:
+        await production_routes.current_account_position(cast(SupabaseRestClient, client), auth)
+    assert unavailable.value.status_code == 503
+    client.include_owner = False
+    with pytest.raises(HTTPException) as error:
+        await production_routes.current_account_position(cast(SupabaseRestClient, client), auth)
+    assert error.value.status_code == 403
+
+
 async def test_production_capture_context_rejects_a_non_owner() -> None:
     client = FakeCaptureContextClient(accounts=[], categories=[], include_owner=False)
 

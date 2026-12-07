@@ -94,12 +94,22 @@
 .money-account-link {display:inline-flex;align-items:center;min-height:44px;color:var(--money-green);font-weight:600;text-decoration:underline;text-underline-offset:.18em;}
 .money-category-track {background:var(--money-line);border-radius:.35rem;height:.4rem;width:100%;margin:.35rem 0 .15rem;overflow:hidden;}
 .money-category-track i {display:block;height:100%;background:var(--money-green);border-radius:inherit;}
-.money-balance-card {padding-block:.55rem}
-.money-balance-toggle {display:flex;width:100%;align-items:center;justify-content:space-between;gap:.75rem;text-align:start}
+.money-balance-card {padding-block:1rem .45rem}
+.money-balance-group {border-top:1px solid var(--money-line);margin-top:.55rem;padding-top:.25rem}
+.money-balance-toggle {display:flex;width:100%;align-items:center;justify-content:space-between;gap:.65rem;text-align:start;padding:.4rem 0;font-weight:650}
+.money-balance-toggle>span {flex:1;min-width:0}
+.money-balance-toggle strong {font-variant-numeric:tabular-nums;text-align:end;font-size:1.07rem}
+.money-balance-note {color:var(--money-muted);font-size:.83rem;padding:0 0 .3rem}
+.money-balance-group .money-source span,.money-entries .money-source span {min-width:0}
+.money-balance-group .money-source:last-child {border-bottom:0}
 .money-balance-toggle small {font-weight:400;letter-spacing:normal}
 .money-balance-toggle svg {color:var(--money-muted);flex:none}
 .money-balance-toggle[aria-expanded="true"] svg {transform:rotate(180deg)}
 .money-balance-card [hidden] {display:none}
+@media(min-width:768px) {
+  .money-balance-groups {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:0 1.5rem}
+  .money-balance-group {min-width:0}
+}
 .money-applied-scope {display:flex;align-items:center;justify-content:space-between;gap:.75rem}
 .money-applied-scope button {color:var(--money-green);font-weight:600;text-decoration:underline;white-space:nowrap}
 @media(max-width:767px) {

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import (
@@ -21,6 +21,7 @@ from sqlalchemy import case, extract, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .account_position import account_position
 from .auth import AuthDependency
 from .database import get_session
 from .ledger import (
@@ -193,6 +194,14 @@ async def health() -> HealthResponse:
 async def list_accounts(session: SessionDependency, auth: AuthDependency) -> list[AccountRead]:
     account_models = await list_account_models(session, auth.user_id)
     return [await account_to_read(session, account) for account in account_models]
+
+
+@router.get("/api/v1/accounts/position", tags=["accounts"])
+async def current_account_position(
+    session: SessionDependency, auth: AuthDependency
+) -> dict[str, Any]:
+    rows = await list_accounts(session, auth)
+    return account_position([row.model_dump() for row in rows])
 
 
 @router.get(

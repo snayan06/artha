@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .account_position import account_position
 from .ai_policy import AiAccessPolicy
 from .assistant import (
     AssistantChatRequest,
@@ -465,6 +466,7 @@ async def account_rows(
     household_id: str,
     *,
     include_archived: bool = False,
+    require_current: bool = False,
 ) -> list[dict[str, Any]]:
     params = {
         "household_id": f"eq.{household_id}",
@@ -483,6 +485,8 @@ async def account_rows(
     )
     balances = await client.rpc("get_account_balances", {"p_household_id": household_id})
     balance_by_id = {str(row["account_id"]): int(row["balance_paise"]) for row in balances}
+    if require_current and any(str(row["id"]) not in balance_by_id for row in accounts):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Current balances unavailable")
     return [
         {
             **row,
@@ -519,6 +523,17 @@ async def list_accounts(
     assert household_id is not None
     await owner_member(client, household_id, auth.user_id)
     return await account_rows(client, household_id, include_archived=include_archived)
+
+
+@router.get("/api/v1/accounts/position", tags=["accounts"])
+async def current_account_position(
+    client: ClientDependency, auth: AuthDependency
+) -> dict[str, Any]:
+    household_id = await current_household(client)
+    assert household_id is not None
+    await owner_member(client, household_id, auth.user_id)
+    rows = await account_rows(client, household_id, require_current=True)
+    return account_position(rows)
 
 
 async def refreshed_account(

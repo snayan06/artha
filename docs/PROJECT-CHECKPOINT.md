@@ -1,6 +1,12 @@
 # Artha project checkpoint
 
-Updated: 7 December 2026 (Money Chat shorthand release)
+Updated: 7 December 2026 (daily tracking and next-month planning)
+
+**Delivery sequence:** Daily transactions and correct payment sources come first.
+[Shorthand release #83](https://github.com/snayan06/artha/pull/83) is on production main;
+web and API deployments, CI, CodeQL and a signed-in model check all passed. The new
+[monthly budget backlog](TASKS.md#next-after-daily-tracking-monthly-budgets) is a later
+sprint, not a live feature. Expected salary belongs to a plan, not to the ledger until received.
 
 **Money Chat capture:** [Model-first shorthand and purchase lists](artifacts/qa/money-chat-shorthand.md).
 The planner sees the complete message before choosing a report, one draft or a batch. A draft

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RouterProvider } from './router'
+import { trackUsage } from './productUsage'
 
 const supabase = vi.hoisted(() => {
   const getSession = vi.fn()
@@ -13,7 +14,9 @@ const supabase = vi.hoisted(() => {
   const refreshSession = vi.fn()
   let authCallback: ((event: AuthChangeEvent, session: Session | null) => void) | undefined
   const unsubscribe = vi.fn()
+  const rpc = vi.fn(() => ({abortSignal:vi.fn().mockResolvedValue({error:null})}))
   const client = {
+    rpc,
     auth: {
       getSession,
       signInWithOtp,
@@ -88,6 +91,7 @@ describe('Supabase auth provider', () => {
   let storage: Storage
 
   beforeEach(() => {
+    supabase.client.rpc.mockClear()
     storage = createMemoryStorage()
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage })
     Object.defineProperty(window, 'localStorage', { configurable: true, value: storage })
@@ -101,6 +105,18 @@ describe('Supabase auth provider', () => {
     supabase.signOut.mockResolvedValue({ error: null })
     supabase.refreshSession.mockResolvedValue({ data: { session: null }, error: null })
     window.history.replaceState({}, '', '/')
+  })
+
+  it('sends only a fixed action to the counter with an authenticated session and stops on sign-out', async () => {
+    supabase.getSession.mockResolvedValue({data:{session:session('usage-fixture')},error:null})
+    render(<AuthProvider><AuthProbe/></AuthProvider>)
+    await screen.findByText('authenticated')
+    trackUsage('chat_sent')
+    await waitFor(()=>expect(supabase.client.rpc).toHaveBeenCalledExactlyOnceWith('record_product_usage',{p_event:'chat_sent'}))
+    await act(async()=>supabase.callback()?.('SIGNED_OUT',null))
+    trackUsage('entry_saved')
+    await act(async()=>{})
+    expect(supabase.client.rpc).toHaveBeenCalledTimes(1)
   })
 
   afterEach(() => {

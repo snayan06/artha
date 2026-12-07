@@ -12,11 +12,12 @@ const ui='http://127.0.0.1:43971', api='http://127.0.0.1:43972'
 const out=process.env.QA_OUTPUT
 const fixtureSession={access_token:'fictional-local-only',refresh_token:'fictional-local-only',expires_in:3600,expires_at:Math.floor(Date.now()/1000)+3600,token_type:'bearer',
   user:{id:'00000000-0000-4000-8000-000000000001',aud:'authenticated',role:'authenticated',email:'fixture@example.invalid',user_metadata:{},app_metadata:{},created_at:'2026-01-01T00:00:00Z'}}
-const accounts=[{id:'00000000-0000-4000-8000-000000000002',name:'Everyday bank',kind:'bank',current_balance_paise:63800}]
+const accounts=[{id:'00000000-0000-4000-8000-000000000002',name:'Everyday bank',kind:'bank',current_balance_paise:63800},
+  {id:'00000000-0000-4000-8000-000000000003',name:'Everyday card',kind:'credit_card',current_balance_paise:-21700,statement_day:4,payment_due_day:22}]
 const groups=[{label:'Food & Dining',amount_paise:14500,source_count:1},{label:'Transport',amount_paise:21700,source_count:1}]
 async function check(browser,width,height,theme,stress=false){
   const c=await browser.newContext({viewport:{width,height},colorScheme:theme,serviceWorkers:'block'})
-  await c.addInitScript(s=>localStorage.setItem('artha.auth',JSON.stringify(s)),fixtureSession)
+  await c.addInitScript(s=>{localStorage.setItem('artha.auth',JSON.stringify(s));localStorage.setItem('artha.privacy.usage.v1','off')},fixtureSession)
   const p=await c.newPage(), faults=[], writes=[]
   const extra=stress ? Array.from({length:50},(_,i)=>({label:'Long-category-'+String(i).padStart(2,'0')+'x'.repeat(45),amount_paise:99999999999990-i,source_count:20})): []
   const activeAccounts=stress ? [...accounts,...Array.from({length:9},(_,i)=>({id:'account-'+i,name:'Long-card-name-'+'q'.repeat(48)+i,kind:'credit_card',current_balance_paise:-9999999999990}))] : accounts
@@ -31,9 +32,10 @@ async function check(browser,width,height,theme,stress=false){
     const filter=req.method()==='POST' ? req.postDataJSON()?.category : null
     const available=[...groups,...extra],shown=filter?available.filter(g=>g.label===filter):available
     const n=shown.reduce((s,g)=>s+g.source_count,0)
-    const json=endpoint.endsWith('/overview')?{month:'2026-12',income_paise:0,spend_paise:shown.reduce((s,g)=>s+g.amount_paise,0),income_count:0,expense_count:n,merchants:[],categories:shown,entries:stress?Array.from({length:Math.min(100,n)},(_,i)=>({id:'e'+i,kind:'expense',occurred_on:'2026-12-01',amount_paise:100,category:shown[0].label,label:'Description-'+i+'z'.repeat(126)})):[],source_count:n,has_more:stress&&n>100}:
+    const json=endpoint.endsWith('/overview')?{month:'2026-12',income_paise:0,spend_paise:shown.reduce((s,g)=>s+g.amount_paise,0),income_count:0,expense_count:n,merchants:[],categories:shown,entries:stress?Array.from({length:Math.min(100,n)},(_,i)=>({id:'e'+i,kind:'expense',occurred_on:'2026-12-01',amount_paise:100,category:shown[0].label,label:'Description-'+i+'z'.repeat(126)})):shown.map((g,i)=>({id:'e'+i,kind:'expense',occurred_on:'2026-12-01',amount_paise:g.amount_paise,category:g.label,label:g.label==='Transport'?'Train ticket':'Lunch'})),source_count:n,has_more:stress&&n>100}:
       endpoint.endsWith('/profile')?{display_name:'Fixture',household_name:'Fixture household',members:[],is_demo:false}:
       endpoint.endsWith('/capture-context')?{accounts:activeAccounts.map(({id,kind,name})=>({id,kind,name})),members:[],categories:available.map((g,i)=>({id:String(i),kind:'expense',name:g.label}))}:
+      endpoint.endsWith('/accounts/position')?{accounts:activeAccounts,available_paise:63800,card_owed_paise:activeAccounts.filter(a=>a.kind==='credit_card').reduce((s,a)=>s-a.current_balance_paise,0),card_credit_paise:0}:
       endpoint.endsWith('/accounts')?activeAccounts:endpoint.endsWith('/agent/status')?{configured:false,private_reports:true,provider:'None',model:''}:
       endpoint.endsWith('/search')?{items:[],has_more:false}:/\/(members|transactions)$/.test(endpoint)?[]:{}
     await r.fulfill({status:200,json,headers:{'access-control-allow-origin':ui,'access-control-allow-headers':'content-type,authorization'}})
@@ -46,15 +48,17 @@ async function check(browser,width,height,theme,stress=false){
     assert.equal(await nav.count(),1)
     const food=p.getByRole('button',{name:'Food & Dining ₹145'})
     const category=p.getByRole('region',{name:'Spending by category'})
-    const balances=p.getByRole('button',{name:/Current balances.*All dates/})
+    const balances=p.getByRole('button',{name:/Bank accounts & cash/})
+    const cards=p.getByRole('button',{name:/Credit cards.*Currently owed/})
+    const tx=p.getByRole('region',{name:'Transactions'})
     await category.waitFor();await balances.waitFor()
     const box=await nav.boundingBox()
     assert.ok(box && (width<768 ? Math.abs(box.y+box.height-height)<2 : box.y<65))
     assert.equal(await balances.getAttribute('aria-expanded'),width>=768?'true':'false')
     if(width<768 && !stress && height>=700) {
-      const row=await category.getByRole('button').first().boundingBox()
-      assert.ok(row && row.y+row.height<box.y,'First category is fully visible above the bottom navigation on arrival')
-      assert.ok(row.height>=44,'First category remains an adequate tap target')
+      const row=await tx.getByRole('button').first().boundingBox()
+      assert.ok(row && row.y+row.height<box.y,'First transaction is fully visible above the bottom navigation on arrival')
+      assert.ok(row.height>=44,'First transaction remains an adequate tap target')
     }
     assert.equal(await p.getByRole('button',{name:'Recorded income Not recorded'}).count(),1)
     const headerContrast=await p.locator('header .tone-subtle').first().evaluate(el=>{
@@ -66,12 +70,16 @@ async function check(browser,width,height,theme,stress=false){
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
     assert.equal(await p.locator('html').getAttribute('data-theme'),theme)
     if(out){fs.mkdirSync(out,{recursive:true});await p.screenshot({path:path.join(out,`overview-${width}-${theme}${stress?'-large':''}.png`)})}
-    if(width<768){await balances.click();await p.getByText('₹638',{exact:true}).waitFor();await balances.click()}
-    else await p.getByText('₹638',{exact:true}).waitFor()
+    assert.equal(await balances.innerText().then(t=>t.includes('₹638')),true)
+    if(width<768){await balances.click();await p.getByRole('listitem').filter({hasText:'Everyday bank'}).waitFor();await balances.click();await cards.click()}
+    await p.getByText('Statement on the 4th · Due on the 22nd').waitFor()
+    if (!stress && out && width===390){await cards.scrollIntoViewIfNeeded();await p.screenshot({path:path.join(out,`cards-${width}-${theme}.png`)})}
     if(stress) {
       await p.getByText('More categories (49)').click()
       await balances.click()
-      assert.equal(await p.getByRole('region',{name:'Tracked account balances'}).getByRole('listitem').count(),10)
+      assert.equal(await p.getByRole('region',{name:'Tracked account balances'}).getByRole('listitem').count(),11)
+      assert.equal(await p.getByText(/Description-\d+zz/).count(),3)
+      await tx.getByRole('button',{name:'Show more entries'}).click()
       assert.equal(await p.getByText(/Description-\d+zz/).count(),100)
     }
     await p.getByRole('link',{name:'Skip to Main Content'}).focus();await p.keyboard.press('Enter')

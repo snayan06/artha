@@ -3,6 +3,7 @@ import { ArrowUp, Check, Ellipsis } from 'lucide-react'
 import { Button } from '../components/ui'
 import { ApiError } from '../lib/api'
 import { formatMoney } from '../lib/money'
+import { trackUsage } from '../lib/productUsage'
 import { AppLink, useRouter } from '../lib/router'
 import { addDiary, batchChildId, confirmDiary, getDiary, getMoneyAgentStatus, indiaDate, isAgentBatch, isAnswer, isBatchChildId, listDiary, patchDiary, runMoneyAgent } from '../lib/moneyChat'
 import type { AgentBatch, AgentDraft, AgentStatus, AnswerCard, DiaryRow, DiaryView, Scope } from '../lib/moneyChat'
@@ -201,7 +202,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
       if (!live.current) return
       const reply = `${plan.items.length} separate drafts prepared. Review and save each purchase individually.`
       update(await patchBatchRow(parent,'answered',null,reply))
-      if (live.current) setNotice(reply)
+      if (live.current) { trackUsage('batch_ready'); setNotice(reply) }
     } catch {
       // Leave the saved plan resumable here and after a reload. A replay cannot
       // reinterpret the source, duplicate a child, or reset an edited or saved entry.
@@ -234,13 +235,14 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
         const grounded = result.account_grounded === true && result.draft.kind === 'expense' && result.draft.account_id != null
         const reviewed = await patchDiary(row, 'pending', { format: 'review-v1', value: suggestedDraft(row, result.draft, context), ...(grounded ? {accountGroundedV1:true} : {}) }, null)
         update(reviewed)
-        if (live.current) setNotice('Draft ready to review. Nothing has been added to the ledger.')
+        if (live.current) { trackUsage('draft_ready'); setNotice('Draft ready to review. Nothing has been added to the ledger.') }
       } else if (result.kind !== 'draft' && result.kind !== 'batch_draft') {
         const accountName=result.scope?.account_id ? context.accounts.find(a=>String(a.id)===result.scope?.account_id)?.name : undefined
         const answer={...result,surface:fromDashboard?'dashboard' as const:'chat' as const,
           ...(accountName && result.scope_label?{scope_label:result.scope_label.replace(/\bSelected account\b/i,()=>accountName)}:{})}
         update(await patchDiary(row, 'answered', answer, result.text))
         if (live.current && (!fromDashboard || JSON.stringify(scopeRef.current) === JSON.stringify(askScope))) {
+          trackUsage(result.kind === 'clarify' ? 'clarification_shown' : 'answer_shown')
           setNotice(result.kind === 'clarify' ? 'One more detail is needed. Read the new reply.' :
             typeof result.amount_paise === 'number' ? `Answer ready: ${formatMoney(result.amount_paise)}. Details are in the report.` : 'Answer ready. Read the new report.')
         }
@@ -251,6 +253,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
         setNotice('This view is read-only. Open Money chat to record a payment.')
       }
     } catch {
+      if (live.current && (!abort.signal.aborted || timedOut)) trackUsage('assistant_failed')
       if (live.current && moneyConsentEnabled(consentKey,defaultOn)) setFailure({row,scope:askScope,dashboard:fromDashboard,batch,
         message:batch ? 'Couldn’t verify the draft list. Retry without reading your message again.' : timedOut?'The assistant took too long. Your message is still here.':abort.signal.reason==='connection-lost'?'Connection interrupted. Your message is still here.':abort.signal.aborted?'Stopped. Your message is still here.':'The assistant couldn’t finish. Your message is still here.'})
     } finally {
@@ -258,8 +261,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
       if (live.current) setWork(v => { const n = { ...v }; delete n[row.id]; return n })
     }
   }
-  async function send() {
-    const original = text
+  async function send(original = text) {
     if (!original.trim() || postingLock.current || !connected) return
     if (!sendAttempt.current || sendAttempt.current.text !== original) sendAttempt.current = { id: crypto.randomUUID(), text: original }
     postingLock.current = true; setPosting(true); setDeliveryFailed(false); setError(''); setNotice('')
@@ -267,6 +269,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     try {
       const row = await addDiary(id, original)
       if (!live.current) return
+      trackUsage(dashboard ? 'dashboard_question_sent' : 'chat_sent')
       sendAttempt.current = null; setText(current => current === original ? '' : current); setClarification(''); setPendingOnly(false); viewport.jump(); update(row)
       setNotice('Message sent.'); setInlineAnswer(null)
       // A delivery retry can return the same note after another tab already reviewed it.
@@ -279,7 +282,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     try {
       const saved = await action()
       update(saved); setEditing(null); setNotice(confirmed ? savedLabel(saved.draft) : 'Draft saved for later.')
-      if (confirmed) { setChangedLedger(n => n + 1); onConfirmed() }
+      if (confirmed) { if(saved.status==='confirmed' && saved.receipt_id) trackUsage('entry_saved'); setChangedLedger(n => n + 1); onConfirmed() }
     } catch (err) {
       const latest = await getDiary(original.id).catch(() => null)
       if (latest) update(latest)
@@ -385,7 +388,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
       </article>})}</div></div>
       {view==='recent' && viewport.away && !viewport.pageFlow && <button type="button" className="money-jump" onClick={viewport.jump}>Jump to latest ↓</button>}
       {view === 'recent' && <div className="money-composer-area">{connected && consentKey && consent && agentStatus?.image_preview === true
-        ? <MoneyScreenshot key={consentKey} consentKey={consentKey} defaultOn={defaultOn} provider={agentStatus.provider} text={text} onUse={s=>{setText(s);input.current?.focus()}}>{composer}</MoneyScreenshot>
+        ? <MoneyScreenshot key={consentKey} consentKey={consentKey} defaultOn={defaultOn} provider={agentStatus.provider} text={text} onUse={s=>{setText(s);void send(s);input.current?.focus()}}>{composer}</MoneyScreenshot>
         : <ScreenshotUnavailable reason={!connected?'Reconnect to upload a screenshot.':!agentStatus?(statusFailed?'Screenshot availability could not be checked. Type your payment details instead.':'Checking whether screenshots are available…'):provider && agentStatus.image_preview && !consent?'To attach a screenshot, turn on the assistant in Chat options.':'Screenshot reading isn’t enabled for this account. You can type payment details instead.'}>{composer}</ScreenshotUnavailable>}</div>}
     </>}
     {dashboard && secondaryLinks}
