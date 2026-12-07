@@ -15,8 +15,14 @@ Month = Annotated[str, Field(pattern=r"^(?:19|20)\d{2}-(?:0[1-9]|1[0-2])$")]
 Paise = Annotated[int, Field(strict=True, ge=0, le=9_007_199_254_740_991)]
 Text = Annotated[str, Field(min_length=1, max_length=160)]
 ActivityKind = Literal[
-    "expense", "income", "refund", "refund_needs_review", "card_repayment", "transfer",
-    "settlement_in", "settlement_out"
+    "expense",
+    "income",
+    "refund",
+    "refund_needs_review",
+    "card_repayment",
+    "transfer",
+    "settlement_in",
+    "settlement_out",
 ]
 
 

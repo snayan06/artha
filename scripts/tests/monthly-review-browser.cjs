@@ -13,7 +13,7 @@ const blank=month=>({month,purchase_count:0,spend_paise:0,income_paise:0,refund_
 const sample={...blank('2026-11'),purchase_count:7,spend_paise:450000,income_paise:4000000,refund_paise:15000,card_repaid_paise:200000,
   categories:[{label:'Travel',amount_paise:300000,entries:[row(1,'Houseboat stay','expense',600000,300000,'Everyday card')]},
     {label:'Groceries',amount_paise:150000,entries:Array.from({length:6},(_,i)=>row(i+2,'Market visit '+(i+1),'expense',25000,25000,'Everyday bank'))}],
-  other_activity:[row(9,'Card bill payment','card_repayment',200000,null,'Everyday bank','Everyday card'),row(10,'Purchase refund','refund',15000,15000,'Everyday bank'),row(11,'Salary received','income',4000000,4000000,'Everyday bank')]}
+  other_activity:[row(9,'Card bill payment','card_repayment',200000,null,'Everyday bank','Everyday card'),row(10,'Purchase refund','refund',15000,15000,'Everyday bank'),row(11,'Salary received','income',4000000,4000000,'Everyday bank'),row(12,'Refund still pending','refund_needs_review',25000,25000,'Everyday bank')]}
 
 async function check(browser,width,height,theme){
   const ctx=await browser.newContext({viewport:{width,height},colorScheme:theme,serviceWorkers:'block'})
@@ -53,9 +53,14 @@ async function check(browser,width,height,theme){
     const month=p.getByRole('textbox',{name:'Report month'}).or(p.getByLabel('Report month')).first()
     assert.equal(await month.inputValue(),'2026-12')
     await p.getByRole('heading',{name:/No recorded activity for December 2026/}).waitFor()
+    assert.equal(new URL(p.url()).searchParams.get('month'),'2026-12')
     await month.fill('2026-11');await p.getByRole('heading',{name:'Purchases by category'}).waitFor()
     assert.equal(new URL(p.url()).searchParams.get('month'),'2026-11')
     assert.equal(await p.getByRole('region',{name:'Recorded spending'}).getByText('₹4,500',{exact:true}).count(),1)
+    for(const [label,amount]of [['Income received','₹40,000'],['Refunds received','₹150'],['Card bills paid','₹2,000']]){
+      assert.equal(await p.locator('dl > div').filter({has:p.getByText(label,{exact:true})}).locator('dd').textContent(),amount)
+    }
+    await p.getByText(/not counted as received/).first().waitFor()
     await p.getByText('your share of ₹6,000',{exact:true}).waitFor()
     await p.getByText('Everyday bank → Everyday card',{exact:false}).waitFor()
     const detail=p.locator('summary').filter({hasText:'Show 1 more'});await detail.click()
@@ -64,7 +69,7 @@ async function check(browser,width,height,theme){
     if(process.env.QA_OUTPUT){
       fs.mkdirSync(process.env.QA_OUTPUT,{recursive:true})
       await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}))
-      await p.screenshot({path:path.join(process.env.QA_OUTPUT,`monthly-review-${width}-${theme}.png`),fullPage:true})
+      await p.screenshot({path:path.join(process.env.QA_OUTPUT,`monthly-review-${width}-${theme}.png`),fullPage:width>=768})
     }
     assert.equal(await p.locator('vite-error-overlay').count(),0);assert.equal(await p.title(),'Artha')
     assert.ok(!(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth)))
