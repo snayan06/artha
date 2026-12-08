@@ -2,12 +2,13 @@
 
 Updated: 8 December 2026 (daily Money Chat practice acceptance)
 
-**In review, not deployed:** [Practice scenarios and results](artifacts/qa/2026-12-08-money-chat-practice.md).
-The candidate preserves partial purchase lists, accepts a short account reply on the original
-draft, asks before posting a possible repeat expense, and keeps readable receipt details
-when a card-only caption is unverified. Tested using disposable owners and real services;
-the previous release remains on production. Intermittent unverified model turns, a signed-in
-check on the deployed candidate and physical-device testing remain distinct release gates.
+**Live:** [Money Chat #87](https://github.com/snayan06/artha/pull/87) shipped on main at
+`23ed800`. The web and API production deployments both succeeded. In [Money Chat](https://artha-web-one.vercel.app/money),
+two disposable owners verified account isolation; at phone and laptop widths, a card reply updated the
+original draft and “Same payment” kept the ledger count and spend unchanged after reload.
+[Practice and production evidence](artifacts/qa/2026-12-08-money-chat-practice.md#production-verification).
+These owners do not have private-model access on production; 19/19 real-model scenarios
+passed before deployment. A physical Android check and Windows development dependency update remain open.
 
 **Card-bill screenshot follow-up:** A fictional issuer receipt reproduced two faults on the
 previous production version: an ordinary bank caption was called a mismatch, and removing
