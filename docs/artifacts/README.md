@@ -31,6 +31,8 @@ Use lowercase kebab-case and include the milestone or date when useful:
 
 ## Current artifacts
 
+- [Money Chat practice scenarios: purchases, reports, screenshots and duplicate review](qa/2026-12-08-money-chat-practice.md)
+
 - [Monthly money review: scope, exclusions and acceptance](product/monthly-money-review.md)
 
 - [Feature usage: pilot signals, privacy boundary and operator report](product/feature-usage.md)

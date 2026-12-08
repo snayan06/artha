@@ -150,6 +150,7 @@ class ImageSuggestion(BaseModel):
     occurred_on: date | None = None
     # Only the user's own caption, minus an independently verified duplicate amount/date.
     caption_context: Annotated[str, Field(max_length=MAX_CAPTION)] | None = None
+    review_payment_account: Literal[True] | None = None
     repayment: RepaymentFacts | None = None
     reason: Conflict | None = None
 
@@ -239,6 +240,12 @@ _SOURCE_ONLY = re.compile(
     r"(?P<after>[a-z ]+?)|(?P<before>[a-z ]+?)\s+paid)[.! ]*"
 )
 
+# Narrowly recognizes a caption that names a card, without an amount, date or second event.
+# Used only to recover a verified receipt; it is not an account resolver.
+_CARD_TENDER_ONLY = re.compile(
+    r"(?i)(?:i\s+)?paid\s+(?:from|via|using|with|by)\s+(?:my\s+)?"
+    r"(?:[a-z]{1,20}\s+){0,3}(?:credit card|debit card|cc)[.! ]*"
+)
 
 def _source_caption(caption: str) -> str | None:
     match = _SOURCE_ONLY.fullmatch(" ".join(caption.split()))
@@ -482,6 +489,7 @@ async def interpret(
     planner: ImagePlanner, jpeg: str, format_paise: Callable[[int], str], caption: str = ""
 ) -> ImageSuggestion:
     caption_context, caption_date = None, None
+    review_account = None
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     facts: ImageFacts
     if caption:
@@ -543,7 +551,21 @@ async def interpret(
                 month_day=month_day,
             )
         except CaptionMismatch as e:
-            return ImageSuggestion(kind="clarify", reason=e.reason, suggestion=_MISMATCH[e.reason])
+            if (
+                not is_bill
+                and facts.subject == "expense"
+                and e.reason == "unclear"
+                and facts.caption_relation != "conflict"
+                and facts.conflict_field in (None, "unclear")
+                and _CARD_TENDER_ONLY.fullmatch(caption.strip())
+            ):
+                # An unverified caption cannot supply facts. Keep the pixels' payment only,
+                # and explicitly let the user choose the account when reviewing the draft.
+                review_account = True
+            else:
+                return ImageSuggestion(
+                    kind="clarify", reason=e.reason, suggestion=_MISMATCH[e.reason]
+                )
     if facts.currency != "INR" or facts.amount_paise is None or facts.amount_paise <= 0:
         if is_bill:
             return ImageSuggestion(
@@ -588,6 +610,7 @@ async def interpret(
             suggestion=f"{verb} {format_paise(facts.amount_paise)}{category}",
             occurred_on=occurred_on or caption_date,
             caption_context=caption_context,
+            review_payment_account=review_account,
         )
     return _unreadable()
 

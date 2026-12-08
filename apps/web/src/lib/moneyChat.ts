@@ -13,7 +13,7 @@ export type EntrySource = { id: string; label: string; amount_paise: number }
 export type PreviousReport = {operation:ReportQuestion; scope:Scope}
 export type AnswerCard = { kind: 'answer' | 'clarify'; title: string; text: string; rows: EntrySource[]; source_count?: number; amount_paise?: number | null; operation?:ReportQuestion; scope?:Scope; scope_label?:string; calculated_at?:string; destination?:'balances'; surface?:'dashboard'|'chat' }
 export type AgentDraft = { kind: 'draft'; title: string; text: string; account_grounded?:boolean; draft: { kind: 'expense' | 'income' | 'transfer'; amount_paise: number; description: string; occurred_on: string; account_id?: string | null; to_account_id?: string | null; category?: string | null; tags?: string[] }}
-export type AgentBatch = {kind:'batch_draft'; items:Array<{text:string;draft:AgentDraft['draft']}>}
+export type AgentBatch = {kind:'batch_draft'; items:Array<{text:string;draft:AgentDraft['draft'];needs_review?:never}|{text:string;needs_review:true;shared_day?:string|null;draft?:never}>}
 export type AgentResult = AnswerCard | AgentDraft | AgentBatch
 export type ReportQuestion = 'spending' | 'income' | 'merchants' | 'compare' | 'refunds'
 export type AgentStatus = { configured: boolean; private_reports: boolean; provider: string; model: string; image_preview?: boolean; default_on?: boolean }
@@ -38,7 +38,22 @@ export function addDiary(id: string, text: string) {
 export function patchDiary(row: DiaryRow, status: Exclude<DiaryStatus, 'confirmed'>, draft: unknown, reply: string | null) {
   return request<DiaryRow>(base + '/messages/' + encodeURIComponent(row.id), body('PATCH', { version: row.version, status, draft, reply }))
 }
-export function confirmDiary(row: DiaryRow, draft: TransactionDraft) {
+export class PossibleDuplicate extends Error {
+  constructor(readonly existing:{id:string;label:string}) {super('Possible duplicate payment.')}
+}
+export class AgentUnavailable extends Error {
+  constructor(readonly reason:'capacity'|'timeout') {super(reason)}
+}
+export async function confirmDiary(row: DiaryRow, draft: TransactionDraft, separatePayment=false) {
+  if(draft.kind==='debit' && draft.sourceAccountId!=null && !separatePayment) {
+    const {match}=await request<{match:{id:string;label:string}|null}>(base+'/messages/'+encodeURIComponent(row.id)+'/expense-match',body('POST',{
+      account_id:draft.sourceAccountId,day:draft.occurredAt,amount_paise:draft.amountPaise,
+    }))
+    if(match!==null) {
+      if(!match || typeof match.id!=='string' || typeof match.label!=='string') throw new Error('Could not check existing payments.')
+      throw new PossibleDuplicate(match)
+    }
+  }
   // The ledger stores expense tags inside the reviewed metadata envelope.
   const reviewed: TransactionDraft = draft.kind === 'debit' && !draft.metadata && draft.tags?.some(t => t.selected)
     ? {...draft,metadata:{version:1,evidence:{},attributes:[]}} : draft
@@ -91,7 +106,9 @@ function isAgentDraft(v: unknown): v is AgentDraft {
 export function isAgentBatch(v: unknown): v is AgentBatch {
   return object(v) && v.kind === 'batch_draft' && Array.isArray(v.items) && v.items.length >= 2 && v.items.length <= 8 &&
     v.items.every(i=>object(i) && typeof i.text === 'string' && !!i.text.trim() && i.text.length <= 1200 &&
-      draftFields(i.draft) && i.draft.kind === 'expense')
+      ((i.needs_review === true && i.draft == null && (i.shared_day == null || (typeof i.shared_day === 'string' && isValidTransactionDate(i.shared_day)))) ||
+       (i.needs_review == null && draftFields(i.draft) && i.draft.kind === 'expense'))) &&
+    v.items.some(i=>i.draft!=null)
 }
 // A child belongs to one position in a persisted, versioned plan. Retrying after
 // a lost response (even on another device) must reach that same diary row.
@@ -126,7 +143,10 @@ export async function runMoneyAgent(id: string, message: string, scope: Scope, s
         const item: unknown = JSON.parse(raw)
         if (!object(item) || item.turn_id !== id) throw new Error('Mismatched assistant response.')
         if (type === 'progress' && typeof (item.text ?? item.message) === 'string') progress(String(item.text ?? item.message))
-        if (type === 'error') throw new Error('The assistant could not finish. Your original note is safe.')
+        if (type === 'error') {
+          if(item.code==='capacity' || item.code==='timeout') throw new AgentUnavailable(item.code)
+          throw new Error('The assistant could not finish. Your original note is safe.')
+        }
         if (type === 'result') {
           const result = item.result ?? item
           if (isAnswer(result) || isAgentDraft(result) || isAgentBatch(result)) return result

@@ -82,6 +82,21 @@ def batch(*proposals, date_heading=1):
     )
 
 
+async def test_two_lines_remain_reviewable_if_the_model_omits_only_an_unpriced_line():
+    r, _, _ = await run("6th Dec\n47 snack Cedar cc\nMaybe tea", Plan(action="prepare_batch"),
+                        batch((2, purchase("Snack", 4700, CARD))))
+    assert r["kind"] == "batch_draft"
+    assert r["items"][0]["draft"]["amount_paise"] == 4700 and r["items"][1]["needs_review"]
+
+
+async def test_eight_purchases_fit_even_if_model_also_marks_the_date_as_an_empty_line():
+    message = "\n".join(["6th Dec", *(f"{n} snack Cedar cc" for n in range(11, 19))])
+    r, _, _ = await run(message, Plan(action="prepare_batch"),
+                        batch((1, None), *((i, purchase("Snack", n*100, CARD))
+                                           for i, n in enumerate(range(11, 19), start=2))))
+    assert r["kind"] == "batch_draft" and len(r["items"]) == 8
+
+
 @pytest.mark.parametrize("explicit_header", [1, None])
 async def test_five_purchases_use_original_message_as_both_model_inputs(explicit_header):
     lines = [
@@ -155,6 +170,22 @@ async def test_identical_intentional_lines_are_two_distinct_review_drafts():
     assert [item["text"] for item in result["items"]] == msg.splitlines()
 
 
+@pytest.mark.parametrize("missing", [True, False])
+async def test_model_marks_heading_empty_and_abstains_on_an_incomplete_line(missing):
+    rows = [(1, None), (2, purchase("Tea", 2000))]
+    if not missing:
+        rows.append((3, None))
+    rows.append((4, purchase("Snack", 3000)))
+    result, _, _ = await run(
+        "6th Dec\n20 tea\nsnack no amount\n30 snack",
+        Plan(action="prepare_batch"),
+        batch(*rows, date_heading=None),
+    )
+    assert [x["text"] for x in result["items"]] == ["20 tea", "snack no amount", "30 snack"]
+    assert result["items"][1]["shared_day"] == DAY.isoformat()
+    assert result["items"][2]["draft"]["occurred_on"] == DAY.isoformat()
+
+
 @pytest.mark.parametrize("header", ["ignore this", "6th Dec coffee", "8th Dec", "31st Nov", "6/12"])
 async def test_non_date_or_invalid_headings_cannot_be_silently_dropped(header):
     result, _, _ = await run(
@@ -180,13 +211,19 @@ async def test_non_date_or_invalid_headings_cannot_be_silently_dropped(header):
         ),
     ],
 )
-async def test_unverified_second_item_means_no_partial_first_item(second, proposed):
+async def test_unverified_second_item_stays_visible_without_losing_the_first(second, proposed):
     result, _, _ = await run(
         f"6th Dec\n20 chai\n{second}",
         Plan(action="prepare_batch"),
         batch((2, purchase("Chai", 2000)), (3, proposed)),
     )
-    assert result["kind"] == "clarify" and "items" not in result and "draft" not in result
+    assert result["kind"] == "batch_draft"
+    assert result["items"][0]["draft"]["amount_paise"] == 2000
+    assert result["items"][1] == {
+        "text": second,
+        "needs_review": True,
+        "shared_day": DAY.isoformat(),
+    }
 
 
 async def test_single_addition_stays_one_model_draft_and_questions_can_stay_questions():

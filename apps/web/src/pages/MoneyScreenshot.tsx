@@ -71,6 +71,7 @@ export function MoneyScreenshot({ consentKey, defaultOn = false, provider, text,
     {result && <div className="money-tool-result" aria-live="polite"><h3>{result.kind==='card_repayment'?'Credit card repayment':result.kind==='balances'?'Balance details to check':result.kind==='transaction'?'Payment details':'More detail needed'}</h3>
       {review?.imageOnly && <small>Using the screenshot only. Your original message is not included.</small>}
       <p>{result.suggestion}</p>
+      {result.reviewPaymentAccount && <p>I could read the receipt but couldn’t verify which card paid. Check the payment account in the draft.</p>}
       {result.kind==='card_repayment' && (onPrepareTransfers
         ? <ReceiptRepayment info={result.repayment} caption={reviewedCaption} date={result.occurredOn} accounts={accounts} prepare={async(id,drafts)=>{if(!allowed()) throw new Error('Unavailable');await onPrepareTransfers(id,drafts)}} done={reset}/>
         : <p>Open Money Chat to prepare this as a transfer to the card, not a purchase.</p>)}

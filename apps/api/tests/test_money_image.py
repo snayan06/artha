@@ -317,6 +317,28 @@ async def test_wallet_share_requires_exact_role_and_belongs_to_one_two_source_pa
     assert "wallet_allocation_quote" not in r and "other_allocation_quote" not in r
 
 
+@pytest.mark.parametrize(
+    ("caption", "relation", "conflict", "expected"),
+    [
+        ("paid via Cedar credit card", "consistent", None, "transaction"),
+        ("paid via Cedar credit card", "unclear", None, "transaction"),
+        ("paid via Cedar credit card", "conflict", "account", "clarify"),
+        ("paid via Cedar credit card yesterday", "unclear", None, "clarify"),
+        ("paid via Cedar credit card for INR 15", "unclear", None, "clarify"),
+    ],
+)
+async def test_recover_receipt_not_caption_when_card_only_message_is_unverified(
+    ready, monkeypatch, caption, relation, conflict, expected
+):
+    r = await bill_preview(ready, monkeypatch, {
+        "subject": "expense", "bill_status": "not_a_bill", "caption_relation": relation,
+        "conflict_field": conflict, "amount_quote": "INR 863.75",
+    }, caption)
+    assert r["kind"] == expected
+    assert r.get("review_payment_account") is (True if expected == "transaction" else None)
+    assert not r.get("caption_context")
+
+
 async def test_command_naming_a_different_kind_of_payment_is_not_neutral(ready, monkeypatch):
     r = await bill_preview(
         ready,

@@ -7,14 +7,14 @@ const turn = '30000000-0000-4000-8000-000000000001'
 describe('saving a reviewed chat expense', () => {
   afterEach(() => vi.restoreAllMocks())
   it('includes the reviewed envelope for selected tags only', async () => {
-    const call = vi.spyOn(api,'request').mockResolvedValue({})
+    const call = vi.spyOn(api,'request').mockResolvedValue({match:null})
     const row: DiaryRow = {id:turn,text:'145 office lunch',status:'pending',version:2,created_at:'2026-12-01T08:30:00Z',updated_at:'2026-12-01T08:30:00Z',reply:null,draft:null,receipt_id:null}
     const draft: TransactionDraft = {kind:'debit',merchant:'Paratha',amountPaise:14500,occurredAt:'2026-12-01',
       account:'Practice bank',sourceAccountId:'account',category:'Food & Dining',sourceText:row.text,note:'',memberSplits:[],confidence:'review',
       tags:[{name:'Work Meal',normalizedName:'work meal',selected:true,confidence:.5,source:'model_suggested',reviewStatus:'needs_review'}]}
     await confirmDiary(row,draft)
     await confirmDiary(row,{...draft,tags:[]})
-    const bodies = call.mock.calls.map(([,init])=>JSON.parse(String(init?.body)))
+    const bodies = call.mock.calls.filter(([url])=>url.endsWith('/confirm')).map(([,init])=>JSON.parse(String(init?.body)))
     expect(bodies[0]).toMatchObject({version:2,draft:{amount_paise:14500,metadata:{version:1,evidence:{},attributes:[]},tags:[{normalized_name:'work meal',review_status:'reviewed'}]}})
     expect(bodies[1].draft.metadata).toBeNull()
   })
@@ -42,6 +42,10 @@ describe('Money Chat stream',()=>{
     expect(await runMoneyAgent(turn,'How much?',scope,signal,progress)).toMatchObject(card)
     expect(req).toHaveBeenCalledWith({turn_id:turn,message:'How much?',scope,allow_private_model:true},signal)
     expect(progress).toHaveBeenCalledWith('Checking entries')
+  })
+  it.each(['capacity','timeout'])('keeps %s separate from an unclear financial message',async(code)=>{
+    vi.spyOn(api,'openMoneyStream').mockResolvedValue(stream(event('error',{code,text:'Safe retry.'})))
+    await expect(runMoneyAgent(turn,'40 chai',scope,new AbortController().signal,()=>{})).rejects.toMatchObject({reason:code})
   })
   const purchase={text:'Mock café 85',draft:{kind:'expense',description:'Mock café',amount_paise:8500,occurred_on:'2026-12-06'}}
   it('accepts a validated batch result without rewriting the original input',async()=>{

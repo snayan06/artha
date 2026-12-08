@@ -46,6 +46,43 @@ class RecordingDB:
         return []
 
 
+async def test_duplicate_advice_scopes_to_diary_account_full_amount_and_india_day(api, monkeypatch):
+    client, db = api
+    seen = []
+
+    async def read(method, path, *, params):
+        seen.append((method, path, params))
+        if path == "money_chat_messages":
+            return [{"status": "pending", "household_id": ID}]
+        return [{"id": ID, "merchant": "Example cafe"}]
+
+    monkeypatch.setattr(db, "request", read)
+    data = {"account_id": ID, "amount_paise": 8740, "day": "2025-03-01"}
+    res = await client.post(f"{PATH}/{ID}/expense-match", json=data)
+    assert res.json() == {"match": {"label": "Example cafe", "id": ID}}
+    assert [s[:2] for s in seen] == [("GET", "money_chat_messages"), ("GET", "transactions")]
+    filters = seen[-1][2]
+    assert filters["household_id"] == filters["account_id"] == f"eq.{ID}"
+    assert (filters["status"], filters["direction"], filters["amount_paise"]) == (
+        "eq.posted",
+        "eq.expense",
+        "eq.8740",
+    )
+    assert "2025-03-01T00:00:00+05:30" in filters["and"]
+    assert "2025-03-02T00:00:00+05:30" in filters["and"]
+    assert not db.calls
+
+
+async def test_duplicate_advice_does_not_disclose_a_missing_diary_or_post_with_invalid_data(api):
+    client, db = api
+    url = f"{PATH}/{ID}/expense-match"
+    data = {"account_id": ID, "amount_paise": 100, "day": "2025-03-01"}
+    assert (await client.post(url, json=data)).status_code == 404
+    assert (await client.post(url, json=data | {"day": "9999-12-31"})).status_code == 422
+    assert (await client.post(url, json=data | {"amount_paise": -1})).status_code == 422
+    assert [x[0] for x in db.calls] == ["money_chat_messages"]
+
+
 @pytest.fixture
 async def api() -> AsyncIterator[tuple[AsyncClient, RecordingDB]]:
     app = FastAPI()
