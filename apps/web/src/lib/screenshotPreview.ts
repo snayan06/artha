@@ -8,7 +8,7 @@ const invalid = () => new Error('Choose a PNG or JPEG screenshot under 10 MB.')
 const tooBig = () => new Error('This image is too large. Crop it to the payment or balance you want to read.')
 const fundingSources = ['UPI','wallet','bank','debit card','cash','other'] as const
 export type ReceiptRepayment = { amountPaise: number; cardIssuer?: string; fundingBank?:string; walletPaise?:number; printedDay?:number; printedMonth?:number; funding: 'unknown'|'single'|'multiple'; fundingSources: (typeof fundingSources[number])[] }
-type CommonSuggestion = {suggestion:string; occurredOn?:string; captionContext?:string}
+type CommonSuggestion = {suggestion:string; occurredOn?:string; captionContext?:string; reviewPaymentAccount?:boolean}
 export type ImageSuggestion = CommonSuggestion & ({kind:'transaction'|'balances'|'clarify'} | {kind:'card_repayment';repayment:ReceiptRepayment})
 
 function parseRepayment(value:unknown):ReceiptRepayment {
@@ -86,8 +86,9 @@ export async function readScreenshot(blob: Blob, signal: AbortSignal, provider?:
   const isPayment=data.kind==='transaction' || data.kind==='card_repayment'
   const occurredOn=isPayment && 'occurred_on' in data && typeof data.occurred_on==='string' && isValidTransactionDate(data.occurred_on) ? data.occurred_on : undefined
   const captionContext='caption_context' in data ? data.caption_context : undefined
-  if (isPayment && caption && (typeof captionContext!=='string' || captionContext.length>1200)) throw new Error('Unverified caption.')
-  const base={suggestion:data.suggestion.trim(),...(occurredOn?{occurredOn}:{}),...(caption && typeof captionContext==='string'?{captionContext}:{})}
+  const reviewPaymentAccount=data.kind==='transaction' && 'review_payment_account' in data && data.review_payment_account===true
+  if (isPayment && caption && !reviewPaymentAccount && (typeof captionContext!=='string' || captionContext.length>1200)) throw new Error('Unverified caption.')
+  const base={suggestion:data.suggestion.trim(),...(occurredOn?{occurredOn}:{}),...(reviewPaymentAccount?{reviewPaymentAccount:true}:caption && typeof captionContext==='string'?{captionContext}:{})}
   const validated: ImageSuggestion=data.kind==='card_repayment' ? {...base,kind:'card_repayment',repayment:parseRepayment('repayment' in data?data.repayment:null)}
     : {...base,kind:data.kind as 'clarify'|'balances'|'transaction'}
   trackUsage('screenshot_read')

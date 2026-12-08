@@ -12,7 +12,7 @@ import type { CaptureContext } from '../types'
 const ctx:CaptureContext = {accounts:[{id:'bank',name:'Birch',kind:'bank'},{id:'card',name:'Cedar',kind:'credit_card'}],categories:[{id:'cat',name:'Shopping',kind:'expense'}]}
 const lines=['142 snack Cedar cc','Baker shop 117 + 189 Cedar cc','arcade 1740 Cedar cc','76 rs ice cream Birch','54 rs tea Maple bank']
 const original='  6th dec\n'+lines.join('\n')+'  '
-const plan:diary.AgentBatch={kind:'batch_draft',items:lines.map((text,i)=>({text,draft:{kind:'expense',description:['Snack','Baker shop','Arcade','Ice cream','Tea'][i],category:'Shopping',occurred_on:'2026-12-06',
+const plan:{kind:'batch_draft';items:{text:string;draft:diary.AgentDraft['draft']}[]}={kind:'batch_draft',items:lines.map((text,i)=>({text,draft:{kind:'expense',description:['Snack','Baker shop','Arcade','Ice cream','Tea'][i],category:'Shopping',occurred_on:'2026-12-06',
   amount_paise:[14200,30600,174000,7600,5400][i],account_id:['card','card','card','bank',null][i]}}))}
 const owner='batch-fixture-owner'
 const mount=(dashboard=false, context=ctx)=>render(<RouterProvider><MoneyChatPage ownerId={owner} dashboard={dashboard} members={[]} context={context} onConfirmed={()=>{}} onAccountChanged={()=>{}}/></RouterProvider>)
@@ -48,6 +48,55 @@ describe('model-decided purchase lists',()=>{
     })
   })
   afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals()})
+
+  it('applies a typed account reply to the same pending purchase without saving or starting a new turn',async()=>{
+    vi.mocked(diary.runMoneyAgent).mockResolvedValue({kind:'draft',title:'Review',text:'Review',draft:{...plan.items[0].draft,account_id:null}})
+    mount();await screen.findByRole('textbox',{name:'Payment or question'});submit('142 snack cc')
+    await screen.findByRole('button',{name:'Save expense'});submit('Cedar')
+    expect(await screen.findByRole('button',{name:'Save from Cedar'})).toBeEnabled()
+    expect(rows.size).toBe(1);expect(diary.runMoneyAgent).toHaveBeenCalledTimes(1);expect(diary.confirmDiary).not.toHaveBeenCalled()
+    expect([...rows.values()][0].draft).toMatchObject({paymentAccountReviewed:true,value:{sourceAccountId:'card',amountPaise:14200}})
+  })
+
+  it('asks which payment when a bare bank reply could refer back past a newer card purchase',async()=>{
+    vi.mocked(diary.runMoneyAgent).mockResolvedValueOnce({kind:'draft',title:'Review',text:'Review',draft:{...plan.items[0].draft,account_id:null}})
+      .mockResolvedValueOnce({kind:'draft',title:'Review',text:'Review',draft:{...plan.items[1].draft,account_id:null}})
+    mount();await screen.findByRole('textbox',{name:'Payment or question'});submit('142 snack')
+    await screen.findByRole('group',{name:'Which account did you pay from?'});submit('306 pastries cc')
+    await screen.findByRole('group',{name:'Which credit card did you use?'})
+    const patches=vi.mocked(diary.patchDiary).mock.calls.length;submit('Birch')
+    await screen.findByText('Which payment did you mean?')
+    expect(diary.patchDiary).toHaveBeenCalledTimes(patches)
+    await userEvent.click(screen.getByRole('button',{name:'142 snack · Birch'}))
+    expect(await screen.findByRole('button',{name:'Save from Birch'})).toBeEnabled()
+    expect(screen.getByRole('group',{name:'Which credit card did you use?'})).toBeVisible()
+    expect(diary.confirmDiary).not.toHaveBeenCalled()
+  })
+
+  it('persists an unverified line separately after reload without turning it into spending',async()=>{
+    vi.mocked(diary.runMoneyAgent).mockResolvedValue({kind:'batch_draft',items:[plan.items[0],{text:'Maybe tea',needs_review:true,shared_day:'2026-12-06'}]})
+    const first=mount();await screen.findByRole('textbox',{name:'Payment or question'});submit('6th Dec\n142 snack Cedar cc\nMaybe tea')
+    await screen.findByText(/1 ready to review/,{selector:'.money-reply p'})
+    first.unmount();mount();await screen.findByRole('button',{name:'Review this line'})
+    expect(screen.getByRole('button',{name:'Save from Cedar'})).toBeEnabled()
+    expect(diary.confirmDiary).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button',{name:'Skip this line'}))
+    expect(screen.queryByRole('button',{name:'Review this line'})).toBeNull()
+    expect(screen.getByRole('button',{name:'Save from Cedar'})).toBeEnabled()
+  })
+
+  it('allows an intentional second purchase only after the duplicate warning',async()=>{
+    vi.mocked(diary.confirmDiary).mockRejectedValueOnce(new diary.PossibleDuplicate({id:'old',label:'Earlier snack'}))
+    mount();await screen.findByRole('textbox',{name:'Payment or question'});submit()
+    const snack=within((await screen.findByRole('heading',{name:'Snack'})).closest('article')!)
+    await userEvent.click(snack.getByRole('button',{name:'Save from Cedar'}))
+    expect(await screen.findByRole('heading',{name:'Already recorded?'})).toBeVisible()
+    expect([...rows.values()].some(r=>r.status==='confirmed')).toBe(false)
+    await userEvent.click(screen.getByRole('button',{name:/Separate payment/}))
+    await screen.findByText('Expense saved',{selector:'.money-state'})
+    expect(diary.confirmDiary).toHaveBeenLastCalledWith(expect.anything(),expect.objectContaining({amountPaise:14200}),true)
+    expect([...rows.values()].filter(r=>r.status==='confirmed')).toHaveLength(1)
+  })
 
   it('prepares persisted receipt transfers without calling the expense parser; a split never debits one bank for the total',async()=>{
     vi.stubGlobal('URL',class extends URL{static createObjectURL(){return 'blob:fixture'} static revokeObjectURL(){}})
@@ -136,7 +185,7 @@ describe('model-decided purchase lists',()=>{
     mount(false,aliasCtx);await screen.findByRole('textbox',{name:'Payment or question'});submit(lines[0])
     await screen.findByRole('heading',{name:'Snack'})
     if(marked) expect(screen.getByRole('button',{name:'Save from Cedar Platinum'})).toBeEnabled()
-    else expect(screen.getByRole('combobox',{name:'Which credit card did you use?'})).toHaveValue('')
+    else expect(screen.getByRole('group',{name:'Which credit card did you use?'})).toBeVisible()
     expect(diary.confirmDiary).not.toHaveBeenCalled()
   })
 
@@ -144,7 +193,7 @@ describe('model-decided purchase lists',()=>{
     mount(false,{...ctx,accounts:[ctx.accounts[0]]});await screen.findByRole('textbox',{name:'Payment or question'});submit()
     await screen.findByText(/5 separate drafts prepared/i,{selector:'.money-reply p'})
     const tea=within(screen.getByRole('heading',{name:'Tea'}).closest('article')!)
-    expect(tea.getByRole('combobox',{name:'Which account did you pay from?'})).toHaveValue('')
+    expect(tea.getByRole('group',{name:'Which account did you pay from?'})).toBeVisible()
     expect(tea.getByRole('button',{name:'Save expense'})).toBeDisabled()
     const snack=within(screen.getByRole('heading',{name:'Snack'}).closest('article')!)
     expect(snack.getByText('No credit cards added yet.')).toBeVisible()

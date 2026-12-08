@@ -64,7 +64,9 @@ export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, on
       {simple ? <>
         {!inferredCategory && (categories.length ? <label className="money-entry-field">Category<select name="expense-category" value={categoryChoice} onChange={e=>setCategory(e.target.value)} disabled={busy}>
           <option value="">Choose a category</option>{categories.map(c=><option key={c.id} value={c.name}>{c.name}</option>)}</select></label> : <p>No expense categories are available.</p>)}
-        {!knownAccount && !sole && !addingCard && (accounts.length ? <label className="money-entry-field">{cardOnly ? 'Which credit card did you use?' : 'Which account did you pay from?'}<select name="payment-account" value={chosen} onChange={e=>setChosen(e.target.value)} disabled={busy}>
+        {!knownAccount && !sole && !addingCard && (accounts.length>0 && accounts.length<=4 ? <fieldset className="money-entry-field"><legend>{cardOnly ? 'Which credit card did you use?' : 'Which account did you pay from?'}</legend>
+          <div className="money-actions">{accounts.map(a=><button key={a.id} type="button" aria-pressed={chosen===String(a.id)} disabled={busy || !connected} onClick={()=>setChosen(String(a.id))}>{a.name}</button>)}</div>
+        </fieldset> : accounts.length ? <label className="money-entry-field">{cardOnly ? 'Which credit card did you use?' : 'Which account did you pay from?'}<select name="payment-account" value={chosen} onChange={e=>setChosen(e.target.value)} disabled={busy}>
           <option value="">{cardOnly ? 'Choose a credit card' : 'Choose an account or card'}</option>{accounts.map(a=><option key={a.id} value={String(a.id)}>{a.name}</option>)}</select></label> : cardOnly ? <p>No credit cards added yet.</p> : <p><AppLink to="/settings">Add a payment account in Settings</AppLink> to save this expense.</p>)}
         {cardOnly && !knownAccount && !addingCard && <button type="button" className="money-add-card" disabled={busy || !connected} onClick={()=>setAddingCard(true)}>Add a credit card</button>}
         {addingCard ? <NewPurchaseCard connected={connected} onCancel={()=>setAddingCard(false)} onCreated={card=>{

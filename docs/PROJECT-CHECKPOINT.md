@@ -1,6 +1,13 @@
 # Artha project checkpoint
 
-Updated: 7 December 2026 (daily tracking and next-month planning)
+Updated: 8 December 2026 (daily Money Chat practice acceptance)
+
+**In review, not deployed:** [Practice scenarios and results](artifacts/qa/2026-12-08-money-chat-practice.md).
+The candidate preserves partial purchase lists, accepts a short account reply on the original
+draft, asks before posting a possible repeat expense, and keeps readable receipt details
+when a card-only caption is unverified. Tested using disposable owners and real services;
+the previous release remains on production. Intermittent unverified model turns, a signed-in
+check on the deployed candidate and physical-device testing remain distinct release gates.
 
 **Card-bill screenshot follow-up:** A fictional issuer receipt reproduced two faults on the
 previous production version: an ordinary bank caption was called a mismatch, and removing

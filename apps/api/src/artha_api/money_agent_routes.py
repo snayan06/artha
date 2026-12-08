@@ -39,6 +39,7 @@ from .money_agent import (
 )
 from .money_alias_evidence import evidence_message, load_aliases
 from .money_batch import BatchProposal, source_rows
+from .money_capture_values import date_heading
 from .money_examples import ExampleId, example_result
 from .money_gemini import GEMINI_MODEL, GeminiPlanner, GeminiQuotaError, gemini_api_key
 from .money_image import NO_CACHE, REQUEST_BODY, ImageSuggestion, failure, interpret, read_image
@@ -414,7 +415,14 @@ async def run_with_tools(
         "not a spending report. An amount + amount for one shop is one expense. For two to "
         "eight purchases listed on separate lines, optionally under one date header, choose "
         "prepare_batch. Do not turn a list of payments into one draft. Questions, alternatives, "
-        "future payments and corrections are NOT batches of expenses.",
+        "future payments and corrections are NOT batches of expenses. A diary list with "
+        "several purchase lines and just one incomplete purchase line MUST still choose "
+        "prepare_batch; that individual line may abstain. Do not reject the whole list. "
+        "A statement that salary was credited or received for a named amount is prepare "
+        "(an income draft); income is a REPORT only when asked to retrieve or total income. "
+        "'Received salary 9000 in Bank' => prepare; 'What income did I receive?' => income. "
+        "'What is available credit?' asks for a definition (explain, topic credit), "
+        "not a lookup of my balances.",
         {
             "message": req.message,
             "selected_month": req.scope.month,
@@ -427,6 +435,21 @@ async def run_with_tools(
     )
     base, followup = reporting.initial_scope(req)
     text = req.message
+    if req.previous_report and re.fullmatch(
+        r"\s*(?:and|what about|how about)\s+(?:this|last) month\s*[?.!]*\s*", text, re.I
+    ):
+        # Only the time period changed. A proposed search, category or new intent
+        # is not evidence and would silently change a previously confirmed view.
+        plan = Plan(
+            action=req.previous_report.operation, month=reporting.relative_month(text, today, base)
+        )
+    if re.fullmatch(
+        r"\s*(?:what is|what's|what does)\s+(?:available credit|a credit limit)"
+        r"(?:\s+mean)?\s*[?.!]*\s*",
+        text,
+        re.I,
+    ):
+        plan = Plan(action="explain", topic="credit")
     is_question = bool(
         reporting.QUESTION.search(text)
         or re.fullmatch(
@@ -604,6 +627,11 @@ async def run_with_tools(
             )
 
         if plan.action == "prepare_batch":
+            original_lines = [s.strip() for s in req.message.splitlines() if s.strip()]
+            shared = date_heading(original_lines[0], today) if original_lines else None
+            data["purchase_line_numbers"] = list(range(2 if shared else 1, len(original_lines) + 1))
+            if shared:
+                data["date_for_each_purchase"] = shared.isoformat()
             data["source_lines"] = [
                 {"line": i, "text": s}
                 for i, s in enumerate((s.strip() for s in req.message.splitlines() if s.strip()), 1)
@@ -612,19 +640,25 @@ async def run_with_tools(
                 BatchProposal,
                 instruction + " Return each purchase in source order. Number nonblank lines "
                 "from 1. Copy source_lines.line. For a date heading set shared_date_line=1; "
-                "apply its date to EVERY item. "
-                "Use each expense line exactly once; exclude the heading from items. "
+                "apply date_for_each_purchase to EVERY item, never today's date instead. "
+                "Use exactly the given purchase_line_numbers in order, not zero-based positions. "
+                "Use every line exactly once; exclude the heading from items. "
+                "For an uncertain line return its line number with draft null, never omit it. "
                 "One merchant with e.g. 12 + 21 rupees is ONE item of 3300 paise.",
                 data,
             )
             sources = source_rows(proposal, req.message, today)
-            items = []
-            for raw, source, proposed in sources or []:
-                checked = verify(proposed, source)
-                if checked is None:
-                    break
-                items.append({"text": raw, "draft": checked.model_dump(mode="json")})
-            if sources and len(items) == len(sources):
+            items: list[dict[str, Any]] = []
+            for raw, source, proposed, shared_day in sources or []:
+                checked = (
+                    verify(proposed, source) if proposed and proposed.kind == "expense" else None
+                )
+                items.append(
+                    {"text": raw, "draft": checked.model_dump(mode="json")}
+                    if checked
+                    else {"text": raw, "needs_review": True, "shared_day": shared_day}
+                )
+            if any("draft" in item for item in items):
                 yield (
                     "result",
                     _card(
@@ -804,7 +838,15 @@ async def agent_stream(
                     if await request.is_disconnected():
                         return
                     yield emit(event, data)
-        except (TimeoutError, PlannerError, HTTPException, ValidationError):
+        except PlannerQuotaError:
+            yield emit(
+                "error", {"code": "capacity", "text": "Assistant at capacity. Nothing was saved."}
+            )
+        except TimeoutError:
+            yield emit(
+                "error", {"code": "timeout", "text": "Assistant timed out. Nothing was saved."}
+            )
+        except (PlannerError, HTTPException, ValidationError):
             yield emit(
                 "error",
                 {

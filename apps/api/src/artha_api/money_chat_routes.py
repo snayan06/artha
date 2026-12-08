@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+from datetime import date, datetime, time, timedelta
 from typing import Annotated, Any, Literal, Self
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -59,6 +61,65 @@ class Confirm(Revision):
         if self.draft.occurred_at is None or self.draft.occurred_at.utcoffset() is None:
             raise ValueError("reviewed drafts require an explicit date and timezone")
         return self
+
+
+class ExpenseMatch(Input):
+    account_id: UUID
+    day: date
+    amount_paise: int = Field(strict=True, gt=0, le=9_999_999_999)
+
+    @field_validator("day")
+    @classmethod
+    def not_future(cls, value: date) -> date:
+        if value > datetime.now(ZoneInfo("Asia/Kolkata")).date():
+            raise ValueError("A posted purchase cannot be in the future.")
+        return value
+
+
+@router.post("/{message_id}/expense-match")
+async def expense_match(
+    message_id: UUID, payload: ExpenseMatch, client: ClientDependency
+) -> dict[str, Any]:
+    """An advisory match, not proof of a duplicate. Compare full payments, not split shares."""
+    rows = await client.request(
+        "GET",
+        "money_chat_messages",
+        params={
+            "id": f"eq.{message_id}",
+            "select": "household_id,status",
+            "limit": "1",
+        },
+    )
+    if not rows:
+        raise HTTPException(404, "Message not found.")
+    if rows[0]["status"] != "pending":
+        return {"match": None}  # A retry must reach the idempotent confirmation.
+    start = datetime.combine(payload.day, time.min, tzinfo=ZoneInfo("Asia/Kolkata"))
+    end = start + timedelta(days=1)
+    matches = await client.request(
+        "GET",
+        "transactions",
+        params={
+            "household_id": f"eq.{UUID(rows[0]['household_id'])}",
+            "status": "eq.posted",
+            "direction": "eq.expense",
+            "account_id": f"eq.{payload.account_id}",
+            "amount_paise": f"eq.{payload.amount_paise}",
+            "currency": "eq.INR",
+            "and": f"(occurred_at.gte.{start.isoformat()},occurred_at.lt.{end.isoformat()})",
+            "select": "id,merchant",
+            "order": "occurred_at.desc,id.desc",
+            "limit": "1",
+        },
+    )
+    return {
+        "match": {
+            "label": matches[0].get("merchant") or "Existing expense",
+            "id": str(UUID(matches[0]["id"])),
+        }
+        if matches
+        else None
+    }
 
 
 class Search(Input):

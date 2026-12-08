@@ -131,6 +131,18 @@ async def test_grounded_category_not_empty(query, proposal):
     assert result["calculated_at"] and result["rows"][0]["label"] == "meal"
 
 
+@pytest.mark.parametrize("wrong", [
+    {"action": "refunds"}, {"action": "spending", "month": "2026-12", "search": "month"},
+])
+async def test_period_only_followup_preserves_report_not_unrequested_planner_fields(wrong):
+    ledger = Ledger()
+    r = await ledger.ask("What about last month?", wrong, previous={
+        "operation": "spending", "scope": {"month": "2026-12", "category": "Food & Dining"},
+    })
+    assert r["kind"] == "answer" and r["operation"] == "spending"
+    assert r["scope"] == {"month": "2026-11", "category": "Food & Dining"}
+
+
 async def test_followup_chain_filters_and_new_topic():
     ledger = Ledger()
     total = await ledger.ask("What did I spend this month?", {"action": "spending"})
