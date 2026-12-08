@@ -40,3 +40,13 @@ apps/api/.venv/bin/python scripts/check_practice_questions.py --run --local --co
 ```
 
 Omit `--local` only for a hosted release where this test account is approved for the configured provider. Use `--case 'food follow-up'` to replay one scenario. For write acceptance, use the separate [two-owner smoke](../../../scripts/check_hosted_money_chat.py) with a fresh isolated pair; it intentionally leaves a fictional receipt in the fixture.
+
+## Production verification
+
+[PR #87](https://github.com/snayan06/artha/pull/87) merged as `23ed800e8cb9a91eb7139284776623caa4482821`.
+Both Vercel production deployments for that exact commit succeeded: [web](https://vercel.com/snayan06s-projects/artha-web/5eGFqaHeY5YqFXBucZXuuMDMGtaB) and [API](https://vercel.com/snayan06s-projects/artha-api/C68ci2Jz8KHAgMpNQnqqEoY677ir).
+
+- On the production aliases, two isolated synthetic owners signed in normally. The second owner could not query a match for the first owner's message (404).
+- At 390 × 844 and 1440 × 900, a seeded review draft asked for an account; typing the saved card name updated the same draft. Saving displayed the matching **posted** expense. Choosing **Same payment** cancelled only the duplicate draft. After a reload, ledger count and total were unchanged, with no confirm request, browser error, or horizontal overflow. A recorded-refunds report also returned from the live API.
+- The two disposable production owners were not enabled for free-form AI. No access configuration was changed. The 19/19 hosted-model result above is from pre-deployment practice, not a second live production model run. Responsive Chrome checks are not a physical Android or iPhone test.
+- Security disposition: [Dependabot #62](https://github.com/snayan06/artha/security/dependabot/62), GHSA-ghv9-86vm-4v8m, affects Windows batch-file spawning in `cross-spawn` 7.0.6. The unchanged [web lockfile](../../../apps/web/package-lock.json) at PR head `ce50341` (SHA-256 `796b1879d845804c6842f312568662c7c1eb8c2391172fb757ee19a7f93f68ee`) pins it only for development, through ESLint and foreground-child. No browser-source import; CI runs on Ubuntu and [Vercel builds on Linux](https://vercel.com/docs/builds/build-image). Not a release blocker for this deployment. The alert remains open for a development-tool upgrade to at least 7.1.0; it has not been dismissed or patched.
