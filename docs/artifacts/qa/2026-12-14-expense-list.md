@@ -42,3 +42,12 @@ on different tenders. Asking whether either was recorded returned a read-only
 answer; asking to add whichever was missed returned two review drafts. A third
 request deliberately misstated the grand total and produced a clarification,
 not drafts. These are observed examples, not a guarantee for every phrasing.
+
+**No-command regression:** On 14 December, a disposable account with one posted
+purchase submitted a synthetic 14-purchase report to the candidate API and live
+hosted model. Without an instruction, and again with “pls check and add”, the
+result omitted the posted purchase and offered the other 13 with their original
+amounts, descriptions, dates and payment accounts. “Just check” returned counts
+and no drafts. A different description for the same card and amount was marked
+as a possible match. A grand total off by one rupee showed both totals and
+returned no drafts. None of these checks wrote to the ledger.
