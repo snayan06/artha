@@ -41,7 +41,6 @@ class Understanding(Shape):
     day: str = Field(max_length=50)
     purchases: list[Fact] = Field(max_length=MAX_ITEMS)
     checks: list[Checksum] = Field(max_length=MAX_ITEMS + 1)
-    instructions: list[str] = Field(max_length=10)
     question: str = Field(max_length=220)
 
 
@@ -143,10 +142,6 @@ def verify(message: str, today: date, result: Understanding) -> tuple[date, list
     if not result.purchases:
         raise ReportIssue("Which purchases should I check?")
     consume(result.day)
-    for text in result.instructions:
-        if re.search(r"[\d₹$€£]", text):
-            raise ReportIssue("I couldn’t tell whether a number was a purchase or a note.")
-        consume(text)
     items = []
     groups: Counter[str] = Counter()
     for fact in result.purchases:
@@ -237,14 +232,19 @@ async def reconcile(
         "Understand the user's ENTIRE message, whether a paragraph, shorthand, question, "
         "or pasted list. Decide their intent. A request to check/show what's missing means "
         "compare_only; a list submitted for logging or request to add the rest means "
-        "review_missing. You are calling a real authenticated ledger tool: the backend, not "
-        "the user, will determine which entries already exist. 'Add whichever I missed' "
+        "review_missing. A bare dated list of paid items is a diary submission: review_missing "
+        "even without a verb. 'Just check' is compare_only; shorthand asking to both check "
+        "and add is review_missing. The authenticated backend determines which entries "
+        "already exist. 'Add whichever I missed' "
         "is complete authorization to PREPARE ONLY the unmatched drafts; never ask which are "
         "missing or whether to add both. A missing payment account stays empty per purchase. "
         "Ask ONE focused question only for a material uncertainty the tool cannot resolve. "
         "Extract direct, non-overlapping verbatim evidence. day = the exact date phrase. "
         "For numbered lists, source is JUST '#N' if that entire numbered line describes one "
-        "fact. Never copy '#N text'. For prose use exact short quotes, one per purchase, "
+        "fact. Example: for '#2 Notebook – ₹52 (Oak)' set source='#2', purchase='Notebook', "
+        "account='Oak'. For '#4 Grand total: ₹65' set source='#4', account=''. Keep "
+        "all original spelling and leading zeroes in the day. Never copy '#N text'. "
+        "For prose use exact short quotes, one per purchase, "
         "which cover its price and tender. Example: in 'On 4 May I paid ₹8 for tea using Oak "
         "and ₹16 for bread on Elm CC', the two sources are '₹8 for tea using Oak' and "
         "'₹16 for bread on Elm CC'; purchase labels are 'tea' and 'bread', accounts are "
@@ -252,9 +252,9 @@ async def reconcile(
         "purchase and account = exact "
         "substrings, empty account if absent. Category is a catalog name or null. "
         "checks = exact subtotal and grand total clauses; account = verbatim label, empty for "
-        "grand total. instructions = verbatim remaining request/context clauses, excluding the "
-        "date, numbers, and purchase clauses. Cover every financial detail exactly once. "
-        "Never hide an unpriced item, refund, restriction or conflicting date in instructions. "
+        "grand total. Cite each financial detail exactly once. Do not quote the category "
+        "catalog, date heading or conversational instructions as purchases or totals. "
+        "Original text left outside the facts is checked separately. "
         "Return clarify for mixed operations or restrictions you cannot express. "
         "Never guess money, mark items as already recorded, or claim to save anything.",
         {

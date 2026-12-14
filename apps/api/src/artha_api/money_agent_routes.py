@@ -36,10 +36,11 @@ from .money_agent import (
     Scope,
     Shape,
     checked_draft,
+    draft_values,
     prior_month,
 )
 from .money_alias_evidence import evidence_message, load_aliases
-from .money_batch import BatchProposal, source_rows
+from .money_batch import MAX_BATCH_LINES, BatchProposal, source_rows
 from .money_capture_values import date_heading
 from .money_examples import ExampleId, example_result
 from .money_gemini import GEMINI_MODEL, GeminiPlanner, GeminiQuotaError, gemini_api_key
@@ -454,7 +455,14 @@ async def run_with_tools(
             "has_previous_report": req.previous_report is not None,
         },
     )
-    if plan.action == "reconcile_expenses":
+    # A batch proposal literally cannot refer to source line ten. If the planner
+    # chose that tool, let the report model interpret the *whole* request first;
+    # it may compare only, suggest missing items or decline. Layout alone never
+    # changes an explanation/report into capture.
+    batch_over_capacity = plan.action == "prepare_batch" and (
+        sum(bool(line.strip()) for line in req.message.splitlines()) > MAX_BATCH_LINES
+    )
+    if plan.action == "reconcile_expenses" or batch_over_capacity:
         if read_day is None:
             yield "result", _card("clarify", "Ledger unavailable",
                                   "I can’t compare this list here. Nothing was added.")
@@ -656,7 +664,15 @@ async def run_with_tools(
                 ),
             )
 
-        if plan.action == "prepare_batch":
+        # A batch needs two source lines. A model may select it for two adjacent
+        # prices on one line. Only a verified single addition can use the single
+        # draft tool here; it must still satisfy every normal draft check.
+        addition = (
+            draft_values(req.message, accounts, today)
+            if "+" in req.message and len(req.message.strip().splitlines()) == 1
+            else None
+        )
+        if plan.action == "prepare_batch" and not (addition and addition.addition):
             original_lines = [s.strip() for s in req.message.splitlines() if s.strip()]
             shared = date_heading(original_lines[0], today) if original_lines else None
             data["purchase_line_numbers"] = list(range(2 if shared else 1, len(original_lines) + 1))
@@ -709,6 +725,13 @@ async def run_with_tools(
                     ),
                 )
             return
+        if addition and addition.addition:
+            data["verified_addition_paise"] = addition.amount_paise
+            instruction += (
+                " For one completed purchase with an explicit sum, use the supplied "
+                "verified_addition_paise as its amount. Do not reinterpret questions, "
+                "alternatives or estimates as purchases."
+            )
         candidate = await planner.choose(Draft, instruction, data)
         draft = verify(candidate, req.message)
         yield (
