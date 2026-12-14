@@ -181,7 +181,9 @@ def verify(message: str, today: date, result: Understanding) -> tuple[date, list
     for check in result.checks:
         raw = consume(check.source, anchors=(check.account,))
         tender = key(check.account)
-        if tender in {"total", "grand total"} and re.search(r"\btotal\b", raw, re.I):
+        # A grand-total caption names no payment account. Trust its printed label
+        # rather than a model that copied the caption (or its price) as the tender.
+        if key(MONEY.sub("", raw)) in {"total", "grand total", "overall total"}:
             tender = ""
         if tender in seen or (tender and f" {tender} " not in " " + key(raw) + " "):
             raise ReportIssue(f"Please check the subtotal in “{raw[:100]}”.")
@@ -191,7 +193,7 @@ def verify(message: str, today: date, result: Understanding) -> tuple[date, list
         if stated != actual:
             detail = rupees(actual) if actual is not None else "no matching purchases"
             raise ReportIssue(
-                f"{check.account or 'Grand total'}: the list says {rupees(stated)}, "
+                f"{check.account if tender else 'Grand total'}: the list says {rupees(stated)}, "
                 f"but I found {detail}. Nothing was prepared."
             )
     # Spaces, bullet separators and connective words between exact quotes are harmless.

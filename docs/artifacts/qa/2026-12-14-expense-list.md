@@ -33,3 +33,9 @@ the same comparison and persisted 13 pending drafts. Neither flow called ledger
 confirmation. Automated checks also cover inaccurate subtotals, read-only wording,
 repeated identical purchases, ambiguous accounts and model-proposed words not
 found in the source. Phone-width automation is not a physical-device test.
+
+In a separate hosted-model check, a **single paragraph** described two purchases
+on different tenders. Asking whether either was recorded returned a read-only
+answer; asking to add whichever was missed returned two review drafts. A third
+request deliberately misstated the grand total and produced a clarification,
+not drafts. These are observed examples, not a guarantee for every phrasing.
