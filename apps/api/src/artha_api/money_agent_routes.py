@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from . import money_cloudflare as cf
 from . import report_scope as reporting
 from .auth import AuthContext, AuthDependency
-from .expense_reconciliation import is_report, reconcile
+from .expense_reconciliation import reconcile
 from .money_agent import (
     DEFINITIONS,
     IST,
@@ -422,15 +422,15 @@ async def run_with_tools(
     alias_lookup: Callable[[CaptureContextResponse, str], Awaitable[dict[str, UUID]]] | None = None,
     read_day: Callable[[date], Awaitable[list[dict[str, Any]]]] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
-    """Only these two read capabilities are in scope; samples bind in-memory ones."""
+    """The model selects a tool. No tool in this stream can write to the ledger."""
     yield "progress", {"text": "Understanding your question"}
     plan = await planner.choose(
         Plan,
         ROOT_PROMPT + " Read the ENTIRE original message before choosing. Short diary notes "
         "do not need a verb. A food or merchant, rupee amount, optional payment nickname "
         "('cc' means credit card) and written date describe a completed purchase: choose prepare, "
-        "not a spending report. An amount + amount for one shop is one expense. For two to "
-        "eight purchases listed on separate lines, optionally under one date header, choose "
+        "not a spending report. An amount + amount for one shop is one expense. For simple "
+        "logging of two to eight purchases WITHOUT totals or a comparison request, choose "
         "prepare_batch. Do not turn a list of payments into one draft. Questions, alternatives, "
         "future payments and corrections are NOT batches of expenses. A diary list with "
         "several purchase lines and just one incomplete purchase line MUST still choose "
@@ -439,9 +439,11 @@ async def run_with_tools(
         "(an income draft); income is a REPORT only when asked to retrieve or total income. "
         "'Received salary 9000 in Bank' => prepare; 'What income did I receive?' => income. "
         "'What is available credit?' asks for a definition (explain, topic credit), "
-        "not a lookup of my balances. For a pasted day report with totals or a request "
-        "to compare a list and prepare only missing purchases, choose reconcile_expenses. "
-        "An attached footer is a check, not another expense.",
+        "not a lookup of my balances. For requests to find which purchases are already in the "
+        "ledger, check what was missed or prepare only what's missing, choose reconcile_expenses, "
+        "whether phrased as conversation, a paragraph, or a list. A dated itemized day report "
+        "with stated totals also calls for reconcile_expenses. Totals aren't purchases. "
+        "Choose by intent, not punctuation or keywords.",
         {
             "message": req.message,
             "selected_month": req.scope.month,
@@ -452,9 +454,7 @@ async def run_with_tools(
             "has_previous_report": req.previous_report is not None,
         },
     )
-    if plan.action == "reconcile_expenses" or (
-        plan.action in {"prepare", "prepare_batch", "clarify"} and is_report(req.message)
-    ):
+    if plan.action == "reconcile_expenses":
         if read_day is None:
             yield "result", _card("clarify", "Ledger unavailable",
                                   "I can’t compare this list here. Nothing was added.")

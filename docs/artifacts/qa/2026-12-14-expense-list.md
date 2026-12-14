@@ -4,8 +4,11 @@ Paste a dated list into Money Chat. “Which of these have I already added?” a
 for a comparison. “Check these and help me add the rest” asks for review drafts.
 Payment-account subtotals and the grand total check the arithmetic; neither is a purchase.
 
-The model receives the request and category catalog. It can identify purchase
-and account words and suggest categories. The backend verifies the literal amounts
+The model chooses the tool from the original message. Neither bullet points, a
+line count nor a keyword can override its decision. For reconciliation it reads
+the full request, identifies purchase and account words, cites the relevant
+phrases, distinguishes totals from purchases, and can ask a focused question.
+It receives a category catalog to suggest tags. The backend verifies the literal amounts
 in integer paise and reads only posted INR expenses from the signed-in household
 for that India calendar day. It does not send the returned ledger rows to the model.
 
