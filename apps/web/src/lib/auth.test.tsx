@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RouterProvider } from './router'
-import { trackUsage } from './productUsage'
+import * as productUsage from './productUsage'
 
 const supabase = vi.hoisted(() => {
   const getSession = vi.fn()
@@ -108,15 +108,24 @@ describe('Supabase auth provider', () => {
   })
 
   it('sends only a fixed action to the counter with an authenticated session and stops on sign-out', async () => {
-    supabase.getSession.mockResolvedValue({data:{session:session('usage-fixture')},error:null})
-    render(<AuthProvider><AuthProbe/></AuthProvider>)
-    await screen.findByText('authenticated')
-    trackUsage('chat_sent')
-    await waitFor(()=>expect(supabase.client.rpc).toHaveBeenCalledExactlyOnceWith('record_product_usage',{p_event:'chat_sent'}))
-    await act(async()=>supabase.callback()?.('SIGNED_OUT',null))
-    trackUsage('entry_saved')
-    await act(async()=>{})
-    expect(supabase.client.rpc).toHaveBeenCalledTimes(1)
+    // The status is rendered before React runs the effect which enables this sink.
+    // Observe the actual installation; never retry the event or bypass the privacy checks.
+    const configure = vi.spyOn(productUsage, 'configureUsageSink')
+    try {
+      supabase.getSession.mockResolvedValue({data:{session:session('usage-fixture')},error:null})
+      render(<AuthProvider><AuthProbe/></AuthProvider>)
+      await screen.findByText('authenticated')
+      await waitFor(()=>expect(configure).toHaveBeenLastCalledWith(expect.any(Function)))
+      expect(productUsage.usageAllowed()).toBe(true)
+      productUsage.trackUsage('chat_sent')
+      await waitFor(()=>expect(supabase.client.rpc).toHaveBeenCalledExactlyOnceWith('record_product_usage',{p_event:'chat_sent'}))
+      await act(async()=>supabase.callback()?.('SIGNED_OUT',null))
+      productUsage.trackUsage('entry_saved')
+      await act(async()=>{})
+      expect(supabase.client.rpc).toHaveBeenCalledTimes(1)
+    } finally {
+      configure.mockRestore()
+    }
   })
 
   afterEach(() => {

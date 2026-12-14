@@ -57,6 +57,7 @@ export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, on
     <button disabled={busy || !connected} onClick={()=>void act(onSkip,'Couldn’t skip this entry. Try again.')}>Skip this entry</button></details>
   return <div className="money-entry" data-expense-note={id}>
     <small className="money-muted">Unsaved draft</small>
+    {stored && typeof stored==='object' && 'comparison' in stored && stored.comparison==='possible' ? <p>There’s a payment for this amount on the same account and date. Check whether it’s the same purchase before saving.</p> : null}
     {valid ? <>
       <div className="money-entry-heading"><h2>{draft.merchant}</h2><strong>{formatMoney(draft.amountPaise)}</strong>{options}</div>
       <p className="money-muted">{draft.kind === 'debit' ? (category?.name ?? 'Expense') : draft.kind === 'credit' ? 'Income' : 'Transfer'} · <time dateTime={draft.occurredAt}>{date}</time></p>

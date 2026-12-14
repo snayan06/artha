@@ -49,6 +49,20 @@ describe('model-decided purchase lists',()=>{
   })
   afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals()})
 
+  it('keeps only the unmatched draft and its comparison after refreshing a reconciled list',async()=>{
+    const summary='06 Dec 2026: 2 purchases · ₹284. 1 already recorded; 1 missing; 0 possible matches; 0 need a payment account.'
+    const report:diary.AgentBatch={kind:'batch_draft',reconciliation:summary,items:[{...plan.items[0],comparison:'missing' as const}]}
+    expect(diary.isAgentBatch(report)).toBe(true)
+    expect(diary.isAgentBatch({...report,items:[{...plan.items[0],comparison:'invented'}]})).toBe(false)
+    vi.mocked(diary.runMoneyAgent).mockResolvedValue(report)
+    const first=mount();await screen.findByRole('textbox',{name:'Payment or question'})
+    submit('6 Dec\nBreakfast ₹142 (Cedar)\nSnack ₹142 (Cedar)\nTotal ₹284')
+    await screen.findByText(/1 already recorded; 1 missing/,{selector:'.money-reply p'})
+    expect(rows.size).toBe(2);expect(diary.confirmDiary).not.toHaveBeenCalled()
+    first.unmount();mount();expect(await screen.findByRole('button',{name:'Save from Cedar'})).toBeEnabled()
+    expect(screen.getByText(/1 already recorded; 1 missing/,{selector:'.money-reply p'})).toBeVisible()
+  })
+
   it('applies a typed account reply to the same pending purchase without saving or starting a new turn',async()=>{
     vi.mocked(diary.runMoneyAgent).mockResolvedValue({kind:'draft',title:'Review',text:'Review',draft:{...plan.items[0].draft,account_id:null}})
     mount();await screen.findByRole('textbox',{name:'Payment or question'});submit('142 snack cc')

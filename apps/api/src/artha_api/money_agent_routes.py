@@ -6,7 +6,7 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from time import monotonic
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from . import money_cloudflare as cf
 from . import report_scope as reporting
 from .auth import AuthContext, AuthDependency
+from .expense_reconciliation import reconcile
 from .money_agent import (
     DEFINITIONS,
     IST,
@@ -51,7 +52,7 @@ from .money_policy import (
     private_mode,
 )
 from .monthly_review import Month, MonthlyReview, read_monthly_review
-from .production_routes import ClientDependency, capture_context
+from .production_routes import ClientDependency, capture_context, current_household
 from .schemas import CaptureContextResponse
 from .supabase_rest import SupabaseRestClient
 
@@ -385,6 +386,20 @@ async def run_turn(
     async def load_overview(scope: Scope, kind: str) -> Overview:
         return await read_overview(client, scope, kind=kind)
 
+    async def read_day(day: date) -> list[dict[str, Any]]:
+        household = await current_household(client)
+        start = datetime.combine(day, time.min, tzinfo=IST)
+        end = start + timedelta(days=1)
+        rows = await client.request("GET", "transactions", params={
+            "household_id": f"eq.{household}", "status": "eq.posted", "direction": "eq.expense",
+            "currency": "eq.INR", "select": "merchant,amount_paise,account_id",
+            "and": f"(occurred_at.gte.{start.isoformat()},occurred_at.lt.{end.isoformat()})",
+            "order": "id.asc", "limit": "501",
+        })
+        if not isinstance(rows, list):
+            raise PlannerError
+        return rows
+
     async for event in run_with_tools(
         req,
         planner,
@@ -392,6 +407,7 @@ async def run_turn(
         load_context=lambda: capture_context(client, auth),
         load_overview=load_overview,
         alias_lookup=lambda ctx, message: load_aliases(client, auth, ctx, message),
+        read_day=read_day,
     ):
         yield event
 
@@ -404,16 +420,17 @@ async def run_with_tools(
     load_context: Callable[[], Awaitable[CaptureContextResponse]],
     load_overview: Callable[[Scope, str], Awaitable[Overview]],
     alias_lookup: Callable[[CaptureContextResponse, str], Awaitable[dict[str, UUID]]] | None = None,
+    read_day: Callable[[date], Awaitable[list[dict[str, Any]]]] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
-    """Only these two read capabilities are in scope; samples bind in-memory ones."""
+    """The model selects a tool. No tool in this stream can write to the ledger."""
     yield "progress", {"text": "Understanding your question"}
     plan = await planner.choose(
         Plan,
         ROOT_PROMPT + " Read the ENTIRE original message before choosing. Short diary notes "
         "do not need a verb. A food or merchant, rupee amount, optional payment nickname "
         "('cc' means credit card) and written date describe a completed purchase: choose prepare, "
-        "not a spending report. An amount + amount for one shop is one expense. For two to "
-        "eight purchases listed on separate lines, optionally under one date header, choose "
+        "not a spending report. An amount + amount for one shop is one expense. For simple "
+        "logging of two to eight purchases WITHOUT totals or a comparison request, choose "
         "prepare_batch. Do not turn a list of payments into one draft. Questions, alternatives, "
         "future payments and corrections are NOT batches of expenses. A diary list with "
         "several purchase lines and just one incomplete purchase line MUST still choose "
@@ -422,7 +439,11 @@ async def run_with_tools(
         "(an income draft); income is a REPORT only when asked to retrieve or total income. "
         "'Received salary 9000 in Bank' => prepare; 'What income did I receive?' => income. "
         "'What is available credit?' asks for a definition (explain, topic credit), "
-        "not a lookup of my balances.",
+        "not a lookup of my balances. For requests to find which purchases are already in the "
+        "ledger, check what was missed or prepare only what's missing, choose reconcile_expenses, "
+        "whether phrased as conversation, a paragraph, or a list. A dated itemized day report "
+        "with stated totals also calls for reconcile_expenses. Totals aren't purchases. "
+        "Choose by intent, not punctuation or keywords.",
         {
             "message": req.message,
             "selected_month": req.scope.month,
@@ -433,6 +454,15 @@ async def run_with_tools(
             "has_previous_report": req.previous_report is not None,
         },
     )
+    if plan.action == "reconcile_expenses":
+        if read_day is None:
+            yield "result", _card("clarify", "Ledger unavailable",
+                                  "I can’t compare this list here. Nothing was added.")
+        else:
+            yield "progress", {"text": "Checking the list and your posted expenses"}
+            yield "result", await reconcile(req.message, today, planner, await load_context(),
+                                            read_day)
+        return
     base, followup = reporting.initial_scope(req)
     text = req.message
     if req.previous_report and re.fullmatch(

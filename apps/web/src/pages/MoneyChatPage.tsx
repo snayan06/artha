@@ -238,13 +238,14 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
         const ready = note.status === 'pending' && note.version === 1 && note.draft == null
           ? await patchBatchRow(note,'pending',item.needs_review
             ? {format:'unverified-line-v1',batchParent:parent.id,sharedDay:item.shared_day ?? null}
-            : {format:'review-v1',batchParent:parent.id,value:suggestedDraft(note,item.draft,context)},null)
+            : {format:'review-v1',batchParent:parent.id,value:suggestedDraft(note,item.draft,context),
+              ...(plan.reconciliation?{comparison:item.comparison,accountGroundedV1:!!item.draft.account_id}:{})},null)
           : note
         update(ready)
       }
       if (!live.current) return
       const missing=plan.items.filter(item=>item.needs_review).length
-      const reply = missing ? `${plan.items.length-missing} ready to review. ${missing} need a closer look. Nothing has been added to your ledger.`
+      const reply = plan.reconciliation ? plan.reconciliation+' Review the remaining drafts before saving.' : missing ? `${plan.items.length-missing} ready to review. ${missing} need a closer look. Nothing has been added to your ledger.`
         : `${plan.items.length} separate drafts prepared. Review and save each purchase individually.`
       update(await patchBatchRow(parent,'answered',null,reply))
       if (live.current) { trackUsage('batch_ready'); setNotice(reply) }
@@ -273,7 +274,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
         // Persist the exact validated plan before creating its first child. On a
         // competing update, only the plan which actually won may be materialized.
         batch = result
-        const parent = await patchBatchRow(row,'pending',{kind:'batch_draft',items:result.items},null)
+        const parent = await patchBatchRow(row,'pending',{kind:'batch_draft',items:result.items,...(result.reconciliation?{reconciliation:result.reconciliation}:{})},null)
         update(parent)
         if (parent.status === 'pending' && isAgentBatch(parent.draft)) void prepareBatch(parent,parent.draft)
       } else if (result.kind === 'draft' && !fromDashboard) {

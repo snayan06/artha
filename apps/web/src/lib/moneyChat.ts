@@ -13,7 +13,7 @@ export type EntrySource = { id: string; label: string; amount_paise: number }
 export type PreviousReport = {operation:ReportQuestion; scope:Scope}
 export type AnswerCard = { kind: 'answer' | 'clarify'; title: string; text: string; rows: EntrySource[]; source_count?: number; amount_paise?: number | null; operation?:ReportQuestion; scope?:Scope; scope_label?:string; calculated_at?:string; destination?:'balances'; surface?:'dashboard'|'chat' }
 export type AgentDraft = { kind: 'draft'; title: string; text: string; account_grounded?:boolean; draft: { kind: 'expense' | 'income' | 'transfer'; amount_paise: number; description: string; occurred_on: string; account_id?: string | null; to_account_id?: string | null; category?: string | null; tags?: string[] }}
-export type AgentBatch = {kind:'batch_draft'; items:Array<{text:string;draft:AgentDraft['draft'];needs_review?:never}|{text:string;needs_review:true;shared_day?:string|null;draft?:never}>}
+export type AgentBatch = {kind:'batch_draft'; reconciliation?:string; items:Array<{text:string;draft:AgentDraft['draft'];needs_review?:never;comparison?:'missing'|'possible'|'account'}|{text:string;needs_review:true;shared_day?:string|null;draft?:never}>}
 export type AgentResult = AnswerCard | AgentDraft | AgentBatch
 export type ReportQuestion = 'spending' | 'income' | 'merchants' | 'compare' | 'refunds'
 export type AgentStatus = { configured: boolean; private_reports: boolean; provider: string; model: string; image_preview?: boolean; default_on?: boolean }
@@ -104,8 +104,10 @@ function isAgentDraft(v: unknown): v is AgentDraft {
   return object(v) && v.kind === 'draft' && typeof v.text === 'string' && typeof v.title === 'string' && draftFields(v.draft)
 }
 export function isAgentBatch(v: unknown): v is AgentBatch {
-  return object(v) && v.kind === 'batch_draft' && Array.isArray(v.items) && v.items.length >= 2 && v.items.length <= 8 &&
+  const report=object(v) && typeof v.reconciliation==='string' && v.reconciliation.length>0 && v.reconciliation.length<=600
+  return object(v) && v.kind === 'batch_draft' && (v.reconciliation==null || report) && Array.isArray(v.items) && v.items.length >= (report?1:2) && v.items.length <= (report?24:8) &&
     v.items.every(i=>object(i) && typeof i.text === 'string' && !!i.text.trim() && i.text.length <= 1200 &&
+      (!report || ['missing','possible','account'].includes(String(i.comparison))) &&
       ((i.needs_review === true && i.draft == null && (i.shared_day == null || (typeof i.shared_day === 'string' && isValidTransactionDate(i.shared_day)))) ||
        (i.needs_review == null && draftFields(i.draft) && i.draft.kind === 'expense'))) &&
     v.items.some(i=>i.draft!=null)
