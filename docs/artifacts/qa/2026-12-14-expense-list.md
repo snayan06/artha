@@ -1,11 +1,14 @@
 # Money Chat: check a day’s expenses
 
-Paste a dated list into Money Chat. “Which of these have I already added?” asks
-for a comparison. “Check these and help me add the rest” asks for review drafts.
+Paste a dated list of purchases and its totals into Money Chat; no command is needed.
+The app checks what is already recorded before offering the missing entries for review.
+“Pls check and add” requests the same review. “Just check” requests a comparison only.
 Payment-account subtotals and the grand total check the arithmetic; neither is a purchase.
 
-The model chooses the tool from the original message. Neither bullet points, a
-line count nor a keyword can override its decision. For reconciliation it reads
+The model chooses a tool from the original message. If it selects the short-batch
+tool for more lines than that tool can represent, it interprets the full message
+with the comparison tool instead. Formatting alone cannot turn an explanation or
+report into a draft. For reconciliation the model reads
 the full request, identifies purchase and account words, cites the relevant
 phrases, distinguishes totals from purchases, and can ask a focused question.
 It receives a category catalog to suggest tags. The backend verifies the literal amounts

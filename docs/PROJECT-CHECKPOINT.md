@@ -2,6 +2,11 @@
 
 Updated: 14 December 2026 (dated expense-list reconciliation)
 
+**Follow-up regression:** A plain pasted day report could be routed to the short-batch
+tool, which cannot represent its last rows. The candidate passes the full request to
+the reconciliation model in that case. A comparison remains read-only; review cards
+still need explicit confirmation. [Test contract](artifacts/qa/2026-12-14-expense-list.md).
+
 **Money Chat change:** A dated expense list can now be compared with the signed-in
 ledger before preparing drafts. The model interprets the request; the API verifies
 the amounts, reported totals and posted matches. A comparison alone creates no

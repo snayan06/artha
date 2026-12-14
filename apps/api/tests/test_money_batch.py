@@ -226,10 +226,12 @@ async def test_unverified_second_item_stays_visible_without_losing_the_first(sec
     }
 
 
-async def test_single_addition_stays_one_model_draft_and_questions_can_stay_questions():
+@pytest.mark.parametrize("action", ["prepare", "prepare_batch"])
+async def test_single_addition_stays_one_model_draft_and_questions_can_stay_questions(action):
     msg = "Coffee 19.05 + 10.10 Cedar cc on 6th Dec"
-    result, calls, _ = await run(msg, Plan(action="prepare"), purchase("Coffee", 2915, CARD))
+    result, calls, _ = await run(msg, Plan(action=action), purchase("Coffee", 2915, CARD))
     assert [m for m, _ in calls] == [Plan, Draft]
+    assert calls[1][1]["verified_addition_paise"] == 2915
     assert result["kind"] == "draft" and result["draft"]["amount_paise"] == 2915
     question = "Is coffee 19.05 + 10.10 within my budget?"
     explanation, calls, reads = await run(question, Plan(action="explain", topic="budget"))

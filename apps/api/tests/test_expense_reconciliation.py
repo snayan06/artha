@@ -100,13 +100,12 @@ def fact(source, label, account):
     return Fact(source=source, purchase=label, account=account, category="Dining")
 
 
-def understanding(facts, *, intent="review_missing", instructions=(), checks=()):
+def understanding(facts, *, intent="review_missing", checks=()):
     return Understanding(
         intent=intent,
         day="8 Dec",
         purchases=facts,
         checks=list(checks),
-        instructions=list(instructions),
         question="",
     )
 
@@ -182,16 +181,15 @@ async def test_plain_speech_uses_literal_model_spans_and_never_invents_a_tender(
             fact("I spent ₹12 on chai using Birch", "chai", "Birch"),
             fact("I paid ₹13 for coffee", "coffee", ""),
         ],
-        instructions=["Just check"],
         intent="compare_only",
     )
-    r, calls, _ = await run(text, readings)
+    r, calls, _ = await run(text, readings, Remainder(role="compare_only", question=""))
     assert (
         r["kind"] == "answer"
         and "1 missing" in r["text"]
         and "1 need a payment account" in r["text"]
     )
-    assert "items" not in r and len(calls) == 2
+    assert "items" not in r and calls[-1][1]["unassigned"] == "Just check"
     readings.purchases[0].account = "Invented"
     r, _, reads = await run(text, readings)
     assert r["kind"] == "clarify" and not reads
@@ -216,8 +214,8 @@ async def test_compare_only_does_not_create_drafts_or_guess_an_account():
         understanding(
             [fact("Breakfast – ₹11 (Unknown CC)", "Breakfast", "Unknown CC")],
             intent="compare_only",
-            instructions=["Which ones are missing?"],
         ),
+        Remainder(role="compare_only", question=""),
     )
     assert r["kind"] == "answer" and "1 need a payment account" in r["text"]
     assert "items" not in r and "draft" not in r
@@ -230,10 +228,10 @@ async def test_conversational_wrapper_and_unpriced_purchase_are_not_the_same():
         understanding(
             [fact("Supper – ₹18 (Cedar CC)", "Supper", "Cedar CC")],
             intent="compare_only",
-            instructions=["Hey, did I miss anything from this outing?"],
         ),
+        Remainder(role="compare_only", question=""),
     )
-    assert r["kind"] == "answer" and reads == [DAY] and len(calls) == 2
+    assert r["kind"] == "answer" and reads == [DAY] and len(calls) == 3
     r, _, reads = await run(
         msg.replace("Hey, did I miss anything from this outing?", "Add coffee"),
         understanding([fact("Supper – ₹18 (Cedar CC)", "Supper", "Cedar CC")]),
@@ -253,14 +251,33 @@ async def test_prose_needs_no_heading_bullets_or_footer_and_model_can_ask_a_ques
             fact("₹18 for flowers on Cedar CC", "flowers", "Cedar CC"),
         ],
         intent="compare_only",
-        instructions=["Did I miss either?"],
     )
-    r, _, _ = await run(msg, p, posted=[entry("Soup", 12, BANK)])
+    r, _, _ = await run(msg, p, Remainder(role="compare_only", question=""),
+                        posted=[entry("Soup", 12, BANK)])
     assert r["kind"] == "answer" and "1 already recorded; 1 missing" in r["text"]
     p.intent = "clarify"
     p.question = "Was the second amount a purchase or a refund?"
     r, _, reads = await run(msg, p)
     assert r["text"] == p.question and not reads
+
+
+@pytest.mark.parametrize(
+    ("suffix", "intent", "kind"),
+    [("", "review_missing", "batch_draft"), ("pls check and add", "review_missing", "batch_draft"),
+     ("just check", "compare_only", "answer")],
+)
+async def test_over_capacity_model_batch_reinterprets_complete_message(suffix, intent, kind):
+    parsed = report()
+    parsed.intent = intent
+    remainder = [Remainder(role="compare_only" if intent == "compare_only" else "same_request",
+                           question="")] if suffix else []
+    msg = TEXT + ("\n" + suffix if suffix else "")
+    result, calls, reads = await run(msg, parsed, *remainder, action="prepare_batch",
+                                     posted=[entry("BREAKFAST", 11, CARD)])
+    assert [m for m, _ in calls] == [Plan, Understanding] + ([Remainder] if suffix else [])
+    assert calls[1][1]["message"] == clean(msg) and reads == [DAY]
+    assert result["kind"] == kind and "1 already recorded" in result["text"]
+    assert len(result.get("items", [])) == (13 if kind == "batch_draft" else 0)
 
 
 async def test_layout_cannot_override_the_models_choice_of_tool():

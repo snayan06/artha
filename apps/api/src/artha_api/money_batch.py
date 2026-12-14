@@ -7,9 +7,11 @@ from pydantic import Field
 from .money_agent import Draft, Shape
 from .money_capture_values import date_heading
 
+MAX_BATCH_LINES = 9  # Eight purchases plus an optional date heading.
+
 
 class LineProposal(Shape):
-    line: int = Field(ge=1, le=9, strict=True)
+    line: int = Field(ge=1, le=MAX_BATCH_LINES, strict=True)
     draft: Draft | None = None  # May abstain on a single line, never drop it.
 
 
@@ -18,7 +20,7 @@ class BatchProposal(Shape):
     shared_date_line: int | None = Field(default=None, ge=1, le=1, strict=True)
     # A model can omit an unpriced line or include the date as an empty slot.
     # source_rows enforces 2–8 actual purchases and complete numbered evidence.
-    items: list[LineProposal] = Field(min_length=1, max_length=9)
+    items: list[LineProposal] = Field(min_length=1, max_length=MAX_BATCH_LINES)
 
 
 def source_rows(
