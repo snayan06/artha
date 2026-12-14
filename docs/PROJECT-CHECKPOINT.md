@@ -1,6 +1,12 @@
 # Artha project checkpoint
 
-Updated: 8 December 2026 (daily Money Chat practice acceptance)
+Updated: 14 December 2026 (dated expense-list reconciliation)
+
+**Money Chat change:** A dated expense list can now be compared with the signed-in
+ledger before preparing drafts. The model interprets the request; the API verifies
+the amounts, reported totals and posted matches. A comparison alone creates no
+transaction drafts. A request to add offers unmatched purchases for individual
+confirmation and marks uncertain matches. [Behavior and acceptance evidence](artifacts/qa/2026-12-14-expense-list.md).
 
 **Live:** [Money Chat #87](https://github.com/snayan06/artha/pull/87) shipped on main at
 `23ed800`. The web and API production deployments both succeeded. In [Money Chat](https://artha-web-one.vercel.app/money),

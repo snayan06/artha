@@ -82,6 +82,7 @@ class Plan(Shape):
         "explain",
         "prepare",
         "prepare_batch",
+        "reconcile_expenses",
         "spending",
         "income",
         "merchants",
