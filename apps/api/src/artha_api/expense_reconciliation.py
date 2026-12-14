@@ -235,7 +235,11 @@ async def reconcile(
         "Understand the user's ENTIRE message, whether a paragraph, shorthand, question, "
         "or pasted list. Decide their intent. A request to check/show what's missing means "
         "compare_only; a list submitted for logging or request to add the rest means "
-        "review_missing. If unclear, return clarify and ONE focused question. "
+        "review_missing. You are calling a real authenticated ledger tool: the backend, not "
+        "the user, will determine which entries already exist. 'Add whichever I missed' "
+        "is complete authorization to PREPARE ONLY the unmatched drafts; never ask which are "
+        "missing or whether to add both. A missing payment account stays empty per purchase. "
+        "Ask ONE focused question only for a material uncertainty the tool cannot resolve. "
         "Extract direct, non-overlapping verbatim evidence. day = the exact date phrase. "
         "For numbered lists, source is JUST '#N' if that entire numbered line describes one "
         "fact. Never copy '#N text'. For prose use exact short quotes, one per purchase, "
@@ -273,7 +277,9 @@ async def reconcile(
             Remainder,
             "Interpret unassigned words in context. If they are just conversational wording "
             "for the SAME requested action, return same_request. If they ask for comparison "
-            "only, return compare_only. For any additional purchase, excluded item, uncertainty "
+            "only, return compare_only. 'Whichever I missed' or 'the rest' is NOT an ambiguous "
+            "selection: the ledger comparison will resolve it, so return same_request. "
+            "For any additional purchase, excluded item, uncertainty "
             "or conflicting meaning, return needs_review and a focused clarification. "
             "Never ignore an unpriced purchase, or expand comparison into permission to add.",
             {"message": clean(message), "unassigned": leftover, "intent": result.intent},
