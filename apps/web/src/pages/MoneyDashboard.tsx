@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { CategoryLabel } from '../components/CategoryLabel'
+import { categoryOptionText } from '../lib/categoryEmoji'
 import { Plus, SlidersHorizontal } from 'lucide-react'
 import { getAccountPosition, type AccountPosition } from '../lib/api'
 import { getMoneyOverview, indiaDate, type Overview, type Scope } from '../lib/moneyChat'
@@ -42,7 +44,7 @@ export function MoneyDashboard({ scope, setScope, ctx, refresh, onOpen, children
   const addEntry = () => navigate('/add',{manual:true})
   function categoryRow(group:NonNullable<Overview['categories']>[number]){
     return <li key={group.label}><button className="money-metric" onClick={()=>change({...scope,category:group.label})}>
-      <span><span className="money-category-label">{group.label}</span><strong>{formatMoney(group.amount_paise)}</strong></span>
+      <span><span className="money-category-label"><CategoryLabel name={group.label}/></span><strong>{formatMoney(group.amount_paise)}</strong></span>
       <span className="money-category-track" aria-hidden="true"><i style={{width:`${Math.min(100,100*group.amount_paise/(data?.spend_paise || 1))}%`}}/></span>
     </button></li>
   }
@@ -52,7 +54,7 @@ export function MoneyDashboard({ scope, setScope, ctx, refresh, onOpen, children
       <div className="money-dashboard-actions"><button className="money-filter-button" aria-label={filtered?'Filters · on':'Filters'} aria-expanded={filters} onClick={()=>{if(!filters) trackUsage('dashboard_filters_opened');setFilters(!filters)}}><SlidersHorizontal size={16} aria-hidden="true"/><span>Filters{filtered ? ' · on' : ''}</span></button>
         <button type="button" className="money-dashboard-add" aria-label="Add entry" onClick={addEntry}><Plus size={16} aria-hidden="true"/>Add<span> entry</span></button></div></div>
     {filters && <div className="money-filters">
-      <label>Category<select aria-label="Category" value={scope.category || ''} onChange={e=>change({...scope,category:e.target.value || undefined})}><option value="">All categories</option>{ctx.categories.map(c=><option key={c.id} value={c.name}>{c.name}</option>)}</select></label>
+      <label>Category<select aria-label="Category" value={scope.category || ''} onChange={e=>change({...scope,category:e.target.value || undefined})}><option value="">All categories</option>{ctx.categories.map(c=><option key={c.id} value={c.name} aria-label={c.name}>{categoryOptionText(c.name)}</option>)}</select></label>
       <label>Account<select aria-label="Account" value={scope.account_id || ''} onChange={e=>change({...scope,account_id:e.target.value || undefined})}><option value="">All accounts</option>{ctx.accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
       <form onSubmit={e=>{e.preventDefault();change({...scope,search:search.trim() || undefined})}}><label>Search<input maxLength={120} value={search} onChange={e=>setSearch(e.target.value)}/></label><button>Apply</button></form>
       <button onClick={()=>{setSearch('');change({month:scope.month || indiaDate().slice(0,7)})}}>Clear filters</button></div>}
@@ -64,7 +66,7 @@ export function MoneyDashboard({ scope, setScope, ctx, refresh, onOpen, children
       <p className="money-muted">Income and expenses · {period}</p>
       {data && !data.entries.length && <p>No matching entries for {period}. {filtered ? 'Try changing your filters.' : 'Add an entry to start tracking this month.'}</p>}
       {(showAll ? data?.entries : data?.entries.slice(0,3))?.map(e=><button key={e.id} className="money-source" onClick={()=>{trackUsage('dashboard_entry_opened');onOpen(e.id)}}>
-        <span>{e.label}<small>{dayLabel.format(new Date(e.occurred_on+'T12:00:00+05:30'))} · {e.category}</small></span><strong>{formatMoney(e.kind==='income' ? e.amount_paise : -e.amount_paise,{sign:true})}</strong></button>)}
+        <span>{e.label}<small>{dayLabel.format(new Date(e.occurred_on+'T12:00:00+05:30'))} · <CategoryLabel name={e.category}/></small></span><strong>{formatMoney(e.kind==='income' ? e.amount_paise : -e.amount_paise,{sign:true})}</strong></button>)}
       {data && data.entries.length>3 && <button className="money-account-link" aria-expanded={showAll} onClick={()=>setShowAll(!showAll)}>{showAll?'Show fewer entries':'Show more entries'}</button>}
       {((showAll && data?.has_more) || offset>0) && <div className="money-actions"><button disabled={!offset} onClick={()=>setOffset(n=>Math.max(0,n-100))}>Previous entries</button>
         <button disabled={!data?.has_more} onClick={()=>setOffset(n=>n+100)}>Next entries</button></div>}

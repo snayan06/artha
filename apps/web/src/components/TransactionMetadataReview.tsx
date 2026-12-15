@@ -1,3 +1,4 @@
+import { CategoryLabel } from './CategoryLabel'
 import type { MetadataEvidence, TransactionDraft } from '../types'
 
 const correctedEvidence: MetadataEvidence = {
@@ -56,7 +57,7 @@ export function TransactionMetadataReview({
         <section aria-labelledby="suggested-category-heading">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 id="suggested-category-heading" className="text-sm font-bold"><span aria-hidden="true">✨</span> Suggested category</h3>
-            <span className="rounded-full bg-moss-100 px-2.5 py-1 text-xs font-semibold text-moss-800">{draft.category}</span>
+            <span className="rounded-full bg-moss-100 px-2.5 py-1 text-xs font-semibold text-moss-800"><CategoryLabel name={draft.category}/></span>
           </div>
           <p className="mt-2 text-xs leading-5 text-[#66736d] tone-muted">{draft.categorySuggestion.reason}</p>
         </section>

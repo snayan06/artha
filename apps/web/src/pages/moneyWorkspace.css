@@ -137,7 +137,7 @@
 .money-controls input,.money-filters input,.money-filters select {min-height:44px;max-width:100%;min-width:0;background:var(--money-paper);color:var(--money-ink);font-size:1rem;padding:.4rem;border:1px solid #88988d;border-radius:.5rem;}
 .money-filters,.money-filters form {display:flex;align-items:end;flex-wrap:wrap;gap:.5rem;}
 .money-metric {width:100%;padding:.55rem 0;text-align:start;}
-.money-metric span,.money-source,.money-entries>div:first-child {display:flex;align-items:baseline;justify-content:space-between;gap:.6rem;}
+.money-metric>span,.money-source,.money-entries>div:first-child {display:flex;align-items:baseline;justify-content:space-between;gap:.6rem;}
 .money-metric strong,.money-total {font-size:1.4rem;font-variant-numeric:tabular-nums;letter-spacing:-.04em;}
 .money-metric progress {display:block;appearance:none;border:0;width:100%;height:6px;border-radius:6px;margin-top:.4rem;background:var(--money-line);color:var(--money-green);}
 .money-metric progress::-webkit-progress-bar {background:var(--money-line);border-radius:6px;}

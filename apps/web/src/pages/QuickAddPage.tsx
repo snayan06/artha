@@ -2,6 +2,7 @@ import { ArrowLeft, Check, ChevronRight, Info, RotateCcw, ShieldCheck, Sparkles,
 import { useContext, useEffect, useRef, useState } from 'react'
 import { Badge, Button, Card } from '../components/ui'
 import { CaptureClarificationCard } from '../components/CaptureClarificationCard'
+import { categoryOptionText } from '../lib/categoryEmoji'
 import { QuickAddStatus } from '../components/AiRouteStatus'
 import { TransactionMetadataReview } from '../components/TransactionMetadataReview'
 import { UnifiedEntryComposer } from '../components/UnifiedEntryComposer'
@@ -575,7 +576,7 @@ function CategoryField({ invalid, categories, selected, onChange }: { invalid: b
       <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#87928c] tone-subtle">Category</span>
       <select {...fieldError(invalid)} name="draft-category" aria-label="Category" autoComplete="off" value={selected?.name ?? ''} onChange={(event) => { const category = categories.find((item) => item.name === event.target.value); if (category) onChange(category) }} className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-white px-3 text-base font-semibold outline-none focus-visible:border-moss-400 focus-visible:ring-4 focus-visible:ring-moss-100">
         {!selected && <option value="" disabled>Select a category</option>}
-        {categories.map((category) => <option key={String(category.id)} value={category.name}>{category.name}</option>)}
+        {categories.map((category) => <option key={String(category.id)} value={category.name} aria-label={category.name}>{categoryOptionText(category.name)}</option>)}
       </select>
     </label>
   )

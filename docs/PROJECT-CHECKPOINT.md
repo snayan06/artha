@@ -2,6 +2,10 @@
 
 Updated: 15 December 2026 (multi-day expense lists)
 
+**Category display:** Activity, capture and edit forms, Money Chat drafts, the dashboard
+and monthly review share a case-insensitive emoji map. Icons are presentation only:
+stored category names, filters, search, model inputs and historical records stay unchanged.
+
 **Partial recall:** Money Chat's model can interpret a single message containing several
 dated groups and trailing account totals. A discrepancy now produces an explanation **and**
 a ledger comparison, not an estimate of unrecorded spending. The agent has no write tool.

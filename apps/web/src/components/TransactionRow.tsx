@@ -1,15 +1,7 @@
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ReceiptText, UsersRound } from 'lucide-react'
+import { categoryEmoji } from '../lib/categoryEmoji'
 import type { Transaction } from '../types'
 import { formatMoney } from '../lib/money'
-
-const categoryEmoji: Record<string, string> = {
-  Groceries: '🛒',
-  'Food & dining': '🍜',
-  Transport: '🚕',
-  Salary: '↙',
-  Bills: '⌁',
-  Entertainment: '🎬'
-}
 
 export function TransactionRow({ transaction, compact = false, onSelect }: { transaction: Transaction; compact?: boolean; onSelect?: () => void }) {
   const isIncome = transaction.kind === 'credit'
@@ -21,7 +13,7 @@ export function TransactionRow({ transaction, compact = false, onSelect }: { tra
   const content = (
     <>
       <div className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl text-lg ${isIncoming ? 'bg-moss-100 text-moss-800' : 'bg-[#f2f3ef] dark:bg-night-raised'}`} aria-hidden>
-        {isTransfer ? <ArrowLeftRight className="h-5 w-5" aria-hidden="true" /> : isSettlement ? <UsersRound className="h-5 w-5" aria-hidden="true" /> : categoryEmoji[transaction.category] ?? <ReceiptText className="h-5 w-5" aria-hidden="true" />}
+        {isTransfer ? <ArrowLeftRight className="h-5 w-5" aria-hidden="true" /> : isSettlement ? <UsersRound className="h-5 w-5" aria-hidden="true" /> : (isAdjustment ? '' : categoryEmoji(transaction.category)) || <ReceiptText className="h-5 w-5" aria-hidden="true" />}
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-3">
