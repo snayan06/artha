@@ -156,6 +156,10 @@ async def test_daily_subtotal_and_final_combined_totals_are_not_interchanged():
     )
     r, _ = await evaluate(text, parsed)
     assert r["kind"] == "answer" and "totals differ" not in r["title"]
+    assert "totals you supplied match" in r["text"]
+    text = text.replace("Grand total: ₹66", "Grand total: ₹67")
+    r, _ = await evaluate(text, parsed)
+    assert "difference ₹1" in r["text"] and "Cedar CC matches at ₹41" in r["text"]
 
 
 async def test_cited_account_caption_can_ground_only_one_complete_untouched_footer():

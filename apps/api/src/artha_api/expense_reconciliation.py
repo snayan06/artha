@@ -100,6 +100,7 @@ class VerifiedList:
     purchases: list[Purchase]
     leftover: str
     discrepancies: list[str]
+    matching_totals: list[str]
 
 
 def verify(message: str, today: date, result: Understanding) -> VerifiedList:
@@ -209,6 +210,7 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
         raise ReportIssue("A date has no verified purchases. Please check the date headings.")
     seen: set[tuple[date | None, str]] = set()
     discrepancies = []
+    matching_totals = []
     stated_accounts: dict[str, int] = {}
     for check in result.checks:
         citation = check.source
@@ -250,16 +252,18 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
             if tender
             else sum(v for (d, _), v in groups.items() if d == scope_day)
         )
+        prefix = f"{scope_day:%d %b} " if scope_day else ""
+        caption = prefix + (check.account if tender else "Grand total")
         if stated != actual:
             detail = rupees(actual) if actual is not None else "no matching purchases"
             difference = (
                 f" (difference {rupees(abs(stated - actual))})" if actual is not None else ""
             )
-            prefix = f"{scope_day:%d %b} " if scope_day else ""
             discrepancies.append(
-                f"{prefix}{check.account if tender else 'Grand total'}: the list says "
-                f"{rupees(stated)}, but I found {detail}{difference}."
+                f"{caption}: the list says {rupees(stated)}, but I found {detail}{difference}."
             )
+        else:
+            matching_totals.append(f"{caption} matches at {rupees(stated)}.")
     if (
         discrepancies
         and len(stated_accounts) > 1
@@ -284,7 +288,7 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
         raise ReportIssue("Which purchases belong to each date? A date was not accounted for.")
     if re.search(r"[0-9₹$€£]", leftover):
         raise ReportIssue(f"Which payment does “{leftover[:100]}” refer to? Nothing was prepared.")
-    return VerifiedList(items, leftover, discrepancies)
+    return VerifiedList(items, leftover, discrepancies, matching_totals)
 
 
 def resolve(tender: str, ctx: CaptureContextResponse) -> str | None:
@@ -458,6 +462,8 @@ async def reconcile(
         checked + f"{recorded} already recorded; {len(items) - possible - unknown} missing; "
         f"{possible} possible matches; {unknown} need a payment account."
     )
+    if validated.matching_totals and not validated.discrepancies:
+        summary += " The totals you supplied match the listed purchases."
 
     def preview(parts: list[str], limit: int) -> str:
         # Keep complete rows and counts; saved chat replies have a 4,000-character limit.
@@ -481,7 +487,7 @@ async def reconcile(
         )
 
     if validated.discrepancies:
-        warnings = preview(validated.discrepancies, 2400)
+        warnings = preview(validated.discrepancies + validated.matching_totals, 2400)
         if not use_listed or result.intent == "compare_only":
             advice = (
                 " Nothing was added."
