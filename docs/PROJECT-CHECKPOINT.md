@@ -1,6 +1,12 @@
 # Artha project checkpoint
 
-Updated: 14 December 2026 (dated expense-list reconciliation)
+Updated: 15 December 2026 (multi-day expense lists)
+
+**Partial recall:** Money Chat's model can interpret a single message containing several
+dated groups and trailing account totals. A discrepancy now produces an explanation **and**
+a ledger comparison, not an estimate of unrecorded spending. The agent has no write tool.
+The [behavior and QA record](artifacts/qa/2026-12-14-expense-list.md) distinguishes hosted
+model tests, browser tests and real-ledger access.
 
 **Follow-up regression:** A plain pasted day report could be routed to the short-batch
 tool, which cannot represent its last rows. The candidate passes the full request to

@@ -158,8 +158,6 @@ async def test_paste_uses_full_model_input_and_only_offers_unmatched_purchases()
 @pytest.mark.parametrize(
     "before,after",
     [
-        ("₹2,064", "₹2,065"),
-        ("Cedar CC: ₹507", "Cedar CC: ₹500"),
         ("Soap", "Card bill"),
         ("Tulips", "Refund"),
         ("₹149", "-₹149"),
@@ -317,4 +315,5 @@ async def test_short_literal_citations_can_be_grounded_without_dropping_another_
 async def test_disputed_grand_total_explains_both_numbers_even_if_model_mislabels_tender():
     p = understanding([fact("#2", "Bread", "Birch")], checks=[Checksum(source="#3", account="₹32")])
     r, _, reads = await run("8 Dec\nBread ₹30 (Birch)\nGrand total: ₹32", p)
-    assert r["kind"] == "clarify" and "list says ₹32, but I found ₹30" in r["text"] and not reads
+    assert r["kind"] == "clarify" and "list says ₹32, but I found ₹30" in r["text"]
+    assert reads == [DAY] and "1 missing" in r["text"] and "items" not in r

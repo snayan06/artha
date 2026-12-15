@@ -105,7 +105,7 @@ function isAgentDraft(v: unknown): v is AgentDraft {
 }
 export function isAgentBatch(v: unknown): v is AgentBatch {
   const report=object(v) && typeof v.reconciliation==='string' && v.reconciliation.length>0 && v.reconciliation.length<=600
-  return object(v) && v.kind === 'batch_draft' && (v.reconciliation==null || report) && Array.isArray(v.items) && v.items.length >= (report?1:2) && v.items.length <= (report?24:8) &&
+  return object(v) && v.kind === 'batch_draft' && (v.reconciliation==null || report) && Array.isArray(v.items) && v.items.length >= (report?1:2) && v.items.length <= (report?40:8) &&
     v.items.every(i=>object(i) && typeof i.text === 'string' && !!i.text.trim() && i.text.length <= 1200 &&
       (!report || ['missing','possible','account'].includes(String(i.comparison))) &&
       ((i.needs_review === true && i.draft == null && (i.shared_day == null || (typeof i.shared_day === 'string' && isValidTransactionDate(i.shared_day)))) ||

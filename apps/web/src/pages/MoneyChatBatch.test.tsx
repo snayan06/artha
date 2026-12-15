@@ -49,6 +49,40 @@ describe('model-decided purchase lists',()=>{
   })
   afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals()})
 
+  it('keeps a long paste intact on clarification, and never sends a truncated message',async()=>{
+    const text='Remembered purchases\n'+'Tea on my card\n'.repeat(89)+'Total differs'
+    vi.mocked(diary.runMoneyAgent).mockResolvedValue({kind:'clarify',text:'Check the listed amounts.',title:'Check totals',rows:[]})
+    mount()
+    const box=await screen.findByRole('textbox',{name:'Payment or question'})
+    submit(text)
+    await userEvent.click(await screen.findByRole('button',{name:'Add a detail'}))
+    expect(box).toHaveValue(text+'\n')
+    const excessive=text+'x'.repeat(800)
+    submit(excessive)
+    expect(box).toHaveValue(excessive)
+    expect(screen.getByRole('button',{name:'Send message'})).toBeDisabled()
+    expect(screen.getByText(/Your full text is still here/)).toBeVisible()
+    expect([...rows.values()].map(r=>r.text)).toEqual([text])
+    expect(diary.runMoneyAgent).toHaveBeenCalledTimes(1)
+    expect(diary.confirmDiary).not.toHaveBeenCalled()
+  })
+
+  it('accepts a larger dated comparison but never treats an oversized short batch as verified',async()=>{
+    const items=Array.from({length:29},(_,i)=>({
+      text:`Payment ${i+1}`,comparison:'missing' as const,
+      draft:{...plan.items[0].draft,description:`Payment ${i+1}`,occurred_on:`2026-05-0${4+i%4}`}
+    }))
+    const report:diary.AgentBatch={kind:'batch_draft',reconciliation:'29 purchases over four dates.',items}
+    expect(diary.isAgentBatch(report)).toBe(true)
+    expect(diary.isAgentBatch({...report,items:[...items,...items]})).toBe(false)
+    expect(diary.isAgentBatch({...report,reconciliation:undefined})).toBe(false)
+    vi.mocked(diary.runMoneyAgent).mockResolvedValue(report)
+    mount();await screen.findByRole('textbox',{name:'Payment or question'});submit(items.map(i=>i.text).join('\n'))
+    await screen.findByText(/29 purchases over four dates/,{selector:'.money-reply p'},{timeout:5000})
+    expect([...rows.values()].slice(1)).toHaveLength(29)
+    expect(diary.confirmDiary).not.toHaveBeenCalled()
+  })
+
   it('keeps only the unmatched draft and its comparison after refreshing a reconciled list',async()=>{
     const summary='06 Dec 2026: 2 purchases · ₹284. 1 already recorded; 1 missing; 0 possible matches; 0 need a payment account.'
     const report:diary.AgentBatch={kind:'batch_draft',reconciliation:summary,items:[{...plan.items[0],comparison:'missing' as const}]}
