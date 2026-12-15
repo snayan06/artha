@@ -318,7 +318,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     finally {postingLock.current=false;setPosting(false);setReplyChoices([])}
   }
   async function send(original = text) {
-    if (!original.trim() || postingLock.current || !connected) return
+    if (!original.trim() || original.length>2000 || postingLock.current || !connected) return
     // A bare saved account name can answer just the latest outstanding question.
     // Never attach a reply across a report, upload, or several possible drafts.
     if(!dashboard && view==='recent' && original===text && !clarification && !loading) {
@@ -413,7 +413,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   }
   function addDetail(previous: string, question: string) {
     if (text.trim()) return
-    setText(previous.slice(0,1199) + ' '); setClarification(question)
+    setText(previous + (previous.includes('\n')?'\n':' ')); setClarification(question)
     input.current?.focus()
   }
   async function saveReviewed(row:DiaryRow,draft:TransactionDraft) {
@@ -464,7 +464,10 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     ? statusFailed ? 'Couldn’t connect to the assistant.' : 'Connecting to the assistant…'
     : !provider ? 'Custom questions aren’t available for this account. You can still log payments.'
     : !consent ? 'To ask a question, enable the assistant in Chat options.' : null
-  const composer = (attachment?: AttachmentControls) => <>{clarification && <p className="money-muted">Add the missing detail, then send: {clarification}</p>}
+  const composer = (attachment?: AttachmentControls) => {
+    const tooLong=text.length>(attachment?.send?1200:2000)
+    return <>{clarification && <p className="money-muted">Add the missing detail, then send: {clarification}</p>}
+    {tooLong && <p id="chat-length-warning" role="alert">Your full text is still here. Shorten it to {attachment?.send?'1,200':'2,000'} characters before sending.</p>}
     {limitedChatText && <small className="money-muted" id="chat-assistant-limit">{limitedChatText}
       {statusFailed && <button className="money-tools-link" type="button" onClick={checkAssistant}>Retry assistant</button>}</small>}
     {!!replyChoices.length && <div className="money-actions" aria-label="Choose the matching draft and account"><p>Which payment did you mean?</p>
@@ -473,13 +476,13 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     {posting && <p className="money-muted" role="status">Sending message…</p>}
     {deliveryFailed && <p className="money-warning" role="alert">Couldn’t verify delivery. Retry the same message; it won’t be added twice.
       {' '}<button type="button" disabled={!connected || !!attachment?.busy || !!attachment?.send || sendAttempt.current?.text !== text} onClick={()=>void send()}>Retry send</button></p>}
-    <form className="money-compose" onSubmit={e => { e.preventDefault(); if (!connected || posting || attachment?.busy) return; if(attachment?.send) attachment.send(); else void send() }}>
+    <form className="money-compose" onSubmit={e => { e.preventDefault(); if (!connected || posting || attachment?.busy || tooLong) return; if(attachment?.send) attachment.send(); else void send() }}>
     {attachment?.picker}
     <label className="sr-only" htmlFor="money-input">{dashboard ? 'Ask about this view' : provider && consent ? 'Payment or question' : 'Payment details'}</label>
-    <textarea id="money-input" aria-describedby={limitedChatText?'chat-assistant-limit':undefined} name="message" ref={input} rows={Math.min(3,Math.max(1,text.split('\n').length))} placeholder={dashboard ? 'Ask about this view…' : provider && consent ? 'Try “65 chai”…' : 'What did you pay for?'} value={text} autoComplete="off" maxLength={1200}
+    <textarea id="money-input" aria-describedby={tooLong?'chat-length-warning':limitedChatText?'chat-assistant-limit':undefined} name="message" ref={input} rows={Math.min(3,Math.max(1,text.split('\n').length))} placeholder={dashboard ? 'Ask about this view…' : provider && consent ? 'Try “65 chai”…' : 'What did you pay for?'} value={text} autoComplete="off"
       onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode!==229) {e.preventDefault();if (connected && !posting && !attachment?.busy && (!dashboard || consent)) e.currentTarget.form?.requestSubmit()} }} onChange={e => {setText(e.target.value);setReplyChoices([])}} />
-    <button className="money-send" aria-label={attachment?.send ? 'Send screenshot' : dashboard ? 'Send question' : 'Send message'} disabled={!connected || posting || attachment?.busy || (!attachment?.send && !text.trim()) || (dashboard && !consent)}><ArrowUp size={20} aria-hidden="true"/></button>
-  </form></>
+    <button className="money-send" aria-label={attachment?.send ? 'Send screenshot' : dashboard ? 'Send question' : 'Send message'} disabled={!connected || posting || tooLong || attachment?.busy || (!attachment?.send && !text.trim()) || (dashboard && !consent)}><ArrowUp size={20} aria-hidden="true"/></button>
+  </form></>}
   function retryAssistant(rowId?: string) {
     if (!failure || failure.dashboard !== dashboard || (rowId!=null && failure.row.id!==rowId) || !consent || !provider) return null
     if (dashboard && JSON.stringify(scope) !== JSON.stringify(failure.scope)) return null

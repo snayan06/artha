@@ -31,6 +31,13 @@ If the receipt says “UPI and wallet balance” without the breakdown, the tota
 
 Send **65 chai**. Artha shows the amount, description, category and purchase date together. If you did not say how you paid, it asks for a bank, card, wallet or cash account. When there is just one account, its name is on the Save button. **Sending and choosing an account never post an expense.** Tap **Save from [account]** to count it. **Expense saved → View receipt** shows what was recorded.
 
+**Catching up after a trip?** Paste the purchases you remember, grouped by date if
+you know it. No special command is needed. Artha compares those purchases with
+posted entries; it doesn't assume the list is everything you spent. A repeated
+amount isn't proof of a duplicate. If a written total differs, you'll see the
+difference and the comparison. Correct the total, or choose **Add a detail** and
+say to use the listed amounts. Review any possible matches before saving.
+
 Use **Edit details** for a wrong date, category or suggested tag. Transfers and shared expenses need the fuller review. An older pending purchase opens the same way, without sending the text again. If Artha could not interpret a message, **Add transaction details** lets you finish it yourself. **Entry options → Skip this entry** hides an unwanted message without adding spending. To see it again, open **⋯ → Show skipped messages** in recent chat; it also remains in the archive when old enough.
 
 **Paying by credit card:** a purchase goes on the card; it does not leave your bank yet. If the card isn't clear, choose a saved credit card or add one without retyping the purchase. Adding a card does not save the expense. When you later pay the card bill, record a bank-to-card transfer, not another expense.

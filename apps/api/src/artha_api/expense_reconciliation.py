@@ -1,5 +1,6 @@
 """Review a dated expense list against posted expenses. This tool has no write capability."""
 
+import asyncio
 import re
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable
@@ -15,7 +16,8 @@ from .money_capture_values import date_heading
 from .schemas import CaptureContextResponse
 from .transaction_metadata import grounded_chat_tags
 
-MAX_ITEMS = 24
+MAX_ITEMS = 40
+MAX_DAYS = 7
 MONEY = re.compile(
     r"(?<![\w.,])(?:₹\s*|(?:INR|Rs\.?)\s*)?"
     r"(?P<n>\d{1,3}(?:,\d{2})*,\d{3}|\d{1,3}(?:,\d{3})+|\d+)"
@@ -34,18 +36,20 @@ class Fact(Shape):
 class Checksum(Shape):
     source: str = Field(min_length=1, max_length=200)
     account: str = Field(max_length=80)  # Empty for a grand total.
+    day: str = Field(default="", max_length=50)  # Only for a clearly day-specific subtotal.
 
 
 class Understanding(Shape):
     intent: Literal["review_missing", "compare_only", "clarify"]
     day: str = Field(max_length=50)
+    additional_days: list[str] = Field(default_factory=list, max_length=MAX_DAYS - 1)
     purchases: list[Fact] = Field(max_length=MAX_ITEMS)
     checks: list[Checksum] = Field(max_length=MAX_ITEMS + 1)
     question: str = Field(max_length=220)
 
 
 class Remainder(Shape):
-    role: Literal["same_request", "compare_only", "needs_review"]
+    role: Literal["same_request", "compare_only", "use_listed_amounts", "needs_review"]
     question: str = Field(max_length=220)
 
 
@@ -68,6 +72,7 @@ class Purchase:
     tender: str
     amount: int
     category: str | None
+    day: date
 
 
 def rupees(paise: int) -> str:
@@ -90,7 +95,15 @@ def literal_amount(source: str) -> int:
     return value
 
 
-def verify(message: str, today: date, result: Understanding) -> tuple[date, list[Purchase], str]:
+@dataclass
+class VerifiedList:
+    purchases: list[Purchase]
+    leftover: str
+    discrepancies: list[str]
+    matching_totals: list[str]
+
+
+def verify(message: str, today: date, result: Understanding) -> VerifiedList:
     # The model decides what each phrase means, even for a paragraph (no list structure
     # required). Code checks the evidence; it never replaces a model decision with a guess.
     source = clean(message)
@@ -98,7 +111,7 @@ def verify(message: str, today: date, result: Understanding) -> tuple[date, list
     lines = list(re.finditer(r"[^\r\n]+", source))
     lines = [m for m in lines if m[0].strip()]
 
-    def consume(quote: str, *, anchors: tuple[str, ...] | None = None) -> str:
+    def consume(quote: str, *, anchors: tuple[str, ...] | None = None) -> tuple[int, str]:
         nonlocal rest
         quote = clean(quote)
         if ref := re.fullmatch(r"#(\d{1,3})(?:\s+(.+))?", quote):
@@ -134,18 +147,38 @@ def verify(message: str, today: date, result: Understanding) -> tuple[date, list
                 start = rest.index(candidate, lo, hi)
                 quote = candidate
         rest = rest[:start] + ("\x00" * len(quote)) + rest[start + len(quote) :]
-        return quote
+        return start, quote
 
-    day = date_heading(result.day, today)
-    if not day:
-        raise ReportIssue("Which date were these purchases made?")
     if not result.purchases:
         raise ReportIssue("Which purchases should I check?")
-    consume(result.day)
+    # The model cites the date phrases. Their positions in the original message,
+    # not the order of the model's output, establish each section's boundary.
+    headings: list[tuple[int, date]] = []
+    for phrase in [result.day, *result.additional_days]:
+        parsed = date_heading(phrase, today)
+        if not parsed:
+            raise ReportIssue("Which date were these purchases made?")
+        headings.append((consume(phrase)[0], parsed))
+    headings.sort()
+    multiple = len(headings) > 1
+
+    def section(position: int) -> tuple[int, date]:
+        if not multiple:
+            return headings[0]
+        for anchor in reversed(headings):
+            if anchor[0] <= position:
+                return anchor
+        raise ReportIssue("Which date applies to the purchase before the first date?")
+
     items = []
-    groups: Counter[str] = Counter()
+    last_purchase = -1
+    used_sections: set[int] = set()
+    groups: Counter[tuple[date | None, str]] = Counter()
     for fact in result.purchases:
-        raw = consume(fact.source, anchors=(fact.purchase, fact.account))
+        position, raw = consume(fact.source, anchors=(fact.purchase, fact.account))
+        last_purchase = max(last_purchase, position)
+        start, day = section(position)
+        used_sections.add(start)
         price = literal_amount(raw)
         merchant, tender = key(fact.purchase), key(fact.account)
         anchored = " " + key(raw) + " "
@@ -170,35 +203,92 @@ def verify(message: str, today: date, result: Understanding) -> tuple[date, list
             (":", "=")
         ):
             raise ReportIssue(f"Is “{raw[:100]}” a subtotal or a purchase?")
-        groups[tender] += price
-        items.append(Purchase(raw, fact.purchase, fact.account, price, fact.category))
-    seen = set()
+        groups[(day, tender)] += price
+        groups[(None, tender)] += price
+        items.append(Purchase(raw, fact.purchase, fact.account, price, fact.category, day))
+    if len(used_sections) != len(headings):
+        raise ReportIssue("A date has no verified purchases. Please check the date headings.")
+    seen: set[tuple[date | None, str]] = set()
+    discrepancies = []
+    matching_totals = []
+    stated_accounts: dict[str, int] = {}
     for check in result.checks:
-        raw = consume(check.source, anchors=(check.account,))
+        citation = check.source
+        # A model may cite only the printed footer label. Expand it only if one
+        # untouched line contains precisely that label and one price. Never use
+        # an account-name occurrence inside a purchase, or choose between two totals.
+        if key(citation) and not MONEY.search(citation):
+            matches = [
+                f"#{i}"
+                for i, line in enumerate(lines, 1)
+                if "\x00" not in rest[line.start() : line.end()]
+                and len(list(MONEY.finditer(line[0]))) == 1
+                and key(MONEY.sub("", line[0])) == key(citation)
+            ]
+            if len(matches) == 1:
+                citation = matches[0]
+        position, raw = consume(citation, anchors=(check.account,))
         tender = key(check.account)
         # A grand-total caption names no payment account. Trust its printed label
         # rather than a model that copied the caption (or its price) as the tender.
         if key(MONEY.sub("", raw)) in {"total", "grand total", "overall total"}:
             tender = ""
-        if tender in seen or (tender and f" {tender} " not in " " + key(raw) + " "):
+        scope_day = date_heading(check.day, today) if check.day else None
+        if check.day and (scope_day is None or scope_day != section(position)[1]):
+            raise ReportIssue("Which date does that subtotal cover?")
+        # Bare trailing account totals in a multi-day report describe the pasted
+        # list, not merely the last heading. Never trust a stray model day here.
+        if multiple and position > last_purchase and not any(d for d, t in seen if t == tender):
+            if not re.search(r"\b(?:day|daily)\b", raw, re.I):
+                scope_day = None
+        if (scope_day, tender) in seen or (tender and f" {tender} " not in " " + key(raw) + " "):
             raise ReportIssue(f"Please check the subtotal in “{raw[:100]}”.")
-        seen.add(tender)
+        seen.add((scope_day, tender))
         stated = literal_amount(raw)
-        actual = groups.get(tender) if tender else sum(groups.values())
+        if scope_day is None and tender:
+            stated_accounts[tender] = stated
+        actual = (
+            groups.get((scope_day, tender))
+            if tender
+            else sum(v for (d, _), v in groups.items() if d == scope_day)
+        )
+        prefix = f"{scope_day:%d %b} " if scope_day else ""
+        caption = prefix + (check.account if tender else "Grand total")
         if stated != actual:
             detail = rupees(actual) if actual is not None else "no matching purchases"
-            raise ReportIssue(
-                f"{check.account if tender else 'Grand total'}: the list says {rupees(stated)}, "
-                f"but I found {detail}. Nothing was prepared."
+            difference = (
+                f" (difference {rupees(abs(stated - actual))})" if actual is not None else ""
+            )
+            discrepancies.append(
+                f"{caption}: the list says {rupees(stated)}, but I found {detail}{difference}."
+            )
+        else:
+            matching_totals.append(f"{caption} matches at {rupees(stated)}.")
+    if (
+        discrepancies
+        and len(stated_accounts) > 1
+        and (None, "") not in seen
+        and set(stated_accounts) == {t for d, t in groups if d is None}
+    ):
+        stated_all = sum(stated_accounts.values())
+        item_total = sum(p.amount for p in items)
+        if stated_all != item_total:
+            difference = rupees(abs(stated_all - item_total))
+            discrepancies.insert(
+                0,
+                f"Account totals: {rupees(stated_all)}; listed purchases: "
+                f"{rupees(item_total)} (difference {difference}).",
             )
     # Spaces, bullet separators and connective words between exact quotes are harmless.
     connectors = set(
         "expenses expense and then on for spending purchases i paid spent using".split()
     )
     leftover = " / ".join(s.strip() for s in rest.split("\x00") if set(key(s).split()) - connectors)
+    if re.search(r"\b(?:today|yesterday|tomorrow)\b", leftover, re.I):
+        raise ReportIssue("Which purchases belong to each date? A date was not accounted for.")
     if re.search(r"[0-9₹$€£]", leftover):
         raise ReportIssue(f"Which payment does “{leftover[:100]}” refer to? Nothing was prepared.")
-    return day, items, leftover
+    return VerifiedList(items, leftover, discrepancies, matching_totals)
 
 
 def resolve(tender: str, ctx: CaptureContextResponse) -> str | None:
@@ -239,7 +329,15 @@ async def reconcile(
         "is complete authorization to PREPARE ONLY the unmatched drafts; never ask which are "
         "missing or whether to add both. A missing payment account stays empty per purchase. "
         "Ask ONE focused question only for a material uncertainty the tool cannot resolve. "
-        "Extract direct, non-overlapping verbatim evidence. day = the exact date phrase. "
+        "This may be a PARTIAL recollection across several dates, never a complete statement. "
+        "Include EVERY purchase and EVERY date section, even if a supplied total is wrong. "
+        "Never reconcile, calculate, filter duplicates or stop at a mismatched total yourself. "
+        "Extract direct, non-overlapping verbatim evidence. day = first exact date phrase; "
+        "additional_days = all remaining exact date phrases in source order, without the "
+        "word Expenses (e.g. day='8 Dec', additional_days=['9 Dec','10 Dec']). "
+        "One fact per purchase across ALL sections. Checks at the end of a multi-day list "
+        "are normally totals for the whole list: leave check.day empty. Set check.day only "
+        "for an explicitly daily subtotal or a subtotal inside a date section before the next. "
         "For numbered lists, source is JUST '#N' if that entire numbered line describes one "
         "fact. Example: for '#2 Notebook – ₹52 (Oak)' set source='#2', purchase='Notebook', "
         "account='Oak'. For '#4 Grand total: ₹65' set source='#4', account=''. Keep "
@@ -271,16 +369,21 @@ async def reconcile(
     if result.intent == "clarify":
         return answer("One detail to check", result.question or "Which purchases should I compare?")
     try:
-        day, purchases, leftover = verify(message, today, result)
+        validated = verify(message, today, result)
     except ReportIssue as e:
         return answer("Check the expense list", str(e))
+    purchases, leftover = validated.purchases, validated.leftover
+    use_listed = False
     if leftover:
         remainder = await planner.choose(
             Remainder,
             "Interpret unassigned words in context. If they are just conversational wording "
             "for the SAME requested action, return same_request. If they ask for comparison "
-            "only, return compare_only. 'Whichever I missed' or 'the rest' is NOT an ambiguous "
+            "only, return compare_only even if they also say to trust the listed amounts. "
+            "'Whichever I missed' or 'the rest' is NOT an ambiguous "
             "selection: the ledger comparison will resolve it, so return same_request. "
+            "Use use_listed_amounts ONLY when the user's unassigned words explicitly say to "
+            "trust the itemized amounts rather than the written totals. This never permits a save. "
             "For any additional purchase, excluded item, uncertainty "
             "or conflicting meaning, return needs_review and a focused clarification. "
             "Never ignore an unpriced purchase, or expand comparison into permission to add.",
@@ -292,21 +395,26 @@ async def reconcile(
             )
         if remainder.role == "compare_only":
             result.intent = "compare_only"
-    posted = await read_day(day)
-    if len(posted) > 500:
-        return answer(
-            "Couldn’t check the whole day",
-            "Too many entries to compare safely. Nothing was prepared.",
-        )
-    pool: dict[tuple[str, int], Counter[str]] = defaultdict(Counter)
-    for r in posted:
-        pool[(str(r["account_id"]), r["amount_paise"])][key(r.get("merchant") or "")] += 1
+        use_listed = remainder.role == "use_listed_amounts"
+    days = sorted({p.day for p in purchases})
+    # Read only the dates actually mentioned, including for partial recall. Other
+    # ledger entries on those days are not errors or part of the user's totals.
+    posted_days = await asyncio.gather(*(read_day(d) for d in days))
+    pool: dict[tuple[date, str, int], Counter[str]] = defaultdict(Counter)
+    for day, posted in zip(days, posted_days, strict=True):
+        if len(posted) > 500:
+            return answer(
+                "Couldn’t check the whole list",
+                f"Too many entries on {day:%d %b} to compare. Nothing was prepared.",
+            )
+        for r in posted:
+            pool[(day, str(r["account_id"]), r["amount_paise"])][key(r.get("merchant") or "")] += 1
     remaining = []
     recorded = 0
     for p in purchases:
         cat = p.category
         account = resolve(p.tender, ctx)
-        bucket = pool[(account or "", p.amount)]
+        bucket = pool[(p.day, account or "", p.amount)]
         label = key(p.merchant)
         if account and bucket[label] > 0:
             bucket[label] -= 1
@@ -320,7 +428,12 @@ async def reconcile(
         if not account:
             state = "account"
             unknown += 1
-        elif sum(pool[(account, p.amount)].values()):
+        elif sum(pool[(p.day, account, p.amount)].values()) or any(
+            d == p.day
+            and labels.get(key(p.merchant), 0) > 0
+            and (a == account or amount == p.amount)
+            for (d, a, amount), labels in pool.items()
+        ):
             state = "possible"
             possible += 1
         items.append(
@@ -332,20 +445,65 @@ async def reconcile(
                     "description": p.merchant,
                     "amount_paise": p.amount,
                     "category": category,
-                    "occurred_on": day.isoformat(),
+                    "occurred_on": p.day.isoformat(),
                     "account_id": account,
                     "tags": list(grounded_chat_tags(p.raw, p.merchant, category))[:8],
                 },
             }
         )
     total = rupees(sum(p.amount for p in purchases))
-    checked = f"{day:%d %b %Y}: {len(purchases)} purchases · {total}. "
+    label = (
+        f"{days[0]:%d %b %Y}"
+        if len(days) == 1
+        else f"{days[0]:%d %b %Y} – {days[-1]:%d %b %Y} ({len(days)} dates)"
+    )
+    checked = f"{label}: {len(purchases)} purchases · {total}. "
     summary = (
         checked + f"{recorded} already recorded; {len(items) - possible - unknown} missing; "
         f"{possible} possible matches; {unknown} need a payment account."
     )
+    if validated.matching_totals and not validated.discrepancies:
+        summary += " The totals you supplied match the listed purchases."
+
+    def preview(parts: list[str], limit: int) -> str:
+        # Keep complete rows and counts; saved chat replies have a 4,000-character limit.
+        shown: list[str] = []
+        used = 0
+        for part in parts:
+            if used + len(part) + 20 > limit:
+                return "; ".join([*shown, f"… {len(parts) - len(shown)} more"])
+            shown.append(part)
+            used += len(part) + 2
+        return "; ".join(shown)
+
+    def details(limit: int) -> str:
+        return preview(
+            [
+                (f"{p['draft']['occurred_on']} " if len(days) > 1 else "")
+                + f"{p['draft']['description']} ({p['comparison']})"
+                for p in items
+            ],
+            limit,
+        )
+
+    if validated.discrepancies:
+        warnings = preview(validated.discrepancies + validated.matching_totals, 2400)
+        if not use_listed or result.intent == "compare_only":
+            advice = (
+                " Nothing was added."
+                if result.intent == "compare_only" or not items
+                else " Nothing was added. Correct the totals, or use Add a detail to say "
+                "“use the listed amounts” and review the missing purchases."
+            )
+            detail = details(3950 - len(summary + warnings + advice))
+            return answer(
+                "Listed purchases checked — totals differ",
+                summary + " " + warnings + advice + (" " + detail if detail else ""),
+                "answer" if result.intent == "compare_only" or not items else "clarify",
+            )
+        summary += " Using the listed amounts, not the conflicting totals."
     if not items or result.intent == "compare_only":
-        detail = "; ".join(f"{p['draft']['description']} ({p['comparison']})" for p in items)
+        detail = details(3950 - len(summary))
         return answer(
             "Expense list checked",
             summary + (" " + detail if detail else "") + " Nothing was added.",

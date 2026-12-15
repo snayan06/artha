@@ -387,8 +387,15 @@ async def run_turn(
     async def load_overview(scope: Scope, kind: str) -> Overview:
         return await read_overview(client, scope, kind=kind)
 
+    household: str | None = None
+    household_lock = asyncio.Lock()
+
     async def read_day(day: date) -> list[dict[str, Any]]:
-        household = await current_household(client)
+        # One owner lookup for this request, even for several concurrent date reads.
+        nonlocal household
+        async with household_lock:
+            if household is None:
+                household = await current_household(client)
         start = datetime.combine(day, time.min, tzinfo=IST)
         end = start + timedelta(days=1)
         rows = await client.request("GET", "transactions", params={
@@ -442,8 +449,9 @@ async def run_with_tools(
         "'What is available credit?' asks for a definition (explain, topic credit), "
         "not a lookup of my balances. For requests to find which purchases are already in the "
         "ledger, check what was missed or prepare only what's missing, choose reconcile_expenses, "
-        "whether phrased as conversation, a paragraph, or a list. A dated itemized day report "
-        "with stated totals also calls for reconcile_expenses. Totals aren't purchases. "
+        "whether phrased as conversation, a paragraph, or a list. A pasted diary with several "
+        "dated sections or stated totals also calls for reconcile_expenses, even without a "
+        "command. It can contain only the purchases the user remembers. Totals aren't purchases. "
         "Choose by intent, not punctuation or keywords.",
         {
             "message": req.message,

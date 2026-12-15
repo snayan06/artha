@@ -41,7 +41,7 @@ class PreviousReport(Shape):
 
 class AgentRequest(Shape):
     turn_id: UUID
-    message: str = Field(min_length=1, max_length=1200)
+    message: str = Field(min_length=1, max_length=2000)
     allow_private_model: StrictBool = False
     expected_provider: Short | None = None
     scope: Scope = Field(default_factory=Scope)

@@ -1,4 +1,4 @@
-# Money Chat: check a day’s expenses
+# Money Chat: check remembered purchases across dates
 
 Paste a dated list of purchases and its totals into Money Chat; no command is needed.
 The app checks what is already recorded before offering the missing entries for review.
@@ -13,20 +13,34 @@ the full request, identifies purchase and account words, cites the relevant
 phrases, distinguishes totals from purchases, and can ask a focused question.
 It receives a category catalog to suggest tags. The backend verifies the literal amounts
 in integer paise and reads only posted INR expenses from the signed-in household
-for that India calendar day. It does not send the returned ledger rows to the model.
+for the India calendar dates cited by the model. It does not send the returned ledger rows to the model.
 
 | Comparison | Result |
 | --- | --- |
 | Same day, account, amount and normalized purchase label | Mark as recorded; consume one existing entry. |
 | Same day, account and amount; different label | Show as a possible match if an unmatched posted payment remains. Ask for review. |
+| Same day and purchase label but one of the account or amount differs | Show as a possible match, not a confirmed duplicate. |
 | No matching payment on the resolved account | Offer a draft if requested. Each purchase still requires confirmation. |
 | Missing or ambiguous account | Leave the account open. Do not claim the purchase is missing. |
-| Wrong subtotal, ambiguous price or multiple days | Explain what needs checking. Do not prepare a partial list. |
+| Wrong subtotal | Compare the remembered rows anyway. Show the amounts that differ. Never invent a purchase for the difference. Ask before offering drafts based on the listed amounts. |
+| Unverifiable price, date or incomplete ledger read | Do not prepare a partial list. |
 
-Scope: one day, up to 24 purchase lines within the chat message limit. Compared
+Scope: up to seven dated sections, 40 purchases and 2,000 characters in a text message.
+Chat preserves an oversized paste and asks the writer to shorten it. Compared
 entries are posted payments, not unsaved chat drafts. Comparison is a snapshot;
 the existing duplicate check still runs when the user saves. Card repayments,
 refunds and transfers are not purchases in this workflow.
+
+**Multi-day acceptance (15 December):** A synthetic 29-purchase list covered four
+dates, repeated labels, one posted match, one uncertain match and a footer mismatch.
+With the live hosted model and an isolated read-only ledger, a bare paste reported
+the mismatch and the comparison. “Just compare” returned an answer without drafts.
+Correct totals produced 28 unposted review cards, including the uncertain match.
+Local browser checks at 360, 390 and 1440 pixels covered preservation of an oversized
+paste and disabled submission. Automated tests cover date carryover, checkout amounts,
+one-to-one matches, conflicting totals and preserving the original text for clarification.
+Neither inference nor comparison posts purchases. This is not a claim that a personal
+ledger was reconciled, or that every informal phrasing has been evaluated.
 
 **Acceptance:** Fictional one-day fixture, 14 purchases including repeated values,
 one previously posted payment. Against the candidate app, a signed-in disposable
