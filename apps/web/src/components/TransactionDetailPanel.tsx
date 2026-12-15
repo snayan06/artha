@@ -1,5 +1,7 @@
 import { AlertTriangle, Pencil, Trash2, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { CategoryLabel } from './CategoryLabel'
+import { categoryOptionText } from '../lib/categoryEmoji'
 import { Button } from './ui'
 import { formatMoney, rupeesToPaise } from '../lib/money'
 import { useModalSafety } from '../lib/useModalSafety'
@@ -128,7 +130,7 @@ export function TransactionDetailPanel({
               {recorded && <Detail label="Added to ledger" value={recorded.full} />}
               <Detail label={transaction.kind === 'transfer' ? 'From' : 'Account'} value={transaction.account} />
               {transaction.destinationAccount && <Detail label="To" value={transaction.destinationAccount} />}
-              <Detail label="Category" value={transaction.category} />
+              <Detail label="Category" value={editable && transaction.kind !== 'transfer' ? <CategoryLabel name={transaction.category}/> : transaction.category} />
               {editable && <Detail label="Your share" value={formatMoney(transaction.personalSharePaise)} />}
             </dl>
             {transaction.memberSplits.length > 0 && <p className="mt-4 text-sm text-[#66736d] tone-muted">Shared with {transaction.memberSplits.map((split) => split.memberName).join(', ')}.</p>}
@@ -176,7 +178,7 @@ export function TransactionDetailPanel({
   )
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
+function Detail({ label, value }: { label: string; value: ReactNode }) {
   return <div><dt className="text-xs font-semibold uppercase tracking-[0.08em] text-[#7b8781] tone-muted">{label}</dt><dd className="mt-1 font-semibold text-ink">{value}</dd></div>
 }
 
@@ -185,5 +187,5 @@ function Field({ label, value, onChange, type = 'text' }: { label: string; value
 }
 
 function SelectField({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: Array<{ value: string; label: string }> }) {
-  return <label className="grid gap-1.5 text-sm font-semibold text-ink">{label}<select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} className="min-h-12 rounded-xl border border-line bg-white px-3 text-sm outline-none focus-visible:border-moss-400 focus-visible:ring-4 focus-visible:ring-moss-100 dark:bg-night-input"><option value="">Choose an option</option>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+  return <label className="grid gap-1.5 text-sm font-semibold text-ink">{label}<select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} className="min-h-12 rounded-xl border border-line bg-white px-3 text-sm outline-none focus-visible:border-moss-400 focus-visible:ring-4 focus-visible:ring-moss-100 dark:bg-night-input"><option value="">Choose an option</option>{options.map((option) => <option key={option.value} value={option.value} aria-label={option.label}>{label === 'Category' ? categoryOptionText(option.label) : option.label}</option>)}</select></label>
 }

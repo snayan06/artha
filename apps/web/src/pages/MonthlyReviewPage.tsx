@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CategoryLabel } from '../components/CategoryLabel'
 import { indiaDate } from '../lib/moneyChat'
 import { formatMoney } from '../lib/money'
 import { previousMonth, readReview, validMonth, type MonthlyReport, type ReviewEntry } from '../lib/monthlyReview'
@@ -53,7 +54,7 @@ export default function MonthlyReviewPage({initialMonth}:{initialMonth?:string})
       <section className="review-focus" aria-label="Recorded spending"><p>Your recorded spending</p><p className="review-amount">{formatMoney(report.spend_paise)}</p>
         <p>{report.purchase_count} {report.purchase_count===1?'purchase':'purchases'} · your share{report.categories[0] && ' · Largest category: '+report.categories[0].label}</p></section>
       <section><h2>Money in and out</h2><dl>{([['Income received',report.income_paise],['Purchases · your share',report.spend_paise],['Refunds received',report.refund_paise],['Card bills paid',report.card_repaid_paise]] as const).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{formatMoney(value)}</dd></div>)}</dl><p className="review-muted">Card repayments and transfers aren’t purchases. Refunds are shown separately.</p></section>
-      {report.categories.length>0 && <section><h2>Purchases by category</h2>{report.categories.map(g=><section key={g.label}><h3>{g.label} <span>{formatMoney(g.amount_paise)}</span></h3><Entries rows={g.entries}/></section>)}</section>}
+      {report.categories.length>0 && <section><h2>Purchases by category</h2>{report.categories.map(g=><section key={g.label}><h3><span><CategoryLabel name={g.label}/></span> <span>{formatMoney(g.amount_paise)}</span></h3><Entries rows={g.entries}/></section>)}</section>}
       {report.other_activity.length>0 && <section><h2>Other activity</h2><Entries rows={report.other_activity}/></section>}
       <footer>Based on your confirmed ledger, not bank feeds. Unsaved drafts and expected salary are excluded.</footer>
     </>}

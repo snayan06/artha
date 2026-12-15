@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react'
+import { CategoryLabel } from '../components/CategoryLabel'
+import { categoryOptionText } from '../lib/categoryEmoji'
 import { Ellipsis } from 'lucide-react'
 import { formatMoney } from '../lib/money'
 import { indiaDate, isBatchChildId } from '../lib/moneyChat'
@@ -60,11 +62,11 @@ export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, on
     {stored && typeof stored==='object' && 'comparison' in stored && stored.comparison==='possible' ? <p>A payment on this date looks similar. Check its name, amount and account before saving this as a separate purchase.</p> : null}
     {valid ? <>
       <div className="money-entry-heading"><h2>{draft.merchant}</h2><strong>{formatMoney(draft.amountPaise)}</strong>{options}</div>
-      <p className="money-muted">{draft.kind === 'debit' ? (category?.name ?? 'Expense') : draft.kind === 'credit' ? 'Income' : 'Transfer'} · <time dateTime={draft.occurredAt}>{date}</time></p>
+      <p className="money-muted">{draft.kind === 'debit' ? (category ? <CategoryLabel name={category.name}/> : 'Expense') : draft.kind === 'credit' ? 'Income' : 'Transfer'} · <time dateTime={draft.occurredAt}>{date}</time></p>
       {simple && tags.length > 0 && <ul className="money-entry-tags" aria-label="Expense tags">{tags.map((tag,i)=><li key={i}>{tag}</li>)}</ul>}
       {simple ? <>
         {!inferredCategory && (categories.length ? <label className="money-entry-field">Category<select name="expense-category" value={categoryChoice} onChange={e=>setCategory(e.target.value)} disabled={busy}>
-          <option value="">Choose a category</option>{categories.map(c=><option key={c.id} value={c.name}>{c.name}</option>)}</select></label> : <p>No expense categories are available.</p>)}
+          <option value="">Choose a category</option>{categories.map(c=><option key={c.id} value={c.name} aria-label={c.name}>{categoryOptionText(c.name)}</option>)}</select></label> : <p>No expense categories are available.</p>)}
         {!knownAccount && !sole && !addingCard && (accounts.length>0 && accounts.length<=4 ? <fieldset className="money-entry-field"><legend>{cardOnly ? 'Which credit card did you use?' : 'Which account did you pay from?'}</legend>
           <div className="money-actions">{accounts.map(a=><button key={a.id} type="button" aria-pressed={chosen===String(a.id)} disabled={busy || !connected} onClick={()=>setChosen(String(a.id))}>{a.name}</button>)}</div>
         </fieldset> : accounts.length ? <label className="money-entry-field">{cardOnly ? 'Which credit card did you use?' : 'Which account did you pay from?'}<select name="payment-account" value={chosen} onChange={e=>setChosen(e.target.value)} disabled={busy}>
