@@ -50,9 +50,11 @@ async def test_exact_destination_text_and_inline_jpeg_are_separate_and_validated
         body = json.loads(req.content)
         assert body["model"] == cf.MODEL and body["stream"] is False and "tools" not in body
         assert body["chat_template_kwargs"] == {"enable_thinking": False}
-        assert 0 < body["max_completion_tokens"] < 1024
         payload = body["messages"][1]["content"]
         shape = Plan if isinstance(payload, str) else ImageFacts
+        # An image can contain a whole diary (rows and footers). The ordinary
+        # routing turn must keep its original small allowance.
+        assert body["max_completion_tokens"] == (480 if shape is Plan else 2400)
         assert body["response_format"] == {
             "type": "json_schema",
             "json_schema": {"name": shape.__name__, "schema": shape.model_json_schema()},

@@ -83,6 +83,60 @@ async def test_duplicate_advice_does_not_disclose_a_missing_diary_or_post_with_i
     assert [x[0] for x in db.calls] == ["money_chat_messages"]
 
 
+async def test_refund_duplicate_check_only_selects_posted_incoming_refunds(api, monkeypatch):
+    client, db = api
+
+    async def read(method, path, *, params):
+        assert method == "GET"
+        if path == "money_chat_messages":
+            return [{"status": "pending", "household_id": ID}]
+        assert path == "transactions"
+        assert params["household_id"] == params["account_id"] == f"eq.{ID}"
+        assert params["status"] == "eq.posted"
+        assert params["direction"] == "eq.income"
+        assert "category:categories!transactions_household_category_fk(name)" in params["select"]
+        assert params["amount_paise"] == "eq.8740"
+        return [
+            {"id": ID, "merchant": "Salary", "category": {"name": "Other Income"}},
+            {"id": ID, "merchant": "Rail refund pending", "category": {"name": "Refund"}},
+            {"id": ID, "merchant": "Railway refund", "category": {"name": "Other Income"}},
+        ]
+
+    monkeypatch.setattr(db, "request", read)
+    url = f"{PATH}/{ID}/expense-match"
+    data = {"account_id": ID, "amount_paise": 8740, "day": "2025-03-01", "kind": "refund"}
+    assert (await client.post(url, json=data)).json() == {
+        "match": {"id": ID, "label": "Railway refund"}
+    }
+    assert (await client.post(url, json=data | {"kind": "income"})).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("candidates", "status", "result"),
+    [
+        ([("Payroll", "Salary"), ("Rail refund requested", "Refund")], 200, None),
+        ([("Fixture rail", "Refunds")], 200, {"id": ID, "label": "Fixture rail"}),
+        ([("Payroll", "Salary")] * 51, 409, None),
+    ],
+)
+async def test_refund_advice_never_calls_a_partial_or_unverified_read_a_match(
+    api, monkeypatch, candidates, status, result
+):
+    client, db = api
+
+    async def read(method, path, *, params):
+        if path == "money_chat_messages":
+            return [{"status": "pending", "household_id": ID}]
+        return [{"id": ID, "merchant": m, "category": {"name": c}} for m, c in candidates]
+
+    monkeypatch.setattr(db, "request", read)
+    data = {"account_id": ID, "amount_paise": 8740, "day": "2025-03-01", "kind": "refund"}
+    response = await client.post(f"{PATH}/{ID}/expense-match", json=data)
+    assert response.status_code == status
+    if status == 200:
+        assert response.json() == {"match": result}
+
+
 @pytest.fixture
 async def api() -> AsyncIterator[tuple[AsyncClient, RecordingDB]]:
     app = FastAPI()

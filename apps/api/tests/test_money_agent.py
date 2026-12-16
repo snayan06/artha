@@ -388,6 +388,12 @@ async def test_stream_yields_ordered_facts_and_sanitized_errors(monkeypatch, mod
         assert frames[0].splitlines()[1] == "event: accepted" and "event: result" in frames[-1]
         body = json.loads(frames[-1].splitlines()[2][6:])
         assert body["amount_paise"] == 55555 and body["rows"][0]["id"] == str(ID)
+        trace = body["request_trace"]
+        assert UUID(trace["id"]).version == 4 and trace["status"] == "done"
+        assert trace["id"] != str(TURN)
+        assert {s["stage"] for s in trace["steps"]} >= {"ledger_report", "model_route"}
+        assert all(s["status"] == "done" and s["duration_ms"] >= 0 for s in trace["steps"])
+        assert not any(x in str(trace) for x in (AUTH.user_id, str(ID), "delivery", "55555"))
 
         async def fail(self, model, instruction, data):
             raise PlannerError("PRIVATE DEBUG TEXT SHOULD NEVER BE SHOWN")
@@ -395,3 +401,48 @@ async def test_stream_yields_ordered_facts_and_sanitized_errors(monkeypatch, mod
         monkeypatch.setattr(active, "choose", fail)
         failure = await endpoint.post(url, json=payload)
         assert "event: error" in failure.text and "PRIVATE DEBUG" not in failure.text
+        retry = json.loads(failure.text.strip().splitlines()[-1][6:])["request_trace"]
+        assert retry["id"] != trace["id"] and retry["status"] == "failed"
+        assert retry["steps"][-1]["status"] == "failed"
+
+        async def timeout(self, model, instruction, data):
+            from artha_api.money_agent import PlannerTimeout
+
+            raise PlannerTimeout
+
+        monkeypatch.setattr(active, "choose", timeout)
+        failure = await endpoint.post(url, json=payload)
+        terminal = json.loads(failure.text.strip().splitlines()[-1][6:])
+        assert terminal["code"] == "timeout"
+        assert terminal["request_trace"]["steps"][0]["status"] == "timeout"
+
+
+async def test_relative_retry_uses_original_owner_message_day_in_india():
+    class Original:
+        async def request(self, method, table, *, params):
+            assert table == "money_chat_messages" and params["id"] == f"eq.{TURN}"
+            return [{"text": "today", "created_at": "2025-02-04T21:15:00+00:00"}]
+
+    plan = Script(Plan(action="clarify"))
+    events = [e async for e in run_turn(req("today"), plan, Original(), AUTH)]
+    assert plan.calls[0][1]["today"] == "2025-02-05"
+    assert events[-1][1]["kind"] == "clarify"
+
+
+@pytest.mark.parametrize(
+    ("message", "inherits"), [("What about last month?", True), ("What is credit?", False)]
+)
+async def test_only_followup_supplies_the_previous_report_to_the_model(message, inherits):
+    prev = {"operation": "spending", "scope": {"month": "2026-10", "category": "Groceries"}}
+
+    class Probe:
+        async def choose(self, model, instruction, data):
+            prior = data["previous_report"]
+            assert (prior is not None) == inherits
+            if inherits:
+                assert prior["category"] == "Groceries" and prior["operation"] == "spending"
+            raise PlannerError
+
+    with pytest.raises(PlannerError):
+        async for _ in run_turn(req(message, previous_report=prev), Probe(), Reads(), AUTH):
+            pass

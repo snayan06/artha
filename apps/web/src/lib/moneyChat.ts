@@ -44,10 +44,14 @@ export class PossibleDuplicate extends Error {
 export class AgentUnavailable extends Error {
   constructor(readonly reason:'capacity'|'timeout') {super(reason)}
 }
+// Reconciled, settled refunds use a credit with this server-generated label.
+// A salary or a promised refund is not a completed refund.
+export const isRefundDescription = (text:unknown) => typeof text==='string' && /^Refund from \S/i.test(text)
 export async function confirmDiary(row: DiaryRow, draft: TransactionDraft, separatePayment=false) {
-  if(draft.kind==='debit' && draft.sourceAccountId!=null && !separatePayment) {
+  const refund=draft.kind==='credit' && isRefundDescription(draft.merchant)
+  if((draft.kind==='debit'||refund) && draft.sourceAccountId!=null && !separatePayment) {
     const {match}=await request<{match:{id:string;label:string}|null}>(base+'/messages/'+encodeURIComponent(row.id)+'/expense-match',body('POST',{
-      account_id:draft.sourceAccountId,day:draft.occurredAt,amount_paise:draft.amountPaise,
+      account_id:draft.sourceAccountId,day:draft.occurredAt,amount_paise:draft.amountPaise,...(refund?{kind:'refund'}:{}),
     }))
     if(match!==null) {
       if(!match || typeof match.id!=='string' || typeof match.label!=='string') throw new Error('Could not check existing payments.')
@@ -109,7 +113,8 @@ export function isAgentBatch(v: unknown): v is AgentBatch {
     v.items.every(i=>object(i) && typeof i.text === 'string' && !!i.text.trim() && i.text.length <= 1200 &&
       (!report || ['missing','possible','account'].includes(String(i.comparison))) &&
       ((i.needs_review === true && i.draft == null && (i.shared_day == null || (typeof i.shared_day === 'string' && isValidTransactionDate(i.shared_day)))) ||
-       (i.needs_review == null && draftFields(i.draft) && i.draft.kind === 'expense'))) &&
+       (i.needs_review == null && draftFields(i.draft) && (i.draft.kind === 'expense' ||
+         (report && i.draft.kind === 'income' && isRefundDescription(i.draft.description) && i.draft.to_account_id == null))))) &&
     v.items.some(i=>i.draft!=null)
 }
 // A child belongs to one position in a persisted, versioned plan. Retrying after
@@ -124,7 +129,7 @@ export async function batchChildId(parentId:string, index:number): Promise<strin
 // lack fields after a lost response; never reinterpret that isolated line.
 export const isBatchChildId = (id:string) => /^[\da-f]{8}-[\da-f]{4}-8[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(id)
 // Consume only completed typed events with the expected turn ID. Partial model text never becomes money.
-export async function runMoneyAgent(id: string, message: string, scope: Scope, signal: AbortSignal, progress: (s: string) => void, provider?: string, prior?:PreviousReport): Promise<AgentResult> {
+export async function runMoneyAgent(id: string, message: string, scope: Scope, signal: AbortSignal, progress: (s: string) => void, provider?: string, prior?:PreviousReport, onTrace?:(t:MoneyTrace)=>void): Promise<AgentResult> {
   const res = await openMoneyStream({ turn_id: id, message, scope, allow_private_model: true, expected_provider: provider,...(prior?{previous_report:prior}:{}) }, signal)
   const reader = res.body?.getReader()
   if (!reader) throw new Error('No response stream.')
@@ -144,6 +149,9 @@ export async function runMoneyAgent(id: string, message: string, scope: Scope, s
         if (!raw) continue
         const item: unknown = JSON.parse(raw)
         if (!object(item) || item.turn_id !== id) throw new Error('Mismatched assistant response.')
+        const trace = readMoneyTrace(item.request_trace)
+        if (trace) onTrace?.(trace)
+        delete item.request_trace
         if (type === 'progress' && typeof (item.text ?? item.message) === 'string') progress(String(item.text ?? item.message))
         if (type === 'error') {
           if(item.code==='capacity' || item.code==='timeout') throw new AgentUnavailable(item.code)
@@ -159,3 +167,4 @@ export async function runMoneyAgent(id: string, message: string, scope: Scope, s
     }
   } finally { await reader.cancel().catch(() => undefined) }
 }
+import {readMoneyTrace, type MoneyTrace} from './moneyTrace'

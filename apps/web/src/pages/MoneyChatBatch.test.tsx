@@ -43,7 +43,7 @@ describe('model-decided purchase lists',()=>{
     })
     vi.spyOn(diary,'runMoneyAgent').mockResolvedValue(plan)
     vi.spyOn(diary,'confirmDiary').mockImplementation(async(row,draft)=>{
-      const next:diary.DiaryRow={...row,status:'confirmed',version:row.version+1,draft:{kind:'expense',amount_paise:draft.amountPaise,description:draft.merchant},receipt_id:'fixture-receipt'}
+      const next:diary.DiaryRow={...row,status:'confirmed',version:row.version+1,draft:{kind:draft.kind==='credit'?'income':'expense',amount_paise:draft.amountPaise,description:draft.merchant,source_account_id:draft.sourceAccountId},receipt_id:'fixture-receipt'}
       rows.set(row.id,next);return next
     })
   })
@@ -104,6 +104,34 @@ describe('model-decided purchase lists',()=>{
     expect(await screen.findByRole('button',{name:'Save from Cedar'})).toBeEnabled()
     expect(rows.size).toBe(1);expect(diary.runMoneyAgent).toHaveBeenCalledTimes(1);expect(diary.confirmDiary).not.toHaveBeenCalled()
     expect([...rows.values()][0].draft).toMatchObject({paymentAccountReviewed:true,value:{sourceAccountId:'card',amountPaise:14200}})
+  })
+
+  it('reviews a reconciled refund as incoming, remembers its receiving-account reply on reload, and never posts sibling expenses',async()=>{
+    const input='6 Dec\nFixture snack 142 Cedar\nFixture rail ₹370 refund received'
+    const refund={text:'Fixture rail ₹370 refund received',comparison:'account' as const,draft:{kind:'income' as const,description:'Refund from Fixture rail',amount_paise:37000,occurred_on:'2026-12-06',category:'Other Income',account_id:null}}
+    const report:diary.AgentBatch={kind:'batch_draft',reconciliation:'1 expense; 1 refund.',items:[{...plan.items[0],comparison:'missing' as const},refund]}
+    const context:CaptureContext={...ctx,categories:[...ctx.categories,{id:'in',name:'Other Income',kind:'income'}]}
+    expect(diary.isAgentBatch(report)).toBe(true)
+    expect(diary.isAgentBatch({...report,reconciliation:undefined})).toBe(false)
+    for(const unsafe of [{...refund.draft,description:'Salary'},{...refund.draft,to_account_id:'other'},{...refund.draft,kind:'transfer'}]){
+      expect(diary.isAgentBatch({...report,items:[{...refund,draft:unsafe}]})).toBe(false)
+    }
+    vi.mocked(diary.runMoneyAgent).mockResolvedValue(report)
+    const first=mount(false,context);await screen.findByRole('textbox',{name:'Payment or question'});submit(input)
+    await screen.findByText(/1 expense; 1 refund/,{selector:'.money-reply p'})
+    expect(await screen.findByRole('group',{name:'Which account received the refund?'})).toBeVisible()
+    expect(screen.getByRole('button',{name:'Save refund'})).toBeDisabled()
+    submit('Birch')
+    expect(await screen.findByRole('button',{name:'Save refund to Birch'})).toBeEnabled()
+    first.unmount();mount(false,context)
+    expect(await screen.findByRole('button',{name:'Save refund to Birch'})).toBeEnabled()
+    expect(rows.size).toBe(3);expect(diary.runMoneyAgent).toHaveBeenCalledTimes(1);expect(diary.confirmDiary).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button',{name:'Save refund to Birch'}))
+    await screen.findByText('Refund saved',{selector:'.money-state'})
+    expect(screen.getByText('₹370 received in Birch')).toBeVisible()
+    expect(diary.confirmDiary).toHaveBeenCalledExactlyOnceWith(expect.anything(),expect.objectContaining({kind:'credit',merchant:'Refund from Fixture rail',sourceAccountId:'bank',amountPaise:37000,category:'Other Income'}))
+    expect([...rows.values()].filter(r=>r.status==='confirmed')).toHaveLength(1)
+    expect(screen.getByRole('button',{name:'Save from Cedar'})).toBeEnabled()
   })
 
   it('asks which payment when a bare bank reply could refer back past a newer card purchase',async()=>{
@@ -173,7 +201,7 @@ describe('model-decided purchase lists',()=>{
     expect(await screen.findByText(/5 separate drafts prepared/i,{selector:'.money-reply p'})).toBeVisible()
     const parent=Array.from(rows.values())[0]
     expect(parent.text).toBe(original);expect(parent.status).toBe('answered')
-    expect(diary.runMoneyAgent).toHaveBeenCalledExactlyOnceWith(parent.id,original,expect.anything(),expect.any(AbortSignal),expect.any(Function),'Cloudflare Workers AI')
+    expect(diary.runMoneyAgent).toHaveBeenCalledExactlyOnceWith(parent.id,original,expect.anything(),expect.any(AbortSignal),expect.any(Function),'Cloudflare Workers AI',undefined,expect.any(Function))
     const children=[...rows.values()].slice(1)
     expect(children.map(c=>c.text)).toEqual(lines)
     expect(children.every(c=>c.status==='pending')).toBe(true)

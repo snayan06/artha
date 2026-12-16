@@ -3,10 +3,11 @@ import { ArrowUp, Check, Ellipsis } from 'lucide-react'
 import { Button } from '../components/ui'
 import { ApiError } from '../lib/api'
 import { formatMoney } from '../lib/money'
+import { stageName, type MoneyTrace } from '../lib/moneyTrace'
 import { isValidTransactionDate } from '../lib/date'
 import { trackUsage } from '../lib/productUsage'
 import { AppLink, useRouter } from '../lib/router'
-import { addDiary, batchChildId, confirmDiary, getDiary, getMoneyAgentStatus, indiaDate, isAgentBatch, isAnswer, isBatchChildId, listDiary, patchDiary, runMoneyAgent } from '../lib/moneyChat'
+import { addDiary, batchChildId, confirmDiary, getDiary, getMoneyAgentStatus, indiaDate, isAgentBatch, isAnswer, isBatchChildId, isRefundDescription, listDiary, patchDiary, runMoneyAgent } from '../lib/moneyChat'
 import type { AgentBatch, AgentDraft, AgentStatus, AnswerCard, DiaryRow, DiaryView, Scope } from '../lib/moneyChat'
 import { AgentUnavailable, PossibleDuplicate, previousReport, priorChatReport } from '../lib/moneyChat'
 import { moneyConsentEnabled, moneyConsentKey, setMoneyConsent, useMoneyConsent } from '../lib/moneyConsent'
@@ -54,13 +55,16 @@ function resumeDraft(row: DiaryRow): TransactionDraft {
 }
 function savedLabel(stored: unknown) {
   const kind = stored && typeof stored === 'object' && 'kind' in stored ? stored.kind : ''
+  if (kind==='income' && stored && typeof stored==='object' && 'description' in stored && isRefundDescription(stored.description)) return 'Refund saved'
   return kind === 'expense' ? 'Expense saved' : kind === 'income' ? 'Income saved' : kind === 'transfer' ? 'Transfer saved' : 'Transaction saved'
 }
 function expenseReceiptLine(stored: unknown, ctx: CaptureContext) {
-  if (!stored || typeof stored !== 'object' || !('kind' in stored) || stored.kind !== 'expense') return null
+  if (!stored || typeof stored !== 'object' || !('kind' in stored)) return null
   if (!('amount_paise' in stored) || typeof stored.amount_paise !== 'number' || !Number.isSafeInteger(stored.amount_paise) || stored.amount_paise <= 0 ||
       !('description' in stored) || typeof stored.description !== 'string' || !stored.description.trim()) return null
   const account = 'source_account_id' in stored ? ctx.accounts.find(a => String(a.id) === String(stored.source_account_id)) : undefined
+  if (stored.kind==='income' && isRefundDescription(stored.description)) return formatMoney(stored.amount_paise)+(account ? ' received in '+account.name : ' received')
+  if (stored.kind!=='expense') return null
   return formatMoney(stored.amount_paise)+' for '+stored.description+(account ? ' · '+account.name : '')
 }
 function SavedEntry({row, ctx, open}: {row: DiaryRow; ctx: CaptureContext; open: (id: string)=>void}) {
@@ -73,7 +77,7 @@ function suggestedDraft(row: DiaryRow, d: AgentDraft['draft'], ctx: CaptureConte
   return { ...emptyDraft(row), kind: d.kind === 'expense' ? 'debit' : d.kind === 'income' ? 'credit' : 'transfer',
     amountPaise: d.amount_paise, merchant: d.description, occurredAt: d.occurred_on, account: from?.name ?? '',
     sourceAccountId: from?.id, destinationAccountId: to?.id, destinationAccount: to?.name,
-    category: d.kind === 'transfer' ? 'Transfer' : ctx.categories.find(c => c.name.toLowerCase() === d.category?.toLowerCase())?.name ?? '',
+    category: d.kind === 'transfer' ? 'Transfer' : ctx.categories.find(c => (c.kind==='both' || c.kind===d.kind) && c.name.toLowerCase() === d.category?.toLowerCase())?.name ?? '',
     tags: [...new Set((d.tags ?? []).map(t => t.toLocaleLowerCase().trim()).filter(Boolean))].map(name => ({ name, normalizedName: name, source: 'model_suggested', reviewStatus: 'needs_review', selected: true, confidence: .5 })) }
 }
 
@@ -148,6 +152,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
   const [statusCheck, setStatusCheck] = useState(0)
   const checkAssistant = useCallback(() => setStatusCheck(n => n + 1), [])
   const [work, setWork] = useState<Record<string,string>>({}), controllers = useRef(new Map<string,AbortController>())
+  const [traces,setTraces] = useState<Record<string,MoneyTrace>>({})
   const batchesInFlight = useRef(new Set<string>())
   const [batchProgress,setBatchProgress] = useState<Record<string,string>>({})
   const [failure, setFailure] = useState<{row:DiaryRow;scope:Scope;dashboard:boolean;message:string;batch?:AgentBatch}|null>(null)
@@ -262,13 +267,15 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     if (!consent || !moneyConsentEnabled(consentKey, defaultOn) || controllers.current.has(row.id)) return
     const abort = new AbortController(); controllers.current.set(row.id, abort)
     let timedOut=false
-    const timer = window.setTimeout(() => {timedOut=true;abort.abort()}, 45000)
+    const longRequest = row.text.split('\n').length >= 5 || row.text.length >= 400
+    const timer = window.setTimeout(() => {timedOut=true;abort.abort()}, longRequest ? 75_000 : 45_000)
     let batch = cachedBatch
     setFailure(null)
     setWork(v => ({ ...v, [row.id]: batch ? 'Preparing drafts…' : 'Contacting Artha…' }))
     try {
       const prior=fromDashboard?previousReport(inlineAnswer):priorChatReport(rows,row)
-      const result = batch ?? await runMoneyAgent(row.id, row.text, askScope, abort.signal, s => { if (live.current) setWork(v => ({ ...v, [row.id]: s })) }, agentStatus?.provider,...(prior?[prior] as const:[]))
+      const result = batch ?? await runMoneyAgent(row.id, row.text, askScope, abort.signal, s => { if (live.current) setWork(v => ({ ...v, [row.id]: s })) }, agentStatus?.provider,prior??undefined,
+        t=>{if(live.current) setTraces(prev=>({...Object.fromEntries(Object.entries(prev).filter(([id])=>id!==row.id).slice(-29)),[row.id]:t}))})
       if (!live.current || abort.signal.aborted || !moneyConsentEnabled(consentKey, defaultOn)) return
       if (result.kind === 'batch_draft' && !fromDashboard) {
         // Persist the exact validated plan before creating its first child. On a
@@ -313,7 +320,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     try {
       const d=resumeDraft(row)
       update(await patchDiary(row,'pending',{...(row.draft as object),paymentAccountReviewed:true,value:{...d,account:account.name,sourceAccountId:account.id}},null))
-      if(live.current){setText(current=>current===original?'':current);setNotice('Payment account selected. Review and save the expense.')}
+      if(live.current){setText(current=>current===original?'':current);setNotice(d.kind==='credit'?'Receiving account selected. Review and save the refund.':'Payment account selected. Review and save the expense.')}
     } catch {setError('Couldn’t update that draft. Your reply is still here.');reload()}
     finally {postingLock.current=false;setPosting(false);setReplyChoices([])}
   }
@@ -322,7 +329,7 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     // A bare saved account name can answer just the latest outstanding question.
     // Never attach a reply across a report, upload, or several possible drafts.
     if(!dashboard && view==='recent' && original===text && !clarification && !loading) {
-      const waiting=rows.filter(row=>{const d=resumeDraft(row);return row.status==='pending' && d.kind==='debit' && d.amountPaise>0 && !d.sourceAccountId})
+      const waiting=rows.filter(row=>{const d=resumeDraft(row);return row.status==='pending' && (d.kind==='debit'||(d.kind==='credit' && isRefundDescription(d.merchant))) && d.amountPaise>0 && d.sourceAccountId==null})
       if(waiting.length && waiting[0]===rows[0]) {
         const matches=waiting.flatMap(row=>accountReplies(original,isCardPurchase(resumeDraft(row)) ? context.accounts.filter(a=>a.kind==='credit_card') : context.accounts).map(account=>({row,account})))
         if(waiting.length===1 && matches.length===1) {await applyAccountReply(matches[0].row,matches[0].account,original);return}
@@ -429,17 +436,17 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     const {row,draft}=duplicate
     try {
       await perform(()=>separate ? confirmDiary(row,draft,true) : patchDiary(row,'cancelled',null,null),row,separate)
-      setDuplicate(null);setNotice(separate?'Separate payment saved.':'Kept the existing expense. No new payment added.')
+      setDuplicate(null);setNotice(draft.kind==='credit' ? (separate?'Separate refund saved.':'Kept the existing refund. No new refund added.') : (separate?'Separate payment saved.':'Kept the existing expense. No new payment added.'))
     } catch {setDuplicate(null);setEditing(null);reload();setError('Couldn’t verify that change. Check the draft before retrying.')}
     finally {duplicateLock.current=false;setPosting(false)}
   }
   if(duplicate && !dashboard) return <section className="money-workspace money-match"><header className="money-heading"><h1>Already recorded?</h1>
-    <p>You already have a payment with this amount, account and date.</p></header>
+    <p>You already have a {duplicate.draft.kind==='credit'?'refund':'payment'} with this amount, account and date.</p></header>
     <div className="money-entry"><div className="money-entry-heading"><h2>{duplicate.existing.label}</h2><strong>{formatMoney(duplicate.draft.amountPaise)}</strong></div>
     <p className="money-muted">{duplicate.draft.account} · <time dateTime={duplicate.draft.occurredAt}>{duplicate.draft.occurredAt}</time></p></div>
-    <p>Is <strong>{duplicate.draft.merchant}</strong> this payment or a separate purchase?</p><div className="money-actions">
-      <button disabled={posting||!connected} onClick={()=>void resolveDuplicate(false)}>Same payment · keep existing</button>
-      <button disabled={posting||!connected} onClick={()=>void resolveDuplicate(true)}>Separate payment · save both</button>
+    <p>Is <strong>{duplicate.draft.merchant}</strong> {duplicate.draft.kind==='credit'?'this refund or a separate refund?':'this payment or a separate purchase?'}</p><div className="money-actions">
+      <button disabled={posting||!connected} onClick={()=>void resolveDuplicate(false)}>Same {duplicate.draft.kind==='credit'?'refund':'payment'} · keep existing</button>
+      <button disabled={posting||!connected} onClick={()=>void resolveDuplicate(true)}>Separate {duplicate.draft.kind==='credit'?'refund':'payment'} · save both</button>
       <button disabled={posting} onClick={()=>{setEditing({row:duplicate.row,draft:duplicate.draft});setDuplicate(null)}}>Back to review</button></div></section>
   if (editing && !dashboard) return <QuickAddPage key={editing.row.id} members={members} onAccountChanged={onAccountChanged}
     diaryReview={{ initial: editing.draft, close: () => setEditing(null), keep: d => perform(() => patchDiary(editing.row, 'pending', { format: 'review-v1', value: d, ...(d.sourceAccountId != null ? {paymentAccountReviewed:true} : {}) }, null), editing.row) }}
@@ -545,6 +552,11 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
               onRetry={consent && provider && !row.draft && failure?.row.id!==row.id ? ()=>void run(row,initialScope(),false) : undefined}/>
           : <p>{row.reply || 'This reply is unavailable.'}</p>}
           {row.status==='pending' && retryAssistant(row.id)}
+          {traces[row.id] && <details className="money-request-details"><summary>Request details</summary>
+            <p>{traces[row.id].status === 'running' ? 'Last update from the server' : 'Server result: '+traces[row.id].status} · {(traces[row.id].elapsed_ms/1000).toFixed(1)} s</p>
+            <ol>{traces[row.id].steps.map((step,index)=><li key={index}>{stageName(step)} · {step.status} · {(step.duration_ms/1000).toFixed(1)} s</li>)}</ol>
+            <small>Support reference: {traces[row.id].id}</small>
+          </details>}
         </div>
       </article>})}</div></div>
       {view==='recent' && viewport.away && !viewport.pageFlow && <button type="button" className="money-jump" onClick={viewport.jump}>Jump to latest ↓</button>}

@@ -17,6 +17,19 @@ the ledger, not your real bank; it doesn't record a purchase or replay an existi
 
 There are no fictional controls in the signed-in chat or dashboard. Developer examples are isolated evaluation fixtures, not substitutes for live answers. A model error or exhausted quota never replaces ledger evidence or saves a transaction. Bank feeds, automatic receipt imports and voice are not supported here. Crop unrelated private information before sharing an image; removing metadata does not hide text visible in the picture. Data terms follow the provider named in Chat preferences.
 
+### Checking a screenshot of an expense list
+
+For a list you wrote in chat or notes, attach a clear picture of **one day's rupee entries**
+and send it. You do not need to type the list again. Check and correct the editable
+transcription against the original, especially payee names, refunds and payment accounts.
+Choose the actual date: “Today” in an old screenshot is not necessarily today.
+**Compare with my ledger** sends the reviewed text through the same reconciliation as a paste.
+Printed totals are cross-checks, not extra transactions. A ledger entry still needs confirmation.
+
+If a line is cut off, the picture includes several days, or it is a bank statement rather
+than a diary, paste the text or share a clearer single-day list. Sensitive identifiers
+do not belong in a diary preview. An upload that fails does not save a transaction.
+
 ### Paying a credit-card bill from a screenshot
 
 A purchase **on** a card is spending. A payment **to** the card moves money and reduces what you owe. It must not add to spending again.

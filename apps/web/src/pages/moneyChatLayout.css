@@ -20,3 +20,6 @@
 .money-chat-page-flow .money-composer-area{max-height:none;overflow:visible;scroll-margin-bottom:calc(var(--workspace-nav-height,0px) + .6rem)}
 .money-chat-page-flow .money-turn,.money-chat-page-flow :is(button,textarea,summary){scroll-margin-block:4rem calc(var(--workspace-nav-height,0px) + .5rem)}
 @media(max-height:450px){.money-chat-frame .money-heading p{display:none}.money-chat-frame .money-heading{margin:0}.money-chat-frame .money-composer-area{max-height:45%}}
+.money-request-details { margin-block: .75rem; font-size: .875rem; overflow-wrap: anywhere; }
+.money-request-details summary { cursor: pointer; }
+.money-request-details ol { list-style: decimal; padding-inline-start: 1.5rem; }

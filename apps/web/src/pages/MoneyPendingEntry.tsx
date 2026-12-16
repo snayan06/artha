@@ -3,7 +3,7 @@ import { CategoryLabel } from '../components/CategoryLabel'
 import { categoryOptionText } from '../lib/categoryEmoji'
 import { Ellipsis } from 'lucide-react'
 import { formatMoney } from '../lib/money'
-import { indiaDate, isBatchChildId } from '../lib/moneyChat'
+import { indiaDate, isBatchChildId, isRefundDescription } from '../lib/moneyChat'
 import { isValidTransactionDate } from '../lib/date'
 import { AppLink } from '../lib/router'
 import { isCardPurchase, namedPurchaseCard } from '../lib/cardPurchase'
@@ -29,7 +29,8 @@ export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, on
   // A compact review must not hide fields that change the meaning of a payment.
   const value = stored && typeof stored === 'object' && 'value' in stored && stored.value && typeof stored.value === 'object'
     ? stored.value as Partial<TransactionDraft> : null
-  const simple = valid && draft.kind === 'debit' && !!value && Array.isArray(value.memberSplits) && !value.memberSplits.length
+  const refund = draft.kind==='credit' && isRefundDescription(draft.merchant)
+  const simple = valid && (draft.kind === 'debit'||refund) && !!value && Array.isArray(value.memberSplits) && !value.memberSplits.length
     && !value.warnings?.length && !value.note && !value.platform && !value.subcategory && !value.metadata && !value.categorySuggestion
     && value.destinationAccountId == null && !value.destinationAccount
   const cardOnly = isCardPurchase(draft)
@@ -42,9 +43,10 @@ export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, on
   const named = cardOnly && !grounded && !reviewedAccount ? namedPurchaseCard(draft.sourceText,accounts) : undefined
   const knownAccount = draft.sourceAccountId == null ? undefined : accounts.find(a => String(a.id) === String(draft.sourceAccountId)
     && (!cardOnly || grounded || reviewedAccount || a === named))
-  const sole = !batchChild && !cardOnly && accounts.length === 1 && !draft.account && draft.sourceAccountId == null ? accounts[0] : undefined
+  const sole = !refund && !batchChild && !cardOnly && accounts.length === 1 && !draft.account && draft.sourceAccountId == null ? accounts[0] : undefined
   const account = accounts.find(a => String(a.id) === chosen) ?? knownAccount ?? sole
-  const categories = ctx.categories.filter(c => c.kind !== 'income')
+  const categories = ctx.categories.filter(c => c.kind === 'both' || c.kind === (refund ? 'income' : 'expense'))
+  const accountQuestion=refund?'Which account received the refund?':cardOnly?'Which credit card did you use?':'Which account did you pay from?'
   const inferredCategory = categories.find(c => c.name.toLowerCase() === draft.category.trim().toLowerCase())
   const category = categories.find(c => c.name === categoryChoice) ?? inferredCategory
   const edited = {...draft, ...(cardOnly ? {account:'',sourceAccountId:undefined} : {}), ...(account && (chosen || knownAccount) ? {account:account.name,sourceAccountId:account.id} : {}), ...(category ? {category:category.name} : {})}
@@ -59,24 +61,24 @@ export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, on
     <button disabled={busy || !connected} onClick={()=>void act(onSkip,'Couldn’t skip this entry. Try again.')}>Skip this entry</button></details>
   return <div className="money-entry" data-expense-note={id}>
     <small className="money-muted">Unsaved draft</small>
-    {stored && typeof stored==='object' && 'comparison' in stored && stored.comparison==='possible' ? <p>A payment on this date looks similar. Check its name, amount and account before saving this as a separate purchase.</p> : null}
+    {stored && typeof stored==='object' && 'comparison' in stored && stored.comparison==='possible' ? <p>{refund?'A refund on this date looks similar. Check the amount and receiving account before saving a separate refund.':'A payment on this date looks similar. Check its name, amount and account before saving this as a separate purchase.'}</p> : null}
     {valid ? <>
       <div className="money-entry-heading"><h2>{draft.merchant}</h2><strong>{formatMoney(draft.amountPaise)}</strong>{options}</div>
-      <p className="money-muted">{draft.kind === 'debit' ? (category ? <CategoryLabel name={category.name}/> : 'Expense') : draft.kind === 'credit' ? 'Income' : 'Transfer'} · <time dateTime={draft.occurredAt}>{date}</time></p>
+      <p className="money-muted">{draft.kind === 'debit' ? (category ? <CategoryLabel name={category.name}/> : 'Expense') : refund ? 'Refund' : draft.kind === 'credit' ? 'Income' : 'Transfer'} · <time dateTime={draft.occurredAt}>{date}</time></p>
       {simple && tags.length > 0 && <ul className="money-entry-tags" aria-label="Expense tags">{tags.map((tag,i)=><li key={i}>{tag}</li>)}</ul>}
       {simple ? <>
         {!inferredCategory && (categories.length ? <label className="money-entry-field">Category<select name="expense-category" value={categoryChoice} onChange={e=>setCategory(e.target.value)} disabled={busy}>
-          <option value="">Choose a category</option>{categories.map(c=><option key={c.id} value={c.name} aria-label={c.name}>{categoryOptionText(c.name)}</option>)}</select></label> : <p>No expense categories are available.</p>)}
-        {!knownAccount && !sole && !addingCard && (accounts.length>0 && accounts.length<=4 ? <fieldset className="money-entry-field"><legend>{cardOnly ? 'Which credit card did you use?' : 'Which account did you pay from?'}</legend>
+          <option value="">Choose a category</option>{categories.map(c=><option key={c.id} value={c.name} aria-label={c.name}>{categoryOptionText(c.name)}</option>)}</select></label> : <p>No {refund?'income':'expense'} categories are available.</p>)}
+        {!knownAccount && !sole && !addingCard && (accounts.length>0 && accounts.length<=4 ? <fieldset className="money-entry-field"><legend>{accountQuestion}</legend>
           <div className="money-actions">{accounts.map(a=><button key={a.id} type="button" aria-pressed={chosen===String(a.id)} disabled={busy || !connected} onClick={()=>setChosen(String(a.id))}>{a.name}</button>)}</div>
-        </fieldset> : accounts.length ? <label className="money-entry-field">{cardOnly ? 'Which credit card did you use?' : 'Which account did you pay from?'}<select name="payment-account" value={chosen} onChange={e=>setChosen(e.target.value)} disabled={busy}>
-          <option value="">{cardOnly ? 'Choose a credit card' : 'Choose an account or card'}</option>{accounts.map(a=><option key={a.id} value={String(a.id)}>{a.name}</option>)}</select></label> : cardOnly ? <p>No credit cards added yet.</p> : <p><AppLink to="/settings">Add a payment account in Settings</AppLink> to save this expense.</p>)}
+        </fieldset> : accounts.length ? <label className="money-entry-field">{accountQuestion}<select name="payment-account" value={chosen} onChange={e=>setChosen(e.target.value)} disabled={busy}>
+          <option value="">{refund?'Choose a receiving account':cardOnly ? 'Choose a credit card' : 'Choose an account or card'}</option>{accounts.map(a=><option key={a.id} value={String(a.id)}>{a.name}</option>)}</select></label> : cardOnly ? <p>No credit cards added yet.</p> : <p><AppLink to="/settings">Add an account in Settings</AppLink> to save this {refund?'refund':'expense'}.</p>)}
         {cardOnly && !knownAccount && !addingCard && <button type="button" className="money-add-card" disabled={busy || !connected} onClick={()=>setAddingCard(true)}>Add a credit card</button>}
         {addingCard ? <NewPurchaseCard connected={connected} onCancel={()=>setAddingCard(false)} onCreated={card=>{
           onAccountChanged(card); setChosen(String(card.id)); setAddingCard(false)
         }}/> : <div className="money-actions"><button className="money-entry-primary" disabled={!account || !category || busy || !connected} onClick={()=>{
           if (account && category) void act(()=>onSave({...edited,account:account.name,sourceAccountId:account.id,category:category.name}),'Couldn’t verify the save. Your choices are still here. Try saving again.')
-        }}>{busy ? 'Please wait…' : account ? 'Save from '+account.name : 'Save expense'}</button>
+        }}>{busy ? 'Please wait…' : refund ? (account ? 'Save refund to '+account.name : 'Save refund') : account ? 'Save from '+account.name : 'Save expense'}</button>
         <button className="money-entry-edit" disabled={busy} onClick={()=>onEdit(edited)}>Edit details</button></div>}
       </> : <div className="money-actions"><button className="money-entry-primary" disabled={busy} onClick={()=>onEdit(edited)}>Review {entryKinds[draft.kind]}</button></div>}
     </> : <>

@@ -18,6 +18,19 @@ describe('saving a reviewed chat expense', () => {
     expect(bodies[0]).toMatchObject({version:2,draft:{amount_paise:14500,metadata:{version:1,evidence:{},attributes:[]},tags:[{normalized_name:'work meal',review_status:'reviewed'}]}})
     expect(bodies[1].draft.metadata).toBeNull()
   })
+  it('checks a refund against incoming refunds before posting, but does not compare an ordinary salary with expenses',async()=>{
+    const call=vi.spyOn(api,'request').mockResolvedValue({match:{id:'previous',label:'Refund from Fixture rail'}})
+    const row:DiaryRow={id:turn,text:'Fixture rail refund',status:'pending',version:2,created_at:'2026-12-01T08:30:00Z',updated_at:'2026-12-01T08:30:00Z',reply:null,draft:null,receipt_id:null}
+    const draft:TransactionDraft={kind:'credit',merchant:'Refund from Fixture rail',amountPaise:37000,occurredAt:'2026-12-01',account:'Birch',sourceAccountId:'bank',category:'Other Income',sourceText:row.text,note:'',memberSplits:[],confidence:'review'}
+    await expect(confirmDiary(row,draft)).rejects.toMatchObject({existing:{id:'previous'}})
+    expect(call).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String(call.mock.calls[0][1]?.body))).toEqual({account_id:'bank',day:'2026-12-01',amount_paise:37000,kind:'refund'})
+    call.mockClear();await confirmDiary(row,draft,true)
+    expect(call).toHaveBeenCalledTimes(1);expect(call.mock.calls[0][0]).toMatch(/\/confirm$/)
+    expect(JSON.parse(String(call.mock.calls[0][1]?.body)).draft).toMatchObject({kind:'income',source_account_id:'bank',amount_paise:37000})
+    call.mockClear();await confirmDiary(row,{...draft,merchant:'Salary'})
+    expect(call).toHaveBeenCalledTimes(1);expect(call.mock.calls[0][0]).toMatch(/\/confirm$/)
+  })
 })
 const scope = { month: '2026-11' }
 const event = (type: string, data: object) => 'event: ' + type + '\r\ndata: ' + JSON.stringify({turn_id: turn, ...data}) + '\r\n\r\n'
@@ -31,6 +44,14 @@ function stream(s: string) {
 }
 describe('Money Chat stream',()=>{
   afterEach(()=>vi.restoreAllMocks())
+  it('exposes the attempt reference even on a terminal timeout without persisting diagnostics',async()=>{
+    const trace={id:'02907f99-ae50-4bcf-8a5f-a6ac9e9de343',elapsed_ms:20,status:'timeout',
+      steps:[{stage:'model_extract',status:'timeout',duration_ms:20,start_ms:0}]}
+    const observe=vi.fn()
+    vi.spyOn(api,'openMoneyStream').mockResolvedValue(stream(event('error',{code:'timeout',request_trace:trace})))
+    await expect(runMoneyAgent(turn,'Sample list',scope,new AbortController().signal,()=>{},undefined,undefined,observe)).rejects.toMatchObject({reason:'timeout'})
+    expect(observe).toHaveBeenCalledWith(trace)
+  })
   it('uses the Indian calendar date on either side of midnight',()=>{
     expect(indiaDate(new Date('2026-11-30T18:29:59Z'))).toBe('2026-11-30')
     expect(indiaDate(new Date('2026-11-30T18:30:00Z'))).toBe('2026-12-01')

@@ -151,6 +151,10 @@ class PlannerError(Exception):
     """Safe exception: never includes the model prompt, output, headers or account ID."""
 
 
+class PlannerTimeout(PlannerError):
+    """Provider deadline expired; safe to expose the failure type, not the request."""
+
+
 class PlannerQuotaError(PlannerError):
     """Provider capacity or quota reached. No automatic retry or provider switch."""
 

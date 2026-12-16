@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .production_routes import ClientDependency, ProductionDraft
+from .refund_evidence import posted_refund_label
 from .transaction_metadata import grounded_chat_tags, normalize_key
 
 router = APIRouter(prefix="/api/v1/money-chat/messages", tags=["money-chat"])
@@ -64,6 +65,7 @@ class Confirm(Revision):
 
 
 class ExpenseMatch(Input):
+    kind: Literal["expense", "refund"] = "expense"
     account_id: UUID
     day: date
     amount_paise: int = Field(strict=True, gt=0, le=9_999_999_999)
@@ -102,19 +104,35 @@ async def expense_match(
         params={
             "household_id": f"eq.{UUID(rows[0]['household_id'])}",
             "status": "eq.posted",
-            "direction": "eq.expense",
+            "direction": "eq.income" if payload.kind == "refund" else "eq.expense",
             "account_id": f"eq.{payload.account_id}",
             "amount_paise": f"eq.{payload.amount_paise}",
             "currency": "eq.INR",
             "and": f"(occurred_at.gte.{start.isoformat()},occurred_at.lt.{end.isoformat()})",
-            "select": "id,merchant",
+            "select": (
+                "id,merchant,category:categories!transactions_household_category_fk(name)"
+                if payload.kind == "refund"
+                else "id,merchant"
+            ),
             "order": "occurred_at.desc,id.desc",
-            "limit": "1",
+            "limit": "51" if payload.kind == "refund" else "1",
         },
     )
+    if payload.kind == "refund":
+        # Includes legacy labels such as 'Railway refund', or a refund category.
+        # Never mistake an equal salary or an expected refund for incoming money.
+        candidates = [
+            r for r in matches if posted_refund_label(r.get("merchant"), r.get("category"))
+        ]
+        if not candidates and len(matches) > 50:
+            raise HTTPException(
+                409, "Too many credits to verify this refund. Check the ledger before retrying."
+            )
+        matches = candidates
     return {
         "match": {
-            "label": matches[0].get("merchant") or "Existing expense",
+            "label": matches[0].get("merchant")
+            or ("Existing refund" if payload.kind == "refund" else "Existing expense"),
             "id": str(UUID(matches[0]["id"])),
         }
         if matches

@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 from . import money_cloudflare as cf
 from . import report_scope as reporting
 from .auth import AuthContext, AuthDependency
-from .expense_reconciliation import reconcile
+from .expense_reconciliation import NotDiary, reconcile
 from .money_agent import (
     DEFINITIONS,
     IST,
@@ -32,6 +32,7 @@ from .money_agent import (
     Planner,
     PlannerError,
     PlannerQuotaError,
+    PlannerTimeout,
     ReportOperation,
     Scope,
     Shape,
@@ -52,6 +53,7 @@ from .money_policy import (
     personal_planner,
     private_mode,
 )
+from .money_trace import Stage, TracedPlanner, TurnTrace
 from .monthly_review import Month, MonthlyReview, read_monthly_review
 from .production_routes import ClientDependency, capture_context, current_household
 from .schemas import CaptureContextResponse
@@ -163,6 +165,36 @@ async def image_preview(
     request: Request, response: Response, auth: AuthDependency
 ) -> ImageSuggestion:
     """Read a single consented image without creating a transaction or changing balances."""
+    trace = TurnTrace()
+    headers = {**NO_CACHE, "X-Artha-Trace-ID": trace.id}
+    try:
+        result = await _traced_image_preview(request, auth, trace)
+    except HTTPException as exc:
+        trace.end(
+            "capacity"
+            if exc.status_code == 429
+            else "timeout"
+            if exc.status_code in {408, 504}
+            else "failed"
+        )
+        exc.headers = {**(exc.headers or {}), **headers}
+        if exc.status_code >= 500 or exc.status_code == 429:
+            exc.detail = f"{exc.detail} Reference: {trace.id}."
+        raise
+    except asyncio.CancelledError:
+        trace.end("cancelled")
+        raise
+    except Exception:
+        trace.end("failed")
+        raise
+    trace.end("done")
+    response.headers.update(headers)
+    return result
+
+
+async def _traced_image_preview(
+    request: Request, auth: AuthContext, trace: TurnTrace
+) -> ImageSuggestion:
     mode = private_mode(auth.user_id)
     _check_recipient(mode, request.headers.get("x-artha-provider"))
     if mode not in {"cloudflare", "gemini"}:
@@ -170,8 +202,7 @@ async def image_preview(
     if _image_slots.locked():
         raise failure(429, "Screenshot preview is busy. Please try again in a moment.")
     async with _image_slots:
-        image, caption = await read_image(request)
-        response.headers.update(NO_CACHE)
+        image, caption = await trace.measure("image_prepare", read_image(request))
         try:
             planner: ImagePlanner
             if mode == "cloudflare" and (config := cf.credentials()):
@@ -180,7 +211,11 @@ async def image_preview(
                 planner = GeminiPlanner(key)
             else:
                 raise PlannerError
-            return await interpret(planner, image, _amount, caption)
+            return await trace.measure("image_model", interpret(planner, image, _amount, caption))
+        except (PlannerTimeout, TimeoutError):
+            raise failure(
+                504, "The screenshot reader took too long. Your image is still here."
+            ) from None
         except PlannerQuotaError:
             raise failure(
                 429, "Screenshot preview is at capacity. Type the details instead."
@@ -378,17 +413,36 @@ def _refund_card(view: Overview, search: str | None) -> dict[str, Any]:
     )
 
 
+def itemized_input(message: str) -> bool:
+    """Choose the first model schema, not the user's intent. No money is inferred here."""
+    amounts = re.compile(r"(?:₹|\b(?:inr|rs)\.?\s*)\s*\d", re.I)
+    lines = [line for line in message.splitlines() if amounts.search(line)]
+    return len(lines) >= 5 and any(":" in line for line in lines)
+
+
 async def run_turn(
     req: AgentRequest,
     planner: Planner,
     client: SupabaseRestClient,
     auth: AuthContext,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+    async def measured[T](stage: Stage, task: Awaitable[T]) -> T:
+        if isinstance(planner, TracedPlanner):
+            return await planner.trace.measure(stage, task)
+        return await task
+
     async def load_overview(scope: Scope, kind: str) -> Overview:
-        return await read_overview(client, scope, kind=kind)
+        return await measured("ledger_report", read_overview(client, scope, kind=kind))
 
     household: str | None = None
     household_lock = asyncio.Lock()
+    context: CaptureContextResponse | None = None
+
+    async def get_context() -> CaptureContextResponse:
+        nonlocal context
+        if context is None:
+            context = await measured("ledger_context", capture_context(client, auth))
+        return context
 
     async def read_day(day: date) -> list[dict[str, Any]]:
         # One owner lookup for this request, even for several concurrent date reads.
@@ -398,24 +452,69 @@ async def run_turn(
                 household = await current_household(client)
         start = datetime.combine(day, time.min, tzinfo=IST)
         end = start + timedelta(days=1)
-        rows = await client.request("GET", "transactions", params={
-            "household_id": f"eq.{household}", "status": "eq.posted", "direction": "eq.expense",
-            "currency": "eq.INR", "select": "merchant,amount_paise,account_id",
-            "and": f"(occurred_at.gte.{start.isoformat()},occurred_at.lt.{end.isoformat()})",
-            "order": "id.asc", "limit": "501",
-        })
+        rows = await client.request(
+            "GET",
+            "transactions",
+            params={
+                "household_id": f"eq.{household}",
+                "status": "eq.posted",
+                "direction": "in.(expense,income)",
+                "currency": "eq.INR",
+                "select": "merchant,amount_paise,account_id,direction,"
+                "category:categories!transactions_household_category_fk(name)",
+                "and": f"(occurred_at.gte.{start.isoformat()},occurred_at.lt.{end.isoformat()})",
+                "order": "id.asc",
+                "limit": "501",
+            },
+        )
         if not isinstance(rows, list):
             raise PlannerError
         return rows
 
+    reference_day = datetime.now(IST).date()
+    if re.search(r"\b(?:today|yesterday)\b", req.message, re.I):
+        # Retries of a diary message must not move the money to the retry date.
+        # money_chat_messages is owner-scoped; never read by timestamp across owners.
+        original = await measured(
+            "ledger_context",
+            client.request(
+                "GET",
+                "money_chat_messages",
+                params={"id": f"eq.{req.turn_id}", "select": "text,created_at", "limit": "1"},
+            ),
+        )
+        if original and original[0]["text"] == req.message:
+            reference_day = datetime.fromisoformat(original[0]["created_at"]).astimezone(IST).date()
+    declined = False
+    if itemized_input(req.message):
+        # One model call can both interpret the user's intent and extract the facts.
+        # Text layout never grants permission to prepare or save anything.
+        yield "progress", {"text": "Reading the entries and the totals"}
+        try:
+            result = await reconcile(
+                req.message,
+                reference_day,
+                planner,
+                await get_context(),
+                lambda d: measured("ledger_day", read_day(d)),
+                probe=True,
+            )
+        except NotDiary:
+            declined = True
+        else:
+            yield "result", result
+            return
     async for event in run_with_tools(
         req,
         planner,
-        today=datetime.now(IST).date(),
-        load_context=lambda: capture_context(client, auth),
+        today=reference_day,
+        load_context=get_context,
         load_overview=load_overview,
-        alias_lookup=lambda ctx, message: load_aliases(client, auth, ctx, message),
-        read_day=read_day,
+        alias_lookup=lambda ctx, message: measured(
+            "account_alias", load_aliases(client, auth, ctx, message)
+        ),
+        read_day=lambda day: measured("ledger_day", read_day(day)),
+        diary_declined=declined,
     ):
         yield event
 
@@ -429,6 +528,7 @@ async def run_with_tools(
     load_overview: Callable[[Scope, str], Awaitable[Overview]],
     alias_lookup: Callable[[CaptureContextResponse, str], Awaitable[dict[str, UUID]]] | None = None,
     read_day: Callable[[date], Awaitable[list[dict[str, Any]]]] | None = None,
+    diary_declined: bool = False,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """The model selects a tool. No tool in this stream can write to the ledger."""
     yield "progress", {"text": "Understanding your question"}
@@ -451,7 +551,9 @@ async def run_with_tools(
         "ledger, check what was missed or prepare only what's missing, choose reconcile_expenses, "
         "whether phrased as conversation, a paragraph, or a list. A pasted diary with several "
         "dated sections or stated totals also calls for reconcile_expenses, even without a "
-        "command. It can contain only the purchases the user remembers. Totals aren't purchases. "
+        "command. Use reconcile_expenses for a diary mixing purchases and a received refund. "
+        "Do not choose a refund report for that list. Payment account, spending and refund "
+        "totals are checks, not additional transactions. A partial diary is valid. "
         "Choose by intent, not punctuation or keywords.",
         {
             "message": req.message,
@@ -461,6 +563,17 @@ async def run_with_tools(
             "has_account_filter": bool(req.scope.account_id),
             "has_search_filter": bool(req.scope.search),
             "has_previous_report": req.previous_report is not None,
+            "previous_report": (
+                {
+                    "operation": req.previous_report.operation,
+                    "month": req.previous_report.scope.month,
+                    "category": req.previous_report.scope.category,
+                    "has_account_filter": bool(req.previous_report.scope.account_id),
+                    "has_search_filter": bool(req.previous_report.scope.search),
+                }
+                if req.previous_report and reporting.initial_scope(req)[1]
+                else None
+            ),
         },
     )
     # A batch proposal literally cannot refer to source line ten. If the planner
@@ -471,13 +584,30 @@ async def run_with_tools(
         sum(bool(line.strip()) for line in req.message.splitlines()) > MAX_BATCH_LINES
     )
     if plan.action == "reconcile_expenses" or batch_over_capacity:
-        if read_day is None:
-            yield "result", _card("clarify", "Ledger unavailable",
-                                  "I can’t compare this list here. Nothing was added.")
+        if diary_declined:
+            yield (
+                "result",
+                _card(
+                    "clarify",
+                    "What would you like to check?",
+                    "Compare these entries with your ledger, or answer a question about them?",
+                ),
+            )
+        elif read_day is None:
+            yield (
+                "result",
+                _card(
+                    "clarify",
+                    "Ledger unavailable",
+                    "I can’t compare this list here. Nothing was added.",
+                ),
+            )
         else:
             yield "progress", {"text": "Checking the list and your posted expenses"}
-            yield "result", await reconcile(req.message, today, planner, await load_context(),
-                                            read_day)
+            yield (
+                "result",
+                await reconcile(req.message, today, planner, await load_context(), read_day),
+            )
         return
     base, followup = reporting.initial_scope(req)
     text = req.message
@@ -885,29 +1015,40 @@ async def agent_stream(
 
     async def stream() -> AsyncIterator[str]:
         seq = 0
+        trace = TurnTrace()
 
         def emit(event: str, data: dict[str, Any]) -> str:
             nonlocal seq
             seq += 1
-            body = json.dumps({"turn_id": str(req.turn_id), **data}, ensure_ascii=False)
+            body = json.dumps(
+                {"turn_id": str(req.turn_id), **data, "request_trace": trace.view()},
+                ensure_ascii=False,
+            )
             return f"id: {seq}\nevent: {event}\ndata: {body}\n\n"
 
-        yield emit("accepted", {})
         try:
-            async with asyncio.timeout(35):
-                async for event, data in run_turn(req, planner, client, auth):
+            yield emit("accepted", {})
+            # Only the waiting budget depends on length. The model still decides intent.
+            long_request = req.message.count("\n") >= 4 or len(req.message) >= 400
+            async with asyncio.timeout(65 if long_request else 35):
+                async for event, data in run_turn(req, TracedPlanner(planner, trace), client, auth):
                     if await request.is_disconnected():
                         return
+                    if event == "result":
+                        trace.end("done")
                     yield emit(event, data)
         except PlannerQuotaError:
+            trace.end("capacity")
             yield emit(
                 "error", {"code": "capacity", "text": "Assistant at capacity. Nothing was saved."}
             )
-        except TimeoutError:
+        except (TimeoutError, PlannerTimeout):
+            trace.end("timeout")
             yield emit(
                 "error", {"code": "timeout", "text": "Assistant timed out. Nothing was saved."}
             )
         except (PlannerError, HTTPException, ValidationError):
+            trace.end("failed")
             yield emit(
                 "error",
                 {
@@ -915,6 +1056,12 @@ async def agent_stream(
                     "ledger. Try again or use manual entry."
                 },
             )
+
+        except Exception:
+            trace.end("failed")
+            yield emit("error", {"text": "Artha could not finish. Nothing was saved."})
+        finally:
+            trace.end("cancelled")
 
     return StreamingResponse(
         stream(),
