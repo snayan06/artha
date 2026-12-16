@@ -192,21 +192,30 @@ def run(path, provider, write):
                     "income" if hint == "Refund" else "expense",
                     n * 100,
                     accounts["Cedar" if "Cedar" in a else "Birch"],
+                    {"Food": "Food & Dining", "Grocery": "Groceries", "Refund": "Other Income"}[
+                        hint
+                    ],
                 )
                 for m, n, a, hint in examples_
             }
             found = [i["draft"]["description"] for i in items]
             qa.ensure(len(found) == len(set(found)), "Repeated a fixture.")
+            qa.ensure(
+                set(expect) - set(found) <= {"QA Bread", "Refund from QA Fiction Rail"},
+                "Unexpected missing synthetic entries.",
+            )
             for item in items:
                 d = item["draft"]
                 qa.ensure(
-                    (d["kind"], d["amount_paise"], d["account_id"]) == expect.get(d["description"])
+                    (d["kind"], d["amount_paise"], d["account_id"], d["category"])
+                    == expect.get(d["description"])
                     and d["occurred_on"] == str(now.date()),
                     "A synthetic row differs: "
                     + repr(
                         (
                             d["description"],
                             d["kind"],
+                            d["category"],
                             d["amount_paise"],
                             next(
                                 (k for k, v in accounts.items() if v == d["account_id"]),

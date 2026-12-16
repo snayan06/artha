@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from . import report_scope
 from .money_agent import Planner, Shape
 from .money_capture_values import date_heading
 from .refund_evidence import posted_refund_label
@@ -138,6 +139,27 @@ def tender_key(tender: str) -> str:
     return key(_RAIL.sub("", tender))
 
 
+def purchase_category(raw: str, proposed: str | None, categories: list[str]) -> str | None:
+    hint = re.search(r"\(([^()|]{1,80})\|[^()|]+\)\s*$", raw)
+    if not hint:
+        return proposed if proposed in categories else None
+    typed = report_scope.key(hint[1])
+    exact = [n for n in categories if report_scope.key(n) == typed]
+    if exact:
+        return exact[0] if len(exact) == 1 else None
+    matches = [
+        n
+        for n in categories
+        if typed
+        in report_scope.ALIASES.get(
+            report_scope.FAMILIES.get(report_scope.key(n), report_scope.key(n)), set()
+        )
+    ]
+    # A written category is the user's choice. If their label doesn't map
+    # uniquely to the catalogue, leave it open instead of substituting a guess.
+    return matches[0] if len(matches) == 1 else None
+
+
 _REFUND = re.compile(r"\brefund(?:ed|s)?\b", re.I)
 _REFUND_TOTALS = {
     "refund",
@@ -228,8 +250,15 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
             if not 0 <= index < len(lines):
                 raise ReportIssue("I couldn’t verify a reference to the original message.")
             start, quote = lines[index].start(), lines[index][0]
-            if ref[2] and ref[2].strip() != quote.strip():
-                raise ReportIssue("I couldn’t verify the cited line against your message.")
+            if ref[2]:
+
+                def same_printed_line(s: str) -> str:
+                    # Some models echo '#N Merchant ...' without the visual bullet.
+                    # Retain every word, digit, sign and payment column.
+                    return " ".join(s.lstrip(" \t•●▪*").casefold().replace("—", "–").split())
+
+                if same_printed_line(ref[2]) != same_printed_line(quote):
+                    raise ReportIssue("I couldn’t verify the cited line against your message.")
         else:
             start = rest.casefold().find(quote.casefold()) if quote else -1
         if start < 0 or rest[start : start + len(quote)].lower() != quote.lower():
@@ -652,7 +681,7 @@ async def reconcile(
         credit = p.kind == "refund"
         direction = "income" if credit else "expense"
         description = f"Refund from {p.merchant}" if credit else p.merchant
-        category = refund_category if credit else p.category if p.category in categories else None
+        category = refund_category if credit else purchase_category(p.raw, p.category, categories)
         bucket = pool[(p.day, account or "", p.amount, direction)]
         if account and bucket[key(description)] > 0:
             bucket[key(description)] -= 1

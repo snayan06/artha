@@ -12,6 +12,7 @@ from artha_api.expense_reconciliation import (
     ReportIssue,
     Understanding,
     literal_amount,
+    purchase_category,
     reconcile,
     resolve,
 )
@@ -119,11 +120,30 @@ async def test_bare_model_line_numbers_require_independent_original_evidence():
     assert (await replay(text, proposal))["kind"] == "clarify"
 
 
+async def test_echoed_numbered_receipt_line_may_omit_bullet_but_not_change_price():
+    text, proposal = mixed()
+    echoed = text.splitlines()[1].lstrip("• ")
+    proposal.purchases[0].source = "#2 " + echoed
+    assert (await replay(text, proposal))["kind"] == "batch_draft"
+    proposal.purchases[0].source = "#2 " + echoed.replace("₹12", "₹13")
+    assert (await replay(text, proposal))["kind"] == "clarify"
+
+
 async def test_delimited_merchant_name_preserved_if_model_shortens_it():
     text, proposal = mixed()
     proposal.purchases[-1].purchase = "Rail"
     r = await replay(text, proposal)
     assert r["items"][-1]["draft"]["description"] == "Refund from Fiction Rail"
+
+
+def test_explicit_category_is_not_overridden_by_a_model_guess():
+    names = ["Groceries", "Food & Dining", "Transport"]
+    assert purchase_category("Roti ₹25 (FOOD | Birch)", "Transport", names) == "Food & Dining"
+    assert purchase_category("Bread ₹29 (grocery | Birch)", "Transport", names) == "Groceries"
+    assert purchase_category("Roti ₹25 (Food | Birch)", "Transport", [*names, "Food"]) == "Food"
+    assert purchase_category("Roti ₹25 (restaurant | Birch)", "Transport", [*names, "Food"]) is None
+    assert purchase_category("Roti ₹25 (Work trip | Birch)", "Transport", names) is None
+    assert purchase_category("Roti ₹25", "Food & Dining", names) == "Food & Dining"
 
 
 async def test_misclassified_trailing_subtotals_never_become_transactions():
