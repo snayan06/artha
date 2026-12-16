@@ -2,6 +2,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as api from './api'
 import * as usage from './productUsage'
 import { prepareScreenshot, readScreenshot } from './screenshotPreview'
+
+it('accepts bounded multi-row expense lists, never a single row or embedded markup',async()=>{
+  const text='• Test store – ₹55\n• Test rail – ₹98 (Refund | Test bank)\nRefund: ₹98'
+  const req=vi.spyOn(api,'request')
+  const jpg={type:'image/jpeg',size:4,arrayBuffer:async()=>new Uint8Array([255,216,255,217]).buffer} as Blob
+  try {
+    req.mockResolvedValue({kind:'expense_list',suggestion:'Review',list_text:text})
+    await expect(readScreenshot(jpg,new AbortController().signal)).resolves.toEqual({kind:'expense_list',suggestion:'Review',listText:text})
+    for(const value of ['• only one',text+'<html>',text.repeat(50),null]){
+      req.mockResolvedValue({kind:'expense_list',suggestion:'Review',list_text:value})
+      await expect(readScreenshot(jpg,new AbortController().signal)).rejects.toThrow('Unverified list')
+    }
+  } finally {req.mockRestore()}
+})
 const png = (w:number,h:number)=>{const bytes=new Uint8Array(24),v=new DataView(bytes.buffer);v.setUint32(0,0x89504e47);v.setUint32(4,0x0d0a1a0a);v.setUint32(12,0x49484452);v.setUint32(16,w);v.setUint32(20,h);return bytes.buffer}
 describe('image boundary',()=>{
   afterEach(()=>vi.restoreAllMocks())

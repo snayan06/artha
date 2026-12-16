@@ -9,7 +9,7 @@ const tooBig = () => new Error('This image is too large. Crop it to the payment 
 const fundingSources = ['UPI','wallet','bank','debit card','cash','other'] as const
 export type ReceiptRepayment = { amountPaise: number; cardIssuer?: string; fundingBank?:string; walletPaise?:number; printedDay?:number; printedMonth?:number; funding: 'unknown'|'single'|'multiple'; fundingSources: (typeof fundingSources[number])[] }
 type CommonSuggestion = {suggestion:string; occurredOn?:string; captionContext?:string; reviewPaymentAccount?:boolean}
-export type ImageSuggestion = CommonSuggestion & ({kind:'transaction'|'balances'|'clarify'} | {kind:'card_repayment';repayment:ReceiptRepayment})
+export type ImageSuggestion = CommonSuggestion & ({kind:'transaction'|'balances'|'clarify'} | {kind:'card_repayment';repayment:ReceiptRepayment} | {kind:'expense_list';listText:string})
 
 function parseRepayment(value:unknown):ReceiptRepayment {
   if (!value || typeof value!=='object') throw new Error('Unverified repayment.')
@@ -81,8 +81,14 @@ export async function readScreenshot(blob: Blob, signal: AbortSignal, provider?:
   const data = await request<unknown>('/api/v1/money-chat/agent/image-preview',{method:'POST',cache:'no-store',signal,
     headers: provider ? {'X-Artha-Provider':provider} : {},
     body:JSON.stringify({mime_type:'image/jpeg', image_base64:btoa(binary), consent:true,...(caption?{caption}:{})})})
-  if (!data || typeof data !== 'object' || !('kind' in data) || !['transaction','balances','clarify','card_repayment'].includes(String(data.kind))
+  if (!data || typeof data !== 'object' || !('kind' in data) || !['transaction','balances','clarify','card_repayment','expense_list'].includes(String(data.kind))
     || !('suggestion' in data) || typeof data.suggestion !== 'string' || !data.suggestion.trim() || data.suggestion.length > 220 || /[\r\n]/.test(data.suggestion)) throw new Error('Unverified suggestion.')
+  if(data.kind==='expense_list'){
+    const v='list_text' in data ? data.list_text : null
+    if(typeof v!=='string' || v.length>1960 || v.split('\n').filter(s=>s.startsWith('• ')).length<2 || /[\r<>]/u.test(v)) throw new Error('Unverified list.')
+    trackUsage('screenshot_read')
+    return {kind:'expense_list',suggestion:data.suggestion,listText:v}
+  }
   const isPayment=data.kind==='transaction' || data.kind==='card_repayment'
   const occurredOn=isPayment && 'occurred_on' in data && typeof data.occurred_on==='string' && isValidTransactionDate(data.occurred_on) ? data.occurred_on : undefined
   const captionContext='caption_context' in data ? data.caption_context : undefined

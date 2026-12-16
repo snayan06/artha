@@ -15,6 +15,7 @@ Artha is a private money diary with two destinations. **Chat** is where you jot 
 | “What did I spend?” | Use the report in Chat or Dashboard. Artha adds confirmed entries on the server and links the supporting receipts. No AI credits needed. |
 | “Where did my money go this month?” | Open the [monthly review](https://artha-web-one.vercel.app/money/review) from the dashboard. Purchases are grouped by category; income, refunds and card repayments are shown separately. This report stays in the app. |
 | A payment confirmation or balance screenshot | With private image processing enabled, choose the image, then explicitly ask Artha to read it. A payment can suggest editable text; a balance belongs in reconciliation. Nothing is posted from the image. |
+| A screenshot of a one-day expense list | Attach it in Money Chat. Review the purchases, refunds and printed totals; choose the date, then compare with your ledger. You can fix any misread line before checking for missing entries. |
 
 **What works without a model:** sign-in, a synced diary, manual entry and confirmation, spending/income/merchant/month-comparison reports, transaction search and corrections, accounts and shared balances, and encrypted export/restore. A real account never falls back to fictional balances.
 

@@ -11,8 +11,10 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from . import report_scope
 from .money_agent import Planner, Shape
 from .money_capture_values import date_heading
+from .refund_evidence import posted_refund_label
 from .schemas import CaptureContextResponse
 from .transaction_metadata import grounded_chat_tags
 
@@ -31,6 +33,7 @@ class Fact(Shape):
     purchase: str = Field(min_length=1, max_length=160)
     account: str = Field(max_length=80)
     category: str | None = None
+    kind: Literal["expense", "refund"] = "expense"
 
 
 class Checksum(Shape):
@@ -40,7 +43,7 @@ class Checksum(Shape):
 
 
 class Understanding(Shape):
-    intent: Literal["review_missing", "compare_only", "clarify"]
+    intent: Literal["review_missing", "compare_only", "clarify", "other"]
     day: str = Field(max_length=50)
     additional_days: list[str] = Field(default_factory=list, max_length=MAX_DAYS - 1)
     purchases: list[Fact] = Field(max_length=MAX_ITEMS)
@@ -65,6 +68,10 @@ class ReportIssue(ValueError):
     """Safe, owner-visible explanation. Never log the original list."""
 
 
+class NotDiary(Exception):
+    """A structured-looking message asks for a different tool. Nothing was prepared."""
+
+
 @dataclass(frozen=True)
 class Purchase:
     raw: str
@@ -73,14 +80,31 @@ class Purchase:
     amount: int
     category: str | None
     day: date
+    kind: Literal["expense", "refund"]
 
 
 def rupees(paise: int) -> str:
     return "₹" + f"{Decimal(paise) / 100:,.2f}".removesuffix(".00")
 
 
-def literal_amount(source: str) -> int:
-    matches = list(MONEY.finditer(source))
+def literal_amount(source: str, merchant: str = "") -> int:
+    evidence = source
+    # A number can belong to a merchant. Mask only a verbatim, leading merchant
+    # followed by a separator and an explicitly marked INR price. Never ignore a
+    # second amount or a calculation just because the model called it a name.
+    if len(re.findall(r"\d+", merchant)) == 1 and re.fullmatch(r"[\w .'’&/-]+", merchant):
+        name = re.match(
+            r"^[\s•●▪*]*(" + re.escape(merchant) + r")\s*[–—:\-]\s*(?=₹|INR\b|Rs\.?(?=\s))",
+            source,
+            re.I,
+        )
+        if (
+            name
+            and re.search(r"[^\W\d_]", merchant)
+            and not re.search(r"\b(?:plus|and then|rs|inr)\b|\d\s*[-/]\s*\d", merchant, re.I)
+        ):
+            evidence = source[: name.start(1)] + " " + source[name.end(1) :]
+    matches = list(MONEY.finditer(evidence))
     if len(matches) != 1 or re.search(
         r"[$€£]|\b(?:USD|EUR|GBP)\b|"
         r"(?:^|\s)[−-](?:₹|\d)|₹\s*[−-]",
@@ -93,6 +117,100 @@ def literal_amount(source: str) -> int:
     if not 0 <= value <= 9_999_999_999:
         raise ReportIssue("An amount is outside the supported range. Check the original.")
     return value
+
+
+_RAIL = re.compile(r"\s*/\s*(?:upi|rupay|visa|mastercard)\s*$", re.I)
+
+
+def original_merchant(raw: str, cited: str) -> str:
+    # Models sometimes shorten "Example Fiction Rail" to "Fiction Rail".
+    # If and only if this is an explicitly delimited merchant column and it
+    # contains the cited label, keep the complete original name for matching.
+    match = re.fullmatch(
+        r"[\s•●▪*]*([\w .’'&/-]{1,160}?)\s+[–—-]\s*₹[\d,.]+\s*\([^()|]+\|[^()|]+\)\s*",
+        raw,
+    )
+    if match and f" {key(cited)} " in f" {key(match[1])} ":
+        return match[1].strip()
+    return cited
+
+
+def tender_key(tender: str) -> str:
+    return key(_RAIL.sub("", tender))
+
+
+def purchase_category(raw: str, proposed: str | None, categories: list[str]) -> str | None:
+    hint = re.search(r"\(([^()|]{1,80})\|[^()|]+\)\s*$", raw)
+    if not hint:
+        return proposed if proposed in categories else None
+    typed = report_scope.key(hint[1])
+    exact = [n for n in categories if report_scope.key(n) == typed]
+    if exact:
+        return exact[0] if len(exact) == 1 else None
+    matches = [
+        n
+        for n in categories
+        if typed
+        in report_scope.ALIASES.get(
+            report_scope.FAMILIES.get(report_scope.key(n), report_scope.key(n)), set()
+        )
+    ]
+    # A written category is the user's choice. If their label doesn't map
+    # uniquely to the catalogue, leave it open instead of substituting a guess.
+    return matches[0] if len(matches) == 1 else None
+
+
+_REFUND = re.compile(r"\brefund(?:ed|s)?\b", re.I)
+_REFUND_TOTALS = {
+    "refund",
+    "refunds",
+    "refund total",
+    "refunds total",
+    "total refund",
+    "total refunds",
+    "total refunded",
+    "refunds received",
+    "total refunds received",
+}
+_SPEND_TOTALS = {
+    "total",
+    "grand total",
+    "overall total",
+    "total spending",
+    "total spent",
+    "spending total",
+    "total purchases",
+    "total expenses",
+}
+_UNPOSTED = re.compile(
+    r"\b(?:pending|expect(?:ed|ing)?|anticipated|await(?:ing|ed)?|request(?:ed)?|initiated|"
+    r"process(?:ing)?|not|never|no|will|due|failed|declined|denied|refused|cancelled|canceled|"
+    r"unpaid|unsuccessful|reversed|unrefunded|tomorrow|waiting|promised|should|might|may)\b",
+    re.I,
+)
+
+
+def received_refund(raw: str) -> bool:
+    if not _REFUND.search(raw) or _UNPOSTED.search(raw):
+        return False
+    # An explicit ledger category "(Refund | Bank / UPI)" or a received/credited
+    # refund is incoming. "I refunded someone" is an outgoing operation.
+    if re.search(
+        r"\b(?:i|we)\s+(?:(?:paid|issued|sent)\s+(?:a\s+)?refund|refunded)\b|"
+        r"\b(?:they|he|she|the customer)\s+received\b|\boutgoing\b|"
+        r"\brefund(?:ed)?\s+(?:to|them|him|her|the customer)\b",
+        raw,
+        re.I,
+    ):
+        return False
+    return bool(
+        re.search(
+            r"[(|]\s*refund\s*(?:[|)]|$)|\b(?:received|credited|deposited)\b|"
+            r"\brefund\s+from\b|\brefunded\s+me\b",
+            raw,
+            re.I,
+        )
+    )
 
 
 @dataclass
@@ -114,13 +232,33 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
     def consume(quote: str, *, anchors: tuple[str, ...] | None = None) -> tuple[int, str]:
         nonlocal rest
         quote = clean(quote)
+        # Providers sometimes return bare line numbers ("2", not "#2"). Treat
+        # a number as a line citation only when the still-unused line contains
+        # all cited words. Footer citations must point to an actual total line;
+        # verify() still grounds its label, exact amount and spending scope.
+        if re.fullmatch(r"\d{1,3}", quote) and 0 < int(quote) <= len(lines):
+            line = lines[int(quote) - 1]
+            body = rest[line.start() : line.end()]
+            grounded = anchors is not None and all(
+                f" {key(a)} " in f" {key(body)} " for a in anchors if a
+            )
+            footer = anchors is None and bool(re.match(r"^[^₹:=\n]+\s*[:=]", body))
+            if "\x00" not in body and (grounded or footer):
+                quote = "#" + quote
         if ref := re.fullmatch(r"#(\d{1,3})(?:\s+(.+))?", quote):
             index = int(ref[1]) - 1
             if not 0 <= index < len(lines):
                 raise ReportIssue("I couldn’t verify a reference to the original message.")
             start, quote = lines[index].start(), lines[index][0]
-            if ref[2] and ref[2].strip() != quote.strip():
-                raise ReportIssue("I couldn’t verify the cited line against your message.")
+            if ref[2]:
+
+                def same_printed_line(s: str) -> str:
+                    # Some models echo '#N Merchant ...' without the visual bullet.
+                    # Retain every word, digit, sign and payment column.
+                    return " ".join(s.lstrip(" \t•●▪*").casefold().replace("—", "–").split())
+
+                if same_printed_line(ref[2]) != same_printed_line(quote):
+                    raise ReportIssue("I couldn’t verify the cited line against your message.")
         else:
             start = rest.casefold().find(quote.casefold()) if quote else -1
         if start < 0 or rest[start : start + len(quote)].lower() != quote.lower():
@@ -174,28 +312,62 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
     last_purchase = -1
     used_sections: set[int] = set()
     groups: Counter[tuple[date | None, str]] = Counter()
+    refunds: Counter[date | None] = Counter()
+    # A provider can classify a printed trailing "Account: ₹amount" as an item.
+    # Only reclassify an entire, unambiguous line in the final totals block.
+    # Both the label and its arithmetic still need independent verification.
+    footers: dict[int, str] = {}
+    for ln in reversed(lines):
+        lm = re.fullmatch(r"\s*([^:=(|)₹]{1,80}?)\s*[:=]\s*(.+?)\s*", ln[0])
+        if not lm or not MONEY.fullmatch(lm[2]):
+            break
+        footers[ln.start()] = lm[1].strip()
+    corrected: dict[int, Checksum] = {}
+    given = list(result.checks)
+
+    def cited_line(citation: str) -> int | None:
+        if ref := re.fullmatch(r"#?(\d{1,3})", clean(citation)):
+            index = int(ref[1]) - 1
+            return lines[index].start() if 0 <= index < len(lines) else None
+        matching = [ln.start() for ln in lines if clean(ln[0]) == clean(citation)]
+        return matching[0] if len(matching) == 1 else None
+
     for fact in result.purchases:
+        location = cited_line(fact.source)
+        if location is not None and location in footers:
+            footer = footers[location]
+            total = key(footer) in _REFUND_TOTALS | _SPEND_TOTALS
+            if total or (None, tender_key(footer)) in groups:
+                corrected[location] = Checksum(source=fact.source, account="" if total else footer)
+                continue
         position, raw = consume(fact.source, anchors=(fact.purchase, fact.account))
         last_purchase = max(last_purchase, position)
         start, day = section(position)
         used_sections.add(start)
-        price = literal_amount(raw)
-        merchant, tender = key(fact.purchase), key(fact.account)
+        label = original_merchant(raw, fact.purchase)
+        price = literal_amount(raw, label)
+        merchant, tender = key(label), tender_key(fact.account)
         anchored = " " + key(raw) + " "
         if (
             not price
             or not merchant
             or f" {merchant} " not in anchored
-            or (tender and f" {tender} " not in anchored)
+            or (fact.account and (not tender or f" {key(fact.account)} " not in anchored))
             or re.search(
-                r"\b(?:refund|repayment|card bill|total|unpaid|pending|failed|reversed|"
+                r"\b(?:repayment|card bill|total|unpaid|pending|failed|reversed|"
                 r"budget|salary|transfer)\b",
                 raw,
                 re.I,
             )
+            or (fact.kind == "expense" and _REFUND.search(raw))
             or (tender and merchant == tender)
+            or key(MONEY.sub("", raw)) in _REFUND_TOTALS
         ):
             raise ReportIssue(f"Is “{raw[:100]}” a separate completed purchase? Please check it.")
+        if fact.kind == "refund" and not received_refund(raw):
+            raise ReportIssue(f"Was the refund from {fact.purchase[:80]} already received?")
+        if fact.kind == "refund" and len("Refund from " + label) > 160:
+            raise ReportIssue("What shorter merchant name should I use for the refund?")
         # An account-only subtotal is not a purchase, even if the model presented it as one.
         amount_match = MONEY.search(raw)
         assert amount_match
@@ -203,16 +375,22 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
             (":", "=")
         ):
             raise ReportIssue(f"Is “{raw[:100]}” a subtotal or a purchase?")
-        groups[(day, tender)] += price
-        groups[(None, tender)] += price
-        items.append(Purchase(raw, fact.purchase, fact.account, price, fact.category, day))
+        if fact.kind == "expense":
+            groups[(day, tender)] += price
+            groups[(None, tender)] += price
+        else:
+            refunds[day] += price
+            refunds[None] += price
+        items.append(Purchase(raw, label, fact.account, price, fact.category, day, fact.kind))
     if len(used_sections) != len(headings):
         raise ReportIssue("A date has no verified purchases. Please check the date headings.")
     seen: set[tuple[date | None, str]] = set()
+    seen_refunds: set[date | None] = set()
     discrepancies = []
     matching_totals = []
     stated_accounts: dict[str, int] = {}
-    for check in result.checks:
+    already_cited = {cited_line(c.source) for c in given}
+    for check in [*given, *(c for pos, c in corrected.items() if pos not in already_cited)]:
         citation = check.source
         # A model may cite only the printed footer label. Expand it only if one
         # untouched line contains precisely that label and one price. Never use
@@ -228,32 +406,74 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
             if len(matches) == 1:
                 citation = matches[0]
         position, raw = consume(citation, anchors=(check.account,))
-        tender = key(check.account)
+        tender = tender_key(check.account)
         # A grand-total caption names no payment account. Trust its printed label
         # rather than a model that copied the caption (or its price) as the tender.
-        if key(MONEY.sub("", raw)) in {"total", "grand total", "overall total"}:
+        check_label = key(MONEY.sub("", raw))
+        is_refund_total = check_label in _REFUND_TOTALS
+        if _REFUND.search(raw) and not is_refund_total:
+            raise ReportIssue(f"Is “{raw[:100]}” a refund entry or a refund total?")
+        if check_label in _SPEND_TOTALS or is_refund_total:
             tender = ""
+        elif not tender or set(check_label.split()) - set(key(check.account).split()) - {
+            "total",
+            "subtotal",
+            "daily",
+            "day",
+            "spending",
+            "spent",
+            "overall",
+            "purchases",
+            "expenses",
+            "on",
+            "from",
+            "using",
+            "in",
+            "paid",
+            "by",
+            "card",
+        }:
+            raise ReportIssue(f"Which total does “{raw[:100]}” represent?")
         scope_day = date_heading(check.day, today) if check.day else None
         if check.day and (scope_day is None or scope_day != section(position)[1]):
             raise ReportIssue("Which date does that subtotal cover?")
         # Bare trailing account totals in a multi-day report describe the pasted
         # list, not merely the last heading. Never trust a stray model day here.
-        if multiple and position > last_purchase and not any(d for d, t in seen if t == tender):
+        prior_daily = (
+            any(seen_refunds) if is_refund_total else any(d for d, t in seen if t == tender)
+        )
+        if multiple and position > last_purchase and not prior_daily:
             if not re.search(r"\b(?:day|daily)\b", raw, re.I):
                 scope_day = None
-        if (scope_day, tender) in seen or (tender and f" {tender} " not in " " + key(raw) + " "):
+        already_seen = scope_day in seen_refunds if is_refund_total else (scope_day, tender) in seen
+        if already_seen or (tender and f" {tender} " not in " " + key(raw) + " "):
             raise ReportIssue(f"Please check the subtotal in “{raw[:100]}”.")
-        seen.add((scope_day, tender))
+        if is_refund_total:
+            seen_refunds.add(scope_day)
+            if not refunds:
+                raise ReportIssue("A refund total is listed without a verified refund entry.")
+        else:
+            seen.add((scope_day, tender))
         stated = literal_amount(raw)
         if scope_day is None and tender:
             stated_accounts[tender] = stated
         actual = (
-            groups.get((scope_day, tender))
+            refunds[scope_day]
+            if is_refund_total
+            else groups.get((scope_day, tender))
             if tender
             else sum(v for (d, _), v in groups.items() if d == scope_day)
         )
         prefix = f"{scope_day:%d %b} " if scope_day else ""
-        caption = prefix + (check.account if tender else "Grand total")
+        caption = prefix + (
+            "Refund total"
+            if is_refund_total
+            else check.account
+            if tender
+            else "Total spending"
+            if refunds
+            else "Grand total"
+        )
         if stated != actual:
             detail = rupees(actual) if actual is not None else "no matching purchases"
             difference = (
@@ -271,7 +491,7 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
         and set(stated_accounts) == {t for d, t in groups if d is None}
     ):
         stated_all = sum(stated_accounts.values())
-        item_total = sum(p.amount for p in items)
+        item_total = sum(p.amount for p in items if p.kind == "expense")
         if stated_all != item_total:
             difference = rupees(abs(stated_all - item_total))
             discrepancies.insert(
@@ -284,6 +504,14 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
         "expenses expense and then on for spending purchases i paid spent using".split()
     )
     leftover = " / ".join(s.strip() for s in rest.split("\x00") if set(key(s).split()) - connectors)
+    if _REFUND.search(leftover) or re.search(
+        r"\b(?:pending|denied|declined|failed|expected|refused|reversed|unpaid|awaiting)\b",
+        leftover,
+        re.I,
+    ):
+        raise ReportIssue(
+            "Please clarify the refund or payment status; part of it was not verified."
+        )
     if re.search(r"\b(?:today|yesterday|tomorrow)\b", leftover, re.I):
         raise ReportIssue("Which purchases belong to each date? A date was not accounted for.")
     if re.search(r"[0-9₹$€£]", leftover):
@@ -292,16 +520,16 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
 
 
 def resolve(tender: str, ctx: CaptureContextResponse) -> str | None:
-    words = key(tender).split()
+    words = tender_key(tender).split()
     card = "cc" in words or "card" in words and "debit" not in words
     tokens = set(words) - {"bank", "cc", "credit", "debit", "card", "account", "upi"}
     candidates = [
         a
         for a in ctx.accounts
         if (not card or a.kind == "credit_card")
-        and (card or not ({"bank", "debit", "upi"} & set(words)) or a.kind == "bank")
+        and (card or not ({"bank", "debit", "upi"} & set(key(tender).split())) or a.kind == "bank")
     ]
-    exact = [a for a in candidates if key(a.name) == key(tender)]
+    exact = [a for a in candidates if key(a.name) == tender_key(tender)]
     matches = exact or [a for a in candidates if tokens and tokens <= set(key(a.name).split())]
     return str(matches[0].id) if len(matches) == 1 else None
 
@@ -312,6 +540,8 @@ async def reconcile(
     planner: Planner,
     ctx: CaptureContextResponse,
     read_day: Callable[[date], Awaitable[list[dict[str, Any]]]],
+    *,
+    probe: bool = False,
 ) -> dict[str, Any]:
     def answer(title: str, text: str, kind: str = "clarify") -> dict[str, Any]:
         return {"kind": kind, "title": title, "text": text, "rows": []}
@@ -320,7 +550,10 @@ async def reconcile(
     result = await planner.choose(
         Understanding,
         "Understand the user's ENTIRE message, whether a paragraph, shorthand, question, "
-        "or pasted list. Decide their intent. A request to check/show what's missing means "
+        "or pasted list. Decide their intent. For an unrelated question, report, explanation, "
+        "budget or request for analysis of a pasted example, use intent=other with empty arrays. "
+        "Never treat the presence of a list as permission to prepare drafts if the user has "
+        "asked a different question. A request to check/show what's missing means "
         "compare_only; a list submitted for logging or request to add the rest means "
         "review_missing. A bare dated list of paid items is a diary submission: review_missing "
         "even without a verb. 'Just check' is compare_only; shorthand asking to both check "
@@ -330,13 +563,20 @@ async def reconcile(
         "missing or whether to add both. A missing payment account stays empty per purchase. "
         "Ask ONE focused question only for a material uncertainty the tool cannot resolve. "
         "This may be a PARTIAL recollection across several dates, never a complete statement. "
-        "Include EVERY purchase and EVERY date section, even if a supplied total is wrong. "
+        "Include EVERY purchase, received refund and date section, even if totals differ. "
         "Never reconcile, calculate, filter duplicates or stop at a mismatched total yourself. "
         "Extract direct, non-overlapping verbatim evidence. day = first exact date phrase; "
         "additional_days = all remaining exact date phrases in source order, without the "
         "word Expenses (e.g. day='8 Dec', additional_days=['9 Dec','10 Dec']). "
-        "One fact per purchase across ALL sections. Checks at the end of a multi-day list "
-        "are normally totals for the whole list: leave check.day empty. Set check.day only "
+        "One fact per entry across ALL sections. A list can mix purchases (kind=expense) and "
+        "incoming refunds (kind=refund). An entry explicitly tagged '(Refund | bank / UPI)' "
+        "means a received refund unless contradicted by its status; an expected/pending refund "
+        "is not received. For a refund put ONLY the payer/merchant in purchase, not 'Refund'. "
+        "Put 'Refund: ₹…' and 'Total spending: ₹…' in checks with empty account, NOT purchases. "
+        "For 'Cafe 27 – ₹48 (Food | Birch / UPI)', purchase='Cafe 27' and account='Birch'. "
+        "RuPay and UPI are payment rails, not another account. Respect explicit category hints "
+        "(Food to the available dining category, Grocery to Groceries). Trailing checks in a "
+        "multi-day list normally cover the whole list: leave check.day empty. Set check.day only "
         "for an explicitly daily subtotal or a subtotal inside a date section before the next. "
         "For numbered lists, source is JUST '#N' if that entire numbered line describes one "
         "fact. Example: for '#2 Notebook – ₹52 (Oak)' set source='#2', purchase='Notebook', "
@@ -353,10 +593,11 @@ async def reconcile(
         "grand total. Cite each financial detail exactly once. Do not quote the category "
         "catalog, date heading or conversational instructions as purchases or totals. "
         "Original text left outside the facts is checked separately. "
-        "Return clarify for mixed operations or restrictions you cannot express. "
+        "Return clarify for other mixed operations or restrictions you cannot express. "
         "Never guess money, mark items as already recorded, or claim to save anything.",
         {
-            "message": clean(message),
+            # The probe supplies identical text once, with unambiguous line IDs.
+            **({"message": clean(message)} if not probe or "\n" not in message else {}),
             "categories": categories,
             "numbered_lines": [
                 f"#{i} {line.strip()}"
@@ -366,6 +607,10 @@ async def reconcile(
             else [],
         },
     )
+    if result.intent == "other":
+        if probe:
+            raise NotDiary
+        return answer("What would you like to check?", "Which entries would you like to compare?")
     if result.intent == "clarify":
         return answer("One detail to check", result.question or "Which purchases should I compare?")
     try:
@@ -400,7 +645,7 @@ async def reconcile(
     # Read only the dates actually mentioned, including for partial recall. Other
     # ledger entries on those days are not errors or part of the user's totals.
     posted_days = await asyncio.gather(*(read_day(d) for d in days))
-    pool: dict[tuple[date, str, int], Counter[str]] = defaultdict(Counter)
+    pool: dict[tuple[date, str, int, str], Counter[str]] = defaultdict(Counter)
     for day, posted in zip(days, posted_days, strict=True):
         if len(posted) > 500:
             return answer(
@@ -408,31 +653,54 @@ async def reconcile(
                 f"Too many entries on {day:%d %b} to compare. Nothing was prepared.",
             )
         for r in posted:
-            pool[(day, str(r["account_id"]), r["amount_paise"])][key(r.get("merchant") or "")] += 1
+            direction = r.get("direction", "expense")
+            if direction not in ("expense", "income"):
+                continue
+            if direction == "income" and not posted_refund_label(
+                r.get("merchant"), r.get("category")
+            ):
+                continue
+            pool[(day, str(r["account_id"]), r["amount_paise"], direction)][
+                key(r.get("merchant") or "")
+            ] += 1
     remaining = []
     recorded = 0
+    income_categories = {
+        key(c.name): c.name for c in ctx.categories if c.kind in ("income", "both")
+    }
+    refund_category = next(
+        (
+            income_categories[k]
+            for k in ("refund", "refunds", "other income")
+            if k in income_categories
+        ),
+        None,
+    )
     for p in purchases:
-        cat = p.category
         account = resolve(p.tender, ctx)
-        bucket = pool[(p.day, account or "", p.amount)]
-        label = key(p.merchant)
-        if account and bucket[label] > 0:
-            bucket[label] -= 1
+        credit = p.kind == "refund"
+        direction = "income" if credit else "expense"
+        description = f"Refund from {p.merchant}" if credit else p.merchant
+        category = refund_category if credit else purchase_category(p.raw, p.category, categories)
+        bucket = pool[(p.day, account or "", p.amount, direction)]
+        if account and bucket[key(description)] > 0:
+            bucket[key(description)] -= 1
             recorded += 1
         else:
-            remaining.append((p, cat if cat in categories else None, account))
+            remaining.append((p, category, account, direction, description))
     items: list[dict[str, Any]] = []
     possible = unknown = 0
-    for p, category, account in remaining:
+    for p, category, account, direction, description in remaining:
         state = "missing"
         if not account:
             state = "account"
             unknown += 1
-        elif sum(pool[(p.day, account, p.amount)].values()) or any(
+        elif sum(pool[(p.day, account, p.amount, direction)].values()) or any(
             d == p.day
-            and labels.get(key(p.merchant), 0) > 0
+            and movement == direction
+            and labels.get(key(description), 0) > 0
             and (a == account or amount == p.amount)
-            for (d, a, amount), labels in pool.items()
+            for (d, a, amount, movement), labels in pool.items()
         ):
             state = "possible"
             possible += 1
@@ -441,23 +709,33 @@ async def reconcile(
                 "text": p.raw,
                 "comparison": state,
                 "draft": {
-                    "kind": "expense",
-                    "description": p.merchant,
+                    "kind": direction,
+                    "description": description,
                     "amount_paise": p.amount,
                     "category": category,
                     "occurred_on": p.day.isoformat(),
                     "account_id": account,
-                    "tags": list(grounded_chat_tags(p.raw, p.merchant, category))[:8],
+                    "tags": list(grounded_chat_tags(p.raw, p.merchant, category))[:8]
+                    if p.kind == "expense"
+                    else [],
                 },
             }
         )
-    total = rupees(sum(p.amount for p in purchases))
+    spending = [p for p in purchases if p.kind == "expense"]
+    returned = [p for p in purchases if p.kind == "refund"]
+    total = rupees(sum(p.amount for p in spending))
     label = (
         f"{days[0]:%d %b %Y}"
         if len(days) == 1
         else f"{days[0]:%d %b %Y} – {days[-1]:%d %b %Y} ({len(days)} dates)"
     )
-    checked = f"{label}: {len(purchases)} purchases · {total}. "
+    checked = f"{label}: {len(spending)} purchases · {total}"
+    if returned:
+        checked += (
+            f"; {len(returned)} incoming refund{'s' if len(returned) != 1 else ''} · "
+            f"{rupees(sum(p.amount for p in returned))}"
+        )
+    checked += ". "
     summary = (
         checked + f"{recorded} already recorded; {len(items) - possible - unknown} missing; "
         f"{possible} possible matches; {unknown} need a payment account."

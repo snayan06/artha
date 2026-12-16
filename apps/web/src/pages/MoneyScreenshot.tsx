@@ -9,6 +9,19 @@ import type { CaptureAccount, TransactionDraft } from '../types'
 import './moneyScreenshot.css'
 
 export type AttachmentControls = { picker: ReactNode; send?: () => void; busy: boolean }
+function DiaryReview({list,onUse}:{list:string;onUse:(message:string)=>void}){
+  const [rows,setRows]=useState(list), [day,setDay]=useState('')
+  const message=day+'\n'+rows.trim()
+  const parts=new Intl.DateTimeFormat('en',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date())
+  const latest=['year','month','day'].map(k=>parts.find(p=>p.type===k)?.value).join('-')
+  const valid=isValidTransactionDate(day) && day<=latest && rows.trim().split('\n').filter(s=>s.trim()).length>=2 && message.length<=2000
+  return <div className="money-diary-review">
+    <label className="money-receipt-date">Date of these entries<input type="date" value={day} max={latest} required onChange={e=>setDay(e.target.value)}/></label>
+    <small>Choose the day the entries happened. “Today” in a screenshot may mean a different day.</small>
+    <label>Entries and printed totals<textarea rows={7} value={rows} maxLength={1960} onChange={e=>setRows(e.target.value)}/></label>
+    <div className="money-actions"><button type="button" disabled={!valid} onClick={()=>{if(valid)onUse(message)}}>Compare with my ledger</button></div>
+  </div>
+}
 export function ScreenshotUnavailable({reason,children}:{reason:string; children:(controls:AttachmentControls)=>ReactNode}) {
   const [open,setOpen]=useState(false)
   return <>{open && <p id="money-image-eligibility" className="money-muted" role="status">{reason}</p>}{children({busy:false,picker:<button type="button" className="money-attach" aria-label="Screenshot upload availability" title="Screenshot upload availability" aria-expanded={open} aria-controls={open?'money-image-eligibility':undefined} onClick={()=>setOpen(v=>!v)}><ImageOff size={19} aria-hidden="true"/></button>})}</>
@@ -47,7 +60,13 @@ export function MoneyScreenshot({ consentKey, defaultOn = false, provider, text,
     try {
       const next=await readScreenshot(prepared.blob,ctrl.signal,provider,imageOnly?'':caption)
       if(turn===version.current && !ctrl.signal.aborted && allowed()){setResult({input:caption,imageOnly,result:next});setPaymentDate(next.occurredOn ?? '')}
-    } catch {if(turn===version.current && !ctrl.signal.aborted)setError('This screenshot couldn’t be read. Try again or type the details. Nothing was saved.')}
+    } catch (failure) {if(turn===version.current && !ctrl.signal.aborted){
+      const reference=failure instanceof Error ? /Reference: ([a-f0-9-]{36})\./i.exec(failure.message)?.[1] : null
+      const message=failure instanceof Error && /took too long/i.test(failure.message)
+        ? 'The screenshot reader took too long. Retry with the same image or paste the list. Nothing was saved.'
+        : 'This screenshot couldn’t be read. Try again or type the details. Nothing was saved.'
+      setError(reference ? message+' Reference: '+reference : message)
+    }}
     finally {if(turn===version.current){inflight.current=null;setPhase('idle')}}
   }
   const dateValid=isValidTransactionDate(paymentDate)
@@ -68,9 +87,10 @@ export function MoneyScreenshot({ consentKey, defaultOn = false, provider, text,
       <footer><span>The original stays on this device. Send shares a resized copy.</span><button type="button" aria-pressed={actualSize} onClick={()=>setActualSize(v=>!v)}>Actual size</button></footer>
     </dialog>}
     {error && <p role="alert">{error}</p>}
-    {result && <div className="money-tool-result" aria-live="polite"><h3>{result.kind==='card_repayment'?'Credit card repayment':result.kind==='balances'?'Balance details to check':result.kind==='transaction'?'Payment details':'More detail needed'}</h3>
+    {result && <div className="money-tool-result" aria-live="polite"><h3>{result.kind==='expense_list'?'Review your expense list':result.kind==='card_repayment'?'Credit card repayment':result.kind==='balances'?'Balance details to check':result.kind==='transaction'?'Payment details':'More detail needed'}</h3>
       {review?.imageOnly && <small>Using the screenshot only. Your original message is not included.</small>}
       <p>{result.suggestion}</p>
+      {result.kind==='expense_list' && <DiaryReview list={result.listText} onUse={message=>{if(allowed()){onUse(message);reset()}}}/>}
       {result.reviewPaymentAccount && <p>I could read the receipt but couldn’t verify which card paid. Check the payment account in the draft.</p>}
       {result.kind==='card_repayment' && (onPrepareTransfers
         ? <ReceiptRepayment info={result.repayment} caption={reviewedCaption} date={result.occurredOn} accounts={accounts} prepare={async(id,drafts)=>{if(!allowed()) throw new Error('Unavailable');await onPrepareTransfers(id,drafts)}} done={reset}/>

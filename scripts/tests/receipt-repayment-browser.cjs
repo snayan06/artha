@@ -6,10 +6,11 @@ const fs=require('node:fs'),path=require('node:path')
 const assert=require('node:assert/strict')
 const origin='http://127.0.0.1:5217',owner='11111111-1111-4111-8111-111111111111'
 const acct=[{id:'22222222-2222-4222-8222-222222222220',name:'Birch',kind:'bank'},{id:'22222222-2222-4222-8222-222222222221',name:'Cedar',kind:'credit_card'},{id:'22222222-2222-4222-8222-222222222222',name:'Pocket',kind:'wallet'}]
-async function check(browser,width,height){
+async function check(browser,width,height,diary=false){
   const ctx=await browser.newContext({viewport:{width,height},reducedMotion:'reduce',serviceWorkers:'block'}),p=await ctx.newPage()
   p.setDefaultTimeout(5500)
-  const reads=[],notes=new Map(),errs=[],unexpected=[],saves=[]
+  const reads=[],notes=new Map(),errs=[],unexpected=[],saves=[],stream=[]
+  const imgLines='• Example Cafe – ₹43 (Food | Cedar)\n• Demo Rail – ₹55 (Refund | Birch)\nTotal Spending: ₹43\nRefund: ₹55'
   p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>{if(m.type()==='error')errs.push(m.text())})
   await p.addInitScript(({owner})=>localStorage.setItem('artha.auth',JSON.stringify({access_token:'fictional',refresh_token:'fictional',token_type:'bearer',expires_at:Math.floor(Date.now()/1000)+3600,expires_in:3600,user:{id:owner,email:'qa@example.test',role:'authenticated',aud:'authenticated',app_metadata:{provider:'email'},user_metadata:{},created_at:'2026-11-01T00:00:00Z'}})),{owner})
   await ctx.route('**/*',async r=>{
@@ -26,8 +27,13 @@ async function check(browser,width,height){
     if(path==='money-chat/messages/search')return json({items:[...notes.values()].reverse(),has_more:false})
     if(path==='money-chat/agent/image-preview'){
       reads.push(body.caption)
+      if(diary)return json({kind:'expense_list',suggestion:'Check the printed rows and date.',list_text:imgLines})
       if(width===390&&reads.length===1)return json({kind:'clarify',suggestion:'The amount does not match.',reason:'amount'})
       return json({kind:'card_repayment',suggestion:'Card payment found.',repayment:{amount_paise:99550,card_issuer:'Cedar',funding:'multiple',funding_sources:['UPI','wallet'],printed_day:9,printed_month:5},...(body.caption?{caption_context:body.caption}:{})})
+    }
+    if(diary && path==='money-chat/agent/stream'){
+      stream.push(body)
+      return r.fulfill({contentType:'text/event-stream',body:'event: error\ndata: {"message":"Synthetic verification stops after sending for reconciliation."}\n\n'})
     }
     if(path==='money-chat/messages'&&method==='POST'){
       if(!notes.has(body.id)){const at=new Date(Date.UTC(2026,11,7,8,0,notes.size)).toISOString();notes.set(body.id,{...body,created_at:at,updated_at:at,version:1,status:'pending',draft:null,reply:null,receipt_id:null})}
@@ -44,10 +50,25 @@ async function check(browser,width,height){
   })
   try{
     await p.goto(origin+'/money');const input=p.getByRole('textbox',{name:'Payment or question'});await input.waitFor()
-    await input.fill(width===390?'Conflicting amount':'Birch paid')
+    await input.fill(diary?'':width===390?'Conflicting amount':'Birch paid')
     const img=await p.evaluate(()=>{const c=document.createElement('canvas');c.width=120;c.height=90;const g=c.getContext('2d');g.fillStyle='white';g.fillRect(0,0,120,90);g.fillStyle='black';g.fillText('TEST CARD PAYMENT',5,35);return c.toDataURL('image/png').split(',')[1]})
     await p.getByLabel('Choose screenshot').setInputFiles({name:'fictional.png',mimeType:'image/png',buffer:Buffer.from(img,'base64')})
     await p.getByRole('button',{name:'Send screenshot'}).click()
+    if(diary){
+      const compare=p.getByRole('button',{name:'Compare with my ledger'})
+      await compare.waitFor();assert.equal(await compare.isEnabled(),false);assert.equal(notes.size,0)
+      const area=p.getByLabel('Entries and printed totals');assert.equal(await area.inputValue(),imgLines)
+      const edited=imgLines.replace('Example Cafe','Example Cafe 27')
+      await area.fill(edited);await p.getByLabel('Date of these entries').fill('2025-11-06')
+      await compare.scrollIntoViewIfNeeded();assert.ok(!(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth)))
+      if(process.env.QA_OUTPUT){fs.mkdirSync(process.env.QA_OUTPUT,{recursive:true});await p.screenshot({path:path.join(process.env.QA_OUTPUT,'diary-review-'+width+'.png')})}
+      const waitRequest=p.waitForRequest(req=>req.url().endsWith('/money-chat/agent/stream'))
+      await compare.click();await waitRequest
+      assert.equal(notes.size,1);assert.equal([...notes.values()][0].text,'2025-11-06\n'+edited)
+      assert.deepEqual(reads,[undefined]);assert.deepEqual(saves,[]);assert.deepEqual(errs,[])
+      console.log(width+'x'+height+': image-only diary reviewed and edited, date gated, ordinary reconciliation stream requested, zero ledger writes or overflow.')
+      return
+    }
     if(width===390){await p.getByRole('button',{name:'Read screenshot without message'}).click();await p.getByText(/original message is not included/).waitFor()}
     await p.getByRole('heading',{name:'Credit card repayment'}).waitFor()
     const source=p.getByRole('combobox',{name:'Bank you paid from'}),action=p.getByRole('button',{name:'Prepare transfer draft'})
@@ -76,4 +97,4 @@ async function check(browser,width,height){
     assert.deepEqual(errs,[]);console.log(width+'x'+height+': real upload and form, '+drafts.length+' transfer draft(s) survived refresh; exactly one synthetic confirm after review, no expense parser, overflow, or runtime errors.')
   }catch(e){console.error((await p.locator('body').innerText()).slice(-1250),unexpected,errs);throw e}finally{await ctx.close()}
 }
-;(async()=>{const b=await chromium.launch({headless:true,channel:process.env.QA_BROWSER_CHANNEL || undefined});try{for(const [w,h]of [[390,844],[1440,900]])await check(b,w,h)}finally{await b.close()}})().catch(e=>{console.error(e.message);process.exitCode=1})
+;(async()=>{const b=await chromium.launch({headless:true,channel:process.env.QA_BROWSER_CHANNEL || undefined});try{for(const [w,h]of [[390,844],[1440,900]]){await check(b,w,h);await check(b,w,h,true)}}finally{await b.close()}})().catch(e=>{console.error(e.message);process.exitCode=1})

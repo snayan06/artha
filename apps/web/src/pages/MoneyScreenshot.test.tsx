@@ -20,6 +20,23 @@ describe('Screenshot review',()=>{
     await user.upload(screen.getByLabelText('Choose screenshot'),file)
     return user
   }
+  it('keeps a list unsaved until reviewed; sends the edited list and a user-chosen date to the same chat path as paste',async()=>{
+    const original='• Market – ₹45 (Grocery | Practice card)\n• Rail – ₹32 (Refund | Practice bank)\nTotal Spending: ₹45\nRefund: ₹32'
+    vi.spyOn(images,'prepareScreenshot').mockResolvedValue(jpg)
+    vi.spyOn(images,'readScreenshot').mockResolvedValue({kind:'expense_list',suggestion:'Review each line.',listText:original})
+    const {onUse}=show();const user=await select()
+    await user.click(screen.getByRole('button',{name:'Send screenshot'}))
+    const compare=await screen.findByRole('button',{name:'Compare with my ledger'})
+    expect(compare).toBeDisabled()
+    expect(screen.getByLabelText('Entries and printed totals')).toHaveValue(original)
+    const edited=original.replaceAll('₹45','₹46')
+    fireEvent.change(screen.getByLabelText('Entries and printed totals'),{target:{value:edited}})
+    fireEvent.change(screen.getByLabelText('Date of these entries'),{target:{value:'2025-10-01'}})
+    expect(onUse).not.toHaveBeenCalled()
+    await user.click(compare)
+    expect(onUse).toHaveBeenCalledExactlyOnceWith('2025-10-01\n'+edited)
+    expect(screen.queryByLabelText('Entries and printed totals')).toBeNull()
+  })
   it('keeps selection local and only hands the reviewed text to the composer on a separate click',async()=>{
     vi.spyOn(images,'prepareScreenshot').mockResolvedValue(jpg)
     const server=vi.spyOn(images,'readScreenshot').mockResolvedValue({kind:'transaction',suggestion:'Paid ₹50 for lunch',occurredOn:'2025-02-28'})

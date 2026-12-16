@@ -298,7 +298,7 @@ describe('Private Money Chat', () => {
     await user.click(screen.getByRole('checkbox',{name:/Use the assistant/}))
     await user.type(screen.getByLabelText(/^Payment/),meal.text+'{enter}')
     await waitFor(()=>expect(patch).toHaveBeenCalledTimes(1))
-    expect(model).toHaveBeenCalledWith(meal.id,meal.text,{month:service.indiaDate().slice(0,7)},expect.any(AbortSignal),expect.any(Function),'Gemini')
+    expect(model).toHaveBeenCalledWith(meal.id,meal.text,{month:service.indiaDate().slice(0,7)},expect.any(AbortSignal),expect.any(Function),'Gemini',undefined,expect.any(Function))
     expect(patch.mock.calls[0][2]).toMatchObject({format:'review-v1',value:{category:'Food & Dining',account:'',amountPaise:27500,tags:[{normalizedName:'work meal'}]}})
     expect(await screen.findByRole('button',{name:/save from everyday bank/i})).toBeEnabled()
     expect(within(screen.getByRole('article')).getByText(/₹275/)).toBeVisible()

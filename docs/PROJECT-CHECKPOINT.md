@@ -1,6 +1,12 @@
 # Artha project checkpoint
 
-Updated: 15 December 2026 (multi-day expense lists)
+Updated: 16 December 2026 (mixed purchases and received refunds)
+
+**Mixed diary and request diagnostics:** Text and a reviewed single-day screenshot
+feed one list comparison. Credits stay out of spending, printed totals are not
+extra rows, and a retry of a saved relative-date message uses its original IST date.
+See [what the assistant checks, remembers and records](artifacts/qa/2026-12-16-mixed-diary.md)
+for the review path, request timeline and verification boundary.
 
 **Category display:** Activity, capture and edit forms, Money Chat drafts, the dashboard
 and monthly review share a case-insensitive emoji map. Icons are presentation only:

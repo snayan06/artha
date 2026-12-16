@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel
 
-from .money_agent import PlannerError, PlannerQuotaError
+from .money_agent import PlannerError, PlannerQuotaError, PlannerTimeout
 
 MODEL = "@cf/google/gemma-4-26b-a4b-it"
 PROVIDER = "Cloudflare Workers AI"
@@ -78,7 +78,8 @@ class WorkersPlanner:
             "temperature": 0,
             # These are short typed choices, not prose. Leave the turn budget for ledger reads.
             "max_completion_tokens": 2400
-            if model.__name__ in {"BatchProposal", "Understanding"}
+            if model.__name__
+            in {"BatchProposal", "Understanding", "ImageFacts", "CaptionedImageFacts"}
             else 480,
             "chat_template_kwargs": {"enable_thinking": False},
             "messages": [
@@ -97,13 +98,15 @@ class WorkersPlanner:
         }
         try:
             async with (
-                # Allow a slow first token; the route still caps the whole turn at 35s.
-                asyncio.timeout(28),
+                # The stream also enforces a shared deadline across model calls and reads.
+                asyncio.timeout(46 if model.__name__ == "Understanding" else 28),
                 httpx.AsyncClient(
                     transport=self._transport,
                     follow_redirects=False,
                     trust_env=False,
-                    timeout=httpx.Timeout(27, connect=5),
+                    timeout=httpx.Timeout(
+                        45 if model.__name__ == "Understanding" else 27, connect=5
+                    ),
                 ) as client,
                 client.stream(
                     "POST",
@@ -140,9 +143,10 @@ class WorkersPlanner:
             ):
                 raise PlannerError
             return model.model_validate_json(msg["content"], strict=True)
+        except (httpx.TimeoutException, TimeoutError):
+            raise PlannerTimeout from None
         except (
             httpx.HTTPError,
-            TimeoutError,
             KeyError,
             TypeError,
             AttributeError,

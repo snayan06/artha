@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from .money_agent import PlannerError, PlannerQuotaError
+from .money_agent import PlannerError, PlannerQuotaError, PlannerTimeout
 
 GEMINI_MODEL = "gemini-4-hydrogen"
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
@@ -36,18 +36,32 @@ class GeminiBudgetError(PlannerError):
     """This particular turn already used its allowance."""
 
 
-def _wire_schema(schema: dict[str, Any]) -> dict[str, Any]:
+def _wire_schema(
+    schema: dict[str, Any],
+    definitions: dict[str, Any] | None = None,
+    ancestors: tuple[str, ...] = (),
+) -> dict[str, Any]:
     """Send the supported JSON Schema subset; validate the full schema on return."""
+    definitions = schema.get("$defs", {}) if definitions is None else definitions
+    if "$ref" in schema:
+        ref = schema["$ref"]
+        key = ref.removeprefix("#/$defs/")
+        # Only expand finite local model definitions; never resolve external URLs.
+        if ref == key or key not in definitions or key in ancestors:
+            raise PlannerError
+        return _wire_schema(definitions[key], definitions, (*ancestors, key))
     supported = ("type", "enum", "required", "additionalProperties")
     wire = {k: schema[k] for k in supported if k in schema}
     if schema.get("format") in ("date", "date-time"):
         wire["format"] = schema["format"]
     if "properties" in schema:
-        wire["properties"] = {k: _wire_schema(v) for k, v in schema["properties"].items()}
+        wire["properties"] = {
+            k: _wire_schema(v, definitions, ancestors) for k, v in schema["properties"].items()
+        }
     if "anyOf" in schema:
-        wire["anyOf"] = [_wire_schema(v) for v in schema["anyOf"]]
+        wire["anyOf"] = [_wire_schema(v, definitions, ancestors) for v in schema["anyOf"]]
     if "items" in schema:
-        wire["items"] = _wire_schema(schema["items"])
+        wire["items"] = _wire_schema(schema["items"], definitions, ancestors)
     if "const" in schema:
         wire["enum"] = [schema["const"]]
     return wire
@@ -138,6 +152,12 @@ class GeminiPlanner:
             raise GeminiBudgetError
         # No intervening await; even concurrently scheduled chooses share one ceiling.
         self.calls_used += 1
+        image = model.__name__ in {"ImageFacts", "CaptionedImageFacts"}
+        long_list = model.__name__ == "Understanding" or image
+        # An image can contain an entire list. Keep the vision wait under the
+        # 45s browser deadline, including the separately bounded 15s upload.
+        # The first token for even a short route can take over ten seconds.
+        deadline = 28 if image else 46 if long_list else 24 if model.__name__ == "Plan" else 12
         body = {
             "model": self.model_id,
             "input": payload,
@@ -147,15 +167,18 @@ class GeminiPlanner:
                 "mime_type": "application/json",
                 "schema": _wire_schema(model.model_json_schema()),
             },
-            "generation_config": {"thinking_level": "low", "max_output_tokens": 2048},
+            "generation_config": {
+                "thinking_level": "low",
+                "max_output_tokens": 4096 if long_list else 2048,
+            },
             "store": False,
         }
         try:
             async with (
-                asyncio.timeout(12),
+                asyncio.timeout(deadline),
                 httpx.AsyncClient(
                     transport=self._transport,
-                    timeout=10,
+                    timeout=httpx.Timeout(deadline - 2, connect=5),
                     trust_env=False,
                     follow_redirects=False,
                 ) as client,
@@ -184,6 +207,8 @@ class GeminiPlanner:
             if len(result.encode()) > MAX_REPLY_BYTES:
                 raise PlannerError
             return model.model_validate_json(result, strict=True)
-        except (httpx.HTTPError, TimeoutError, ValueError, ValidationError, RecursionError):
+        except (httpx.TimeoutException, TimeoutError):
+            raise PlannerTimeout from None
+        except (httpx.HTTPError, ValueError, ValidationError, RecursionError):
             # Do not expose prompts, API keys, provider diagnostics or rejected output.
             raise PlannerError from None

@@ -3,6 +3,7 @@
 import base64
 import json
 from io import BytesIO
+from uuid import UUID
 
 import httpx
 import pytest
@@ -330,10 +331,18 @@ async def test_wallet_share_requires_exact_role_and_belongs_to_one_two_source_pa
 async def test_recover_receipt_not_caption_when_card_only_message_is_unverified(
     ready, monkeypatch, caption, relation, conflict, expected
 ):
-    r = await bill_preview(ready, monkeypatch, {
-        "subject": "expense", "bill_status": "not_a_bill", "caption_relation": relation,
-        "conflict_field": conflict, "amount_quote": "INR 863.75",
-    }, caption)
+    r = await bill_preview(
+        ready,
+        monkeypatch,
+        {
+            "subject": "expense",
+            "bill_status": "not_a_bill",
+            "caption_relation": relation,
+            "conflict_field": conflict,
+            "amount_quote": "INR 863.75",
+        },
+        caption,
+    )
     assert r["kind"] == expected
     assert r.get("review_payment_account") is (True if expected == "transaction" else None)
     assert not r.get("caption_context")
@@ -722,6 +731,7 @@ async def test_one_stateless_sanitized_provider_call(
         and result.headers["cache-control"] == "no-store"
     )
     assert set(result.json()) == {"kind", "suggestion"} and result.json()["kind"] == kind
+    assert UUID(result.headers["x-artha-trace-id"]).version == 4
     suggestion = result.json()["suggestion"]
     assert (
         phrase in suggestion
@@ -792,3 +802,31 @@ async def test_provider_quota_redirect_and_bad_output_are_not_retried_or_leaked(
     assert (
         seen == [INTERACTIONS_URL] and result.status_code == expected and MARKER not in result.text
     )
+    assert result.headers["x-artha-trace-id"] in result.json()["detail"]
+
+
+async def test_image_timeout_is_traceable_without_logging_any_image_or_caption(
+    ready, monkeypatch, caplog
+):
+    from artha_api.money_agent import PlannerTimeout
+
+    class TimeoutImage:
+        async def choose_jpeg(self, *_):
+            raise PlannerTimeout
+
+    monkeypatch.setattr(routes, "GeminiPlanner", lambda _: TimeoutImage())
+    with caplog.at_level("INFO", logger="uvicorn.error.artha.trace"):
+        async with client(ready) as c:
+            response = await c.post(URL, json={**payload(), "caption": MARKER})
+    assert response.status_code == 504
+    ref = response.headers["x-artha-trace-id"]
+    assert ref in response.json()["detail"]
+    events = [
+        json.loads(rec.message) for rec in caplog.records if rec.name == "uvicorn.error.artha.trace"
+    ]
+    assert {(e["stage"], e["outcome"]) for e in events if e["trace_id"] == ref} >= {
+        ("image_prepare", "done"),
+        ("image_model", "timeout"),
+        ("request", "timeout"),
+    }
+    assert MARKER not in caplog.text and "image_base64" not in caplog.text
