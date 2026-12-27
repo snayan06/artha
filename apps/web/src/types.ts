@@ -104,6 +104,7 @@ export interface TransactionDraft {
   destinationAccount?: string
   destinationAccountId?: EntityId
   occurredAt: string
+  occurredTimeIST?: string
   note: string
   memberSplits: TransactionSplit[]
   confidence: 'high' | 'review'

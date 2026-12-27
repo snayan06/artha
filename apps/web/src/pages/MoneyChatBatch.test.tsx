@@ -49,6 +49,19 @@ describe('model-decided purchase lists',()=>{
   })
   afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals()})
 
+  it.each([true,false])('lets the owner skip or separately save a possible match (skip=%s)',async(skip)=>{
+    const summary='1 possible match in the list.'
+    vi.mocked(diary.runMoneyAgent).mockResolvedValue({kind:'batch_draft',reconciliation:summary,items:[{...plan.items[0],draft:{...plan.items[0].draft,occurred_time:'19:48'},comparison:'possible' as const}]})
+    mount();await screen.findByRole('textbox',{name:'Payment or question'});submit()
+    expect(await screen.findByText('Same payment or a separate one?')).toBeVisible()
+    expect(screen.getByText(/19:48 IST/)).toBeVisible()
+    expect(diary.confirmDiary).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button',{name:skip?'Same payment — skip this entry':'Save from Cedar'}))
+    await vi.waitFor(()=>expect([...rows.values()].some(r=>r.status===(skip?'cancelled':'confirmed'))).toBe(true))
+    expect(diary.confirmDiary).toHaveBeenCalledTimes(skip?0:1)
+    if (!skip) expect(vi.mocked(diary.confirmDiary).mock.calls[0][1].occurredTimeIST).toBe('19:48')
+  })
+
   it('keeps a long paste intact on clarification, and never sends a truncated message',async()=>{
     const text='Remembered purchases\n'+'Tea on my card\n'.repeat(89)+'Total differs'
     vi.mocked(diary.runMoneyAgent).mockResolvedValue({kind:'clarify',text:'Check the listed amounts.',title:'Check totals',rows:[]})

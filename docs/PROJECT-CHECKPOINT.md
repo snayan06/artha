@@ -1,6 +1,15 @@
 # Artha project checkpoint
 
-Updated: 16 December 2026 (mixed purchases and received refunds)
+Updated: 27 December 2026 (dated payment rows and possible repeat visits)
+
+**Reviewing a pasted list:** Each row can have its own date, account and optional
+India time. No total or special command is needed. The model reads the list; the
+server checks each amount and date against the source, then reads only the
+owner's posted payments on those dates. Exact matches use one receipt each.
+A repeated row with no distinguishing time gets a visible skip-or-save choice.
+Different times can represent separate visits. Confirming a timed draft keeps
+the supplied time; an omitted time is never treated as evidence of a second visit.
+Pasting a list alone cannot change a balance.
 
 **Mixed diary and request diagnostics:** Text and a reviewed single-day screenshot
 feed one list comparison. Credits stay out of spending, printed totals are not

@@ -13,6 +13,17 @@ export function isValidTransactionDate(value: string): boolean {
   return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d
 }
 
+export function isLedgerClock(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+}
+
+const ledgerDay = new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Kolkata'})
+export function indiaLedgerDay(value: string): string {
+  if (isValidTransactionDate(value)) return value
+  const instant = new Date(value)
+  return Number.isNaN(instant.getTime()) ? '' : ledgerDay.format(instant)
+}
+
 export function localDateOffset(days: number, from = new Date()): string {
   const date = new Date(from.getFullYear(), from.getMonth(), from.getDate() + days)
   return formatLocalDate(date)
