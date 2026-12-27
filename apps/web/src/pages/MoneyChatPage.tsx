@@ -16,6 +16,7 @@ import { QuickAddPage } from './QuickAddPage'
 import { restoreReviewAnnotations } from '../lib/storedAnnotations'
 import { MoneyDashboard } from './MoneyDashboard'
 import { MoneyPendingEntry } from './MoneyPendingEntry'
+import { MoneyListReview } from './MoneyListReview'
 import { MoneyAnswer as Answer, MoneyAssistantPanel } from './MoneyAssistantPanel'
 import { MoneyScreenshot, ScreenshotUnavailable, type AttachmentControls } from './MoneyScreenshot'
 import { ConnectionContext } from '../lib/network'
@@ -165,13 +166,14 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     if (connection === 'unreachable') controllers.current.forEach(c => c.abort('connection-lost'))
   }, [connection])
   const [editing, setEditing] = useState<{row: DiaryRow; draft: TransactionDraft} | null>(null)
+  const [listReview,setListReview]=useState<{parentId:string;cached:DiaryRow[]}|null>(null)
   const [duplicate,setDuplicate]=useState<{row:DiaryRow;draft:TransactionDraft;existing:{id:string;label:string}}|null>(null)
   const [replyChoices,setReplyChoices]=useState<{row:DiaryRow;account:CaptureContext['accounts'][number]}[]>([])
   const duplicateLock=useRef(false)
   const [epoch, setEpoch] = useState(0), [changedLedger, setChangedLedger] = useState(0)
   const gen = useRef(0), live = useRef(true), postingLock = useRef(false), sendAttempt = useRef<{id:string;text:string}|null>(null)
   const activeView = useRef(view), activeQuery = useRef(query), scopeRef = useRef(scope)
-  const viewport = useChatViewport(!editing && !dashboard && view === 'recent', visibleRows.length ? visibleRows[0].id+':'+visibleRows[0].version : '',loading,pendingOnly?'pending':view)
+  const viewport = useChatViewport(!editing && !listReview && !dashboard && view === 'recent', visibleRows.length ? visibleRows[0].id+':'+visibleRows[0].version : '',loading,pendingOnly?'pending':view)
   const lastLoad = useRef('')
   const updatesDuringLoad = useRef<Map<string,DiaryRow> | null>(null)
   useEffect(() => { activeView.current = view; activeQuery.current = query; scopeRef.current = scope }, [view, query, scope])
@@ -244,17 +246,20 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
         if (!live.current) return
         const ready = note.status === 'pending' && note.version === 1 && note.draft == null
           ? await patchBatchRow(note,'pending',item.needs_review
-            ? {format:'unverified-line-v1',batchParent:parent.id,sharedDay:item.shared_day ?? null}
-            : {format:'review-v1',batchParent:parent.id,value:suggestedDraft(note,item.draft,context),
-              ...(plan.reconciliation?{comparison:item.comparison,accountGroundedV1:!!item.draft.account_id}:{})},null)
+            ? {format:'unverified-line-v1',batchParent:parent.id,listReviewV1:true,sharedDay:item.shared_day ?? null}
+            : {format:'review-v1',batchParent:parent.id,listReviewV1:true,value:suggestedDraft(note,item.draft,context),
+              ...(plan.reconciliation?{comparison:item.comparison,accountGroundedV1:!!item.draft.account_id,
+                ...(item.comparison==='possible' && item.match_context?{match_context:item.match_context}:{})}:{})},null)
           : note
         update(ready)
       }
       if (!live.current) return
       const missing=plan.items.filter(item=>item.needs_review).length
       const reply = plan.reconciliation ? plan.reconciliation+' Review the remaining drafts before saving.' : missing ? `${plan.items.length-missing} ready to review. ${missing} need a closer look. Nothing has been added to your ledger.`
-        : `${plan.items.length} separate drafts prepared. Review and save each purchase individually.`
-      update(await patchBatchRow(parent,'answered',null,reply))
+        : `${plan.items.length} separate drafts prepared. Select the purchases you want to save.`
+      // Keep the verified positions in the original message. Child drafts can
+      // then be opened past a history-page boundary or after a partial save.
+      update(await patchBatchRow(parent,'answered',plan,reply))
       if (live.current) { trackUsage('batch_ready'); setNotice(reply) }
     } catch {
       // Leave the saved plan resumable here and after a reload. A replay cannot
@@ -442,6 +447,9 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     } catch {setDuplicate(null);setEditing(null);reload();setError('Couldn’t verify that change. Check the draft before retrying.')}
     finally {duplicateLock.current=false;setPosting(false)}
   }
+  if(listReview && !dashboard) return <MoneyListReview key={listReview.parentId} {...listReview} ctx={context} connected={connected} restore={resumeDraft}
+    onRow={update} onLedger={()=>{setChangedLedger(n=>n+1);onConfirmed()}} onReceipt={openReceipt}
+    onBack={row=>{if(row){update(row);viewport.remember(row.id)}setListReview(null)}}/>
   if(duplicate && !dashboard) return <section className="money-workspace money-match"><header className="money-heading"><h1>Already recorded?</h1>
     <p>You already have a {duplicate.draft.kind==='credit'?'refund':'payment'} with this amount, account and date.</p></header>
     <div className="money-entry"><div className="money-entry-heading"><h2>{duplicate.existing.label}</h2><strong>{formatMoney(duplicate.draft.amountPaise)}</strong></div>
@@ -498,6 +506,16 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
     return <div className="money-warning" role="alert"><p>{failure.message}</p><button type="button" disabled={!connected} onClick={()=>void run(failure.row,failure.scope,failure.dashboard,failure.batch)}>{failure.batch?'Retry preparing drafts':'Retry assistant'}</button></div>
   }
   const progress = (id:string,label:string) => <div key={id} className="money-actions"><span role="status">{label}</span><button type="button" onClick={()=>controllers.current.get(id)?.abort()}>Stop</button></div>
+  // Show the action near the newest child as well as the original message.
+  // With a long paste the original message may be on an older history page.
+  const listActionAt=new Map<string,string>(), seenLists=new Set<string>()
+  if(view==='recent' && !dashboard) for(const r of visibleRows){
+    const d=r.draft
+    if (r.status==='answered' && isAgentBatch(d)){listActionAt.set(r.id,r.id);continue}
+    if(!d || typeof d!=='object' || !('listReviewV1' in d) || d.listReviewV1!==true || !('batchParent' in d) || typeof d.batchParent!=='string' || seenLists.has(d.batchParent))continue
+    const parent=rows.find(x=>x.id===d.batchParent)
+    if(!parent || parent.status==='answered' && isAgentBatch(parent.draft)){listActionAt.set(r.id,d.batchParent);seenLists.add(d.batchParent)}
+  }
   return <div ref={viewport.frame} className={'money-workspace'+(!dashboard && view==='recent' ? ' money-chat-frame'+(viewport.pageFlow?' money-chat-page-flow':'') : '')}>
     <header className="money-heading"><div className="money-heading-row"><h1>{dashboard ? 'Dashboard' : view === 'archive' ? 'Chat archive' : 'Money chat'}</h1>
       {!dashboard && view==='recent' && (!!pendingCount || pendingOnly) && <button className="money-tools-link" aria-pressed={pendingOnly} onClick={()=>setPendingOnly(v=>!v)}>{pendingOnly?'All messages':`Drafts (${pendingCount}${more?'+':''})`}</button>}
@@ -553,6 +571,9 @@ export function MoneyChatPage({ ownerId, dashboard = false, initialQuestion = ''
               onSkip={async()=>{update(await patchDiary(row,'cancelled',null,null));setNotice('Skipped.');input.current?.focus({preventScroll:true})}}
               onRetry={consent && provider && !row.draft && failure?.row.id!==row.id ? ()=>void run(row,initialScope(),false) : undefined}/>
           : <p>{row.reply || 'This reply is unavailable.'}</p>}
+          {listActionAt.has(row.id) && <button type="button" disabled={!connected} onClick={()=>{
+            viewport.remember(row.id);setListReview({parentId:listActionAt.get(row.id)!,cached:rows})
+          }}>Review purchases together</button>}
           {row.status==='pending' && retryAssistant(row.id)}
           {traces[row.id] && <details className="money-request-details"><summary>Request details</summary>
             <p>{traces[row.id].status === 'running' ? 'Last update from the server' : 'Server result: '+traces[row.id].status} · {(traces[row.id].elapsed_ms/1000).toFixed(1)} s</p>

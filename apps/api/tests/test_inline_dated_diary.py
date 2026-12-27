@@ -5,8 +5,9 @@ from datetime import date
 import pytest
 from test_expense_reconciliation import BANK, CARD, CATALOG, Model, entry
 
-from artha_api.expense_reconciliation import Fact, Understanding, reconcile
+from artha_api.expense_reconciliation import Fact, Understanding, purchase_category, reconcile
 from artha_api.money_agent_routes import itemized_input
+from artha_api.schemas import CaptureContextResponse
 
 
 def sample(intent="review_missing", clock=True):
@@ -62,6 +63,7 @@ async def test_inline_dates_check_each_posted_payment_once(clock, intent):
     assert "2 already recorded; 2 missing; 1 possible" in reply["text"]
     if intent == "compare_only":
         assert reply["kind"] == "answer" and "items" not in reply
+        assert "Similar entry already in ledger: Dock ticket · ₹47" in reply["text"]
         return
     bag, snack, ferry = reply["items"]
     assert [bag["comparison"], snack["comparison"], ferry["comparison"]] == [
@@ -70,6 +72,11 @@ async def test_inline_dates_check_each_posted_payment_once(clock, intent):
         "possible",
     ]
     assert snack["draft"]["occurred_on"] == "2026-05-06"
+    assert "match_context" not in bag and "match_context" not in snack
+    assert ferry["match_context"] == (
+        "Similar entry already in ledger: Dock ticket · ₹47 · 03 May 2026 · "
+        "time not recorded · Cedar Rewards"
+    )
     assert ferry["text"] == lines[3] and ferry["draft"]["amount_paise"] == 4700
     assert ferry["draft"].get("occurred_time") == ("19:43" if clock else None)
 
@@ -104,6 +111,12 @@ async def test_two_visits_are_not_discarded_and_an_unknown_time_is_not_proof(lat
     a, b = result["items"][:2]
     assert a["comparison"] == "missing" and b["comparison"] == status
     assert ("more than once" in result["text"]) == (status == "possible")
+    if status == "possible":
+        assert b["match_context"] == (
+            "Also in this list: Locker · ₹29 · 03 May 2026 · 19:48 IST · Cedar Rewards"
+        )
+    else:
+        assert "match_context" not in b
 
 
 async def test_one_posted_payment_does_not_silently_absorb_two_pasted_rows():
@@ -121,3 +134,96 @@ async def test_same_saved_amount_at_a_different_time_still_offers_review():
     reply, _ = await compare(lines, proposal)
     assert reply["items"][0]["draft"]["description"] == "Tram"
     assert reply["items"][0]["comparison"] == "possible"
+    assert "19:48 IST" in reply["items"][0]["match_context"]
+    assert reply["items"][0]["draft"]["occurred_time"] == "20:12"
+
+
+async def test_untimed_first_visit_stays_visible_when_later_time_matches_ledger():
+    lines, proposal = sample()
+    lines[0] = lines[0].removesuffix(" — 7:48 PM")
+    lines[1] = lines[1].replace("Bag", "Tram") + " — 7:48 PM"
+    proposal.purchases[1].purchase = "Tram"
+    reply, _ = await compare(lines, proposal)
+    untimed = reply["items"][0]
+    assert untimed["comparison"] == "possible" and "occurred_time" not in untimed["draft"]
+    assert untimed["match_context"].startswith("Also in this list: Tram")
+    assert "19:48 IST" in untimed["match_context"]
+
+
+async def test_ledger_evidence_uses_actual_other_account_and_noon_placeholder_is_not_a_time():
+    lines, proposal = sample()
+
+    async def read(day):
+        if day.day == 3:
+            return [dict(entry("Tram", 29, BANK), occurred_at="2026-05-03T12:00:00Z")]
+        return []
+
+    reply = await reconcile("\n".join(lines), date(2026, 5, 7), Model([proposal]), CATALOG, read)
+    tram = reply["items"][0]
+    assert tram["comparison"] == "possible" and tram["draft"]["account_id"] == CARD
+    assert tram["match_context"] == (
+        "Similar entry already in ledger: Tram · ₹29 · 03 May 2026 · time not recorded · Birch Bank"
+    )
+
+
+@pytest.mark.parametrize(
+    ("merchant", "catalogue", "expected"),
+    [
+        ("Station parking", ["Transport", "Fuel"], "Transport"),
+        ("Parking fee", ["Transport", "Parking"], None),
+        ("Petrol", ["Fuel"], "Fuel"),
+        ("Diesel", ["Petrol"], None),
+        ("Car fuel", ["Food & Dining", "Transportation"], "Transportation"),
+        ("Petrol pump", ["Transport", "Fuel"], None),
+        ("Fuel", ["Dining"], None),
+        ("Parking cafe", ["Transport"], None),
+        ("Parking fine", ["Transport"], None),
+        ("Petrol station snack", ["Transport"], None),
+    ],
+)
+def test_transport_suggestions_require_a_clear_item_and_one_catalogue_choice(
+    merchant, catalogue, expected
+):
+    assert purchase_category("₹50 — " + merchant, None, catalogue, merchant=merchant) == expected
+
+
+async def test_review_uses_expense_categories_only_and_respects_a_written_category():
+    lines = [
+        "3 May",
+        "Parking — ₹50 (Cedar CC)",
+        "Petrol — ₹70 (Work costs | Cedar CC)",
+        "Car fuel — ₹60 (Holiday | Cedar CC)",
+        "Coffee — ₹20 (Fuel Bank)",
+    ]
+    parsed = Understanding(
+        intent="review_missing",
+        day="3 May",
+        checks=[],
+        question="",
+        purchases=[
+            Fact(source=f"#{i + 2}", purchase=m, account="Fuel Bank" if i == 3 else "Cedar CC")
+            for i, m in enumerate(["Parking", "Petrol", "Car fuel", "Coffee"])
+        ],
+    )
+    ctx = CaptureContextResponse.model_validate(
+        {
+            **CATALOG.model_dump(),
+            "categories": [
+                {"id": "a", "name": "Transport", "kind": "expense"},
+                {"id": "b", "name": "Work costs", "kind": "both"},
+                {"id": "c", "name": "Fuel", "kind": "income"},
+            ],
+        }
+    )
+
+    async def empty(day):
+        assert day == date(2026, 5, 3)
+        return []
+
+    reply = await reconcile("\n".join(lines), date(2026, 5, 7), Model([parsed]), ctx, empty)
+    assert [i["draft"]["category"] for i in reply["items"]] == [
+        "Transport",
+        "Work costs",
+        None,
+        None,
+    ]

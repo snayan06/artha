@@ -1,7 +1,8 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Transaction } from '../types'
+import { TransactionRow } from '../components/TransactionRow'
 import { TransactionsPage } from './TransactionsPage'
 
 const transactions: Transaction[] = [
@@ -23,8 +24,55 @@ const transactions: Transaction[] = [
   }
 ]
 
-describe('TransactionsPage account activity filter', () => {
+describe('TransactionsPage', () => {
   afterEach(cleanup)
+
+  it('groups by the transaction day in India, newest first, without sorting rows by entry time or merchant', () => {
+    const entries = [
+      { ...transactions[0], occurredAt: '2026-12-31T18:29:59Z', recordedAt: '2027-01-02T13:00:00Z' },
+      { ...transactions[1], occurredAt: '2026-12-31T18:30:00Z' },
+      { ...transactions[2], occurredAt: '2027-01-01' }
+    ]
+    render(<TransactionsPage transactions={entries} demoMode={false} />)
+    expect(screen.getAllByRole('heading', {level: 2}).map(node => node.textContent)).toEqual(['Fri, 1 Jan 2027', 'Thu, 31 Dec 2026'])
+    const newDay = screen.getByRole('list', {name: 'Fri, 1 Jan 2027'})
+    expect(within(newDay).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual([
+      'View Self transfer transaction details', 'View Dinner transaction details'
+    ])
+    expect(screen.getByText('2 shown')).toBeInTheDocument()
+    expect(screen.queryByText('1 Jan')).not.toBeInTheDocument()
+    expect(within(screen.getByRole('list', {name: 'Thu, 31 Dec 2026'})).getByText('Groceries')).toBeInTheDocument()
+  })
+
+  it('keeps the date on standalone rows outside the grouped activity list', () => {
+    render(<TransactionRow transaction={transactions[0]} compact />)
+    expect(screen.getByText('5 Aug')).toBeInTheDocument()
+  })
+
+  it('keeps the chosen day while loading older pages and merges same-day entries into the existing group', async () => {
+    const user = userEvent.setup()
+    const onLoadMore = vi.fn().mockResolvedValue(undefined)
+    const props = { demoMode: false, onLoadMore }
+    const { rerender } = render(<TransactionsPage {...props} hasMore transactions={[transactions[0]]} />)
+    fireEvent.change(screen.getByLabelText('Filter by transaction date in India'), {target: {value: '2026-08-04'}})
+    expect(screen.getByText('No matches in the activity shown')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', {name: 'Load older activity'}))
+    expect(onLoadMore).toHaveBeenCalledOnce()
+    rerender(<TransactionsPage {...props} hasMore transactions={transactions} />)
+    expect(screen.getAllByRole('heading', {level: 2})).toHaveLength(1)
+    expect(screen.getByText('1 shown')).toBeInTheDocument()
+    expect(screen.getByText(/Older activity is available/)).toBeInTheDocument()
+    const extra = { ...transactions[2], id: 'next-page', merchant: 'After dinner' }
+    rerender(<TransactionsPage {...props} transactions={[...transactions, extra]} />)
+    const list = screen.getByRole('list', {name: 'Tue, 4 Aug 2026'})
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
+    expect(screen.getByText('2 shown')).toBeInTheDocument()
+    expect(screen.queryByRole('button', {name: 'Load older activity'})).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', {name: 'Clear date filter'}))
+    expect(screen.getAllByRole('heading', {level: 2})).toHaveLength(2)
+    await user.click(within(list).getByRole('button', {name: /View Dinner/}))
+    expect(screen.getByRole('dialog', {name: /transaction details/i})).toBeInTheDocument()
+  })
 
   it('includes both sides of a transfer when filtering by account', async () => {
     const user = userEvent.setup()
@@ -35,6 +83,8 @@ describe('TransactionsPage account activity filter', () => {
     expect(screen.getByText('Self transfer')).toBeInTheDocument()
     expect(screen.queryByText('Groceries')).not.toBeInTheDocument()
     expect(screen.getByText('1 transaction')).toBeInTheDocument()
+    expect(screen.getByText('1 shown')).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', {level: 2})).toHaveLength(1)
   })
 
   it('searches destination account names', async () => {
@@ -101,6 +151,11 @@ describe('TransactionsPage account activity filter', () => {
     expect(screen.getByText('1 transaction')).toBeInTheDocument()
     expect(screen.getByText(warning)).toHaveTextContent(/specific search/i)
     expect(screen.getByText(/Net of shown entries/)).toHaveTextContent('−₹500')
+    fireEvent.change(screen.getByLabelText('Filter by transaction date in India'), {target: {value: '2025-01-01'}})
+    expect(screen.getByText('No matches within these 200 results')).toBeInTheDocument()
+    expect(screen.getByText(warning)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', {level: 2})).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', {name: 'Clear date filter'}))
     await user.click(screen.getByRole('button',{name:/^income$/i}))
     expect(screen.getByText('No matches within these 200 results')).toBeInTheDocument()
     expect(screen.getByText(warning)).toBeInTheDocument()

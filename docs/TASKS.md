@@ -22,6 +22,14 @@ India calendar month; the app does not infer a salary or a budget from the bank 
 
 ## Money Chat release and next work
 
+- [x] Show a dated Activity list, a date filter and counts that describe visible results only.
+- [x] Explain the source of possible repeats; keep uncertain payments in individual review.
+- [x] Offer one explicit selection and confirmation screen for newly prepared purchase lists.
+  Recover from receipts if a connection fails; do not resend the whole list.
+- [ ] Future connector for external assistants (MCP): first define owner-scoped preview and
+  receipt tools, explicit per-client permission and a contract shared with the web app.
+  Keep writes in Artha. No connector, external grant or new AI host is enabled by this release.
+
 **Decision:** [Money Chat + Dashboard are the product](MONEY-SYSTEM.md). Retire the alternate home/navigation but retain ledger utilities and old links. Next gates: private hosted text/image acceptance; reviewed historical-spending policy and duplicate-safe backfill. Neither a validated key nor an import preview proves those gates passed.
 
 **Assistant:** [build, acceptance and outstanding items](MONEY-ASSISTANT.md). Keep credentials outside Git; do not confuse the synthetic ADK wiring check with measured Gemini accuracy.

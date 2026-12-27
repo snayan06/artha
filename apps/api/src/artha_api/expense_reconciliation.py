@@ -2,12 +2,12 @@
 
 import asyncio
 import re
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from pydantic import Field
 
@@ -175,10 +175,27 @@ def tender_key(tender: str) -> str:
     return key(_RAIL.sub("", tender))
 
 
-def purchase_category(raw: str, proposed: str | None, categories: list[str]) -> str | None:
+def purchase_category(
+    raw: str, proposed: str | None, categories: list[str], *, merchant: str = ""
+) -> str | None:
     hint = re.search(r"\(([^()|]{1,80})\|[^()|]+\)\s*$", raw)
     if not hint:
-        return proposed if proposed in categories else None
+        # Match the grounded purchase label, never the bank name or a word in a note.
+        # A petrol-station cafe or a parking fine is not a clear transport purchase.
+        label = key(merchant)
+        if re.fullmatch(r"(?:[\w ]+ )?parking(?: (?:fees?|charges?|ticket))?", label):
+            specific = {"parking"}
+        elif re.fullmatch(
+            r"(?:(?:car|bike|scooter|motorcycle) )?(?:fuel|petrol|diesel)"
+            r"(?: (?:refill|pump))?",
+            label,
+        ):
+            specific = {"fuel"} | ({"petrol", "diesel"} & set(label.split()))
+        else:
+            return proposed if proposed in categories else None
+        choices = specific | {"transport"} | report_scope.ALIASES["transport"]
+        fits = [n for n in categories if report_scope.key(n) in choices]
+        return fits[0] if len(fits) == 1 else None
     typed = report_scope.key(hint[1])
     exact = [n for n in categories if report_scope.key(n) == typed]
     if exact:
@@ -608,6 +625,54 @@ def resolve(tender: str, ctx: CaptureContextResponse) -> str | None:
     return str(matches[0].id) if len(matches) == 1 else None
 
 
+@dataclass(frozen=True)
+class MatchEntry:
+    day: date
+    direction: str
+    merchant: str
+    account: str | None
+    amount: int
+    clock: str
+
+    def shared_fields(self, other: Self) -> int:
+        if self.day != other.day or self.direction != other.direction or not self.account:
+            return 0
+        return sum(
+            (
+                key(self.merchant) == key(other.merchant),
+                self.account == other.account,
+                self.amount == other.amount,
+            )
+        )
+
+    def context(self, source: str, accounts: dict[str, str]) -> str:
+        def label(value: str, limit: int) -> str:
+            plain = " ".join("".join(c if c.isprintable() else " " for c in value).split())
+            return plain if len(plain) <= limit else plain[: limit - 1] + "…"
+
+        clock = f"{self.clock} IST" if self.clock else "time not recorded"
+        account = accounts.get(self.account or "", "")
+        # Keep the complete sentence under 240 JavaScript string units, even for
+        # labels consisting entirely of characters represented by surrogate pairs.
+        details = [
+            label(self.merchant, 44),
+            rupees(self.amount),
+            f"{self.day:%d %b %Y}",
+            clock,
+            label(account, 26),
+        ]
+        return source + ": " + " · ".join(filter(None, details))
+
+
+def ledger_clock(stamp: str | None) -> str:
+    if stamp:
+        instant = datetime.fromisoformat(stamp)
+        # Date-only entries use noon UTC. Do not present that as a payment time.
+        if instant.tzinfo is not None and instant.astimezone(UTC).time() != time(12):
+            return instant.astimezone(IST).strftime("%H:%M")
+    return ""
+
+
 async def reconcile(
     message: str,
     today: date,
@@ -723,8 +788,7 @@ async def reconcile(
     # Read only the dates actually mentioned, including for partial recall. Other
     # ledger entries on those days are not errors or part of the user's totals.
     posted_days = await asyncio.gather(*(read_day(d) for d in days))
-    pool: dict[tuple[date, str, int, str], Counter[str]] = defaultdict(Counter)
-    posted_clocks: dict[tuple[date, str, int, str, str], Counter[str]] = defaultdict(Counter)
+    available: list[MatchEntry] = []
     for day, posted in zip(days, posted_days, strict=True):
         if len(posted) > 500:
             return answer(
@@ -739,17 +803,16 @@ async def reconcile(
                 r.get("merchant"), r.get("category")
             ):
                 continue
-            bucket_key = (day, str(r["account_id"]), r["amount_paise"], direction)
-            merchant_key = key(r.get("merchant") or "")
-            pool[bucket_key][merchant_key] += 1
-            if stamp := r.get("occurred_at"):
-                instant = datetime.fromisoformat(stamp)
-                # Date-only legacy entries use 12:00 UTC. This is not clock evidence.
-                if instant.tzinfo is not None and instant.astimezone(UTC).time() != time(12):
-                    posted_clocks[(*bucket_key, merchant_key)][
-                        instant.astimezone(IST).strftime("%H:%M")
-                    ] += 1
-    recorded = 0
+            available.append(
+                MatchEntry(
+                    day,
+                    direction,
+                    r.get("merchant") or "",
+                    str(r["account_id"]),
+                    r["amount_paise"],
+                    ledger_clock(r.get("occurred_at")),
+                )
+            )
     income_categories = {
         key(c.name): c.name for c in ctx.categories if c.kind in ("income", "both")
     }
@@ -761,74 +824,86 @@ async def reconcile(
         ),
         None,
     )
-    seen_pasted: dict[tuple[date, str, str, int, str], set[str]] = defaultdict(set)
-    pending = []
+    accounts = {str(a.id): a.name for a in ctx.accounts}
+    listed = []
     for p in purchases:
-        account = resolve(p.tender, ctx)
         credit = p.kind == "refund"
-        direction = "income" if credit else "expense"
-        description = f"Refund from {p.merchant}" if credit else p.merchant
-        category = refund_category if credit else purchase_category(p.raw, p.category, categories)
-        signature = (p.day, account or tender_key(p.tender), key(description), p.amount, direction)
-        prior_clocks = seen_pasted[signature]
-        clock = p.clock
-        repeated = bool(prior_clocks) and (not clock or "" in prior_clocks or clock in prior_clocks)
-        prior_clocks.add(clock)
-        pending.append((p, category, account, direction, description, repeated))
+        listed.append(
+            MatchEntry(
+                p.day,
+                "income" if credit else "expense",
+                f"Refund from {p.merchant}" if credit else p.merchant,
+                resolve(p.tender, ctx),
+                p.amount,
+                p.clock,
+            )
+        )
     # Reserve timed matches before an undated-time row can use the same receipt.
     # A date-only ledger timestamp does not prove a different printed time is a duplicate.
     matched: set[int] = set()
-    uncertain_clock: set[int] = set()
-    for i in sorted(range(len(pending)), key=lambda i: not pending[i][0].clock):
-        p, _, account, direction, description, _ = pending[i]
-        bucket_key = (p.day, account or "", p.amount, direction)
-        merchant_key = key(description)
-        if not account or pool[bucket_key][merchant_key] <= 0:
-            continue
-        times = posted_clocks[(*bucket_key, merchant_key)]
-        if p.clock and not times[p.clock]:
-            uncertain_clock.add(i)
-        else:
-            if p.clock:
-                times[p.clock] -= 1
-            pool[bucket_key][merchant_key] -= 1
-            matched.add(i)
-            recorded += 1
-    remaining = [(row, i in uncertain_clock) for i, row in enumerate(pending) if i not in matched]
+    for i in sorted(range(len(listed)), key=lambda i: not listed[i].clock):
+        row = listed[i]
+        for j, receipt in enumerate(available):
+            if row.shared_fields(receipt) == 3 and (not row.clock or row.clock == receipt.clock):
+                matched.add(i)
+                available.pop(j)  # Each receipt can cover only one pasted row.
+                break
     items: list[dict[str, Any]] = []
     possible = unknown = repeated_count = 0
-    for (p, category, account, direction, description, repeated), time_uncertain in remaining:
+    for i, (p, row) in enumerate(zip(purchases, listed, strict=True)):
+        if i in matched:
+            continue
         state = "missing"
-        if not account:
+        context = ""
+        if not row.account:
             state = "account"
             unknown += 1
-        elif (
-            repeated
-            or time_uncertain
-            or pool[(p.day, account, p.amount, direction)].total() > 0
-            or any(
-                d == p.day
-                and movement == direction
-                and labels.get(key(description), 0) > 0
-                and (a == account or amount == p.amount)
-                for (d, a, amount, movement), labels in pool.items()
+        else:
+            # The other pasted occurrence might come later if its exact time secured a receipt.
+            repeat = next(
+                (
+                    other
+                    for j, other in enumerate(listed)
+                    if j != i
+                    and (j < i or j in matched)
+                    and row.shared_fields(other) == 3
+                    and (not row.clock or not other.clock or row.clock == other.clock)
+                ),
+                None,
             )
-        ):
-            state = "possible"
-            possible += 1
-            repeated_count += int(repeated)
+            if repeat:
+                context = repeat.context("Also in this list", accounts)
+                repeated_count += 1
+            else:
+                # Three equal fields with an unverified time outrank a two-field resemblance.
+                score, candidate = max(
+                    ((row.shared_fields(r), r) for r in available),
+                    key=lambda pair: pair[0],
+                    default=(0, row),
+                )
+                if score >= 2:
+                    context = candidate.context("Similar entry already in ledger", accounts)
+            if context:
+                state = "possible"
+                possible += 1
+        category = (
+            refund_category
+            if p.kind == "refund"
+            else purchase_category(p.raw, p.category, categories, merchant=p.merchant)
+        )
         items.append(
             {
                 "text": p.raw,
                 "comparison": state,
+                **({"match_context": context} if context else {}),
                 "draft": {
-                    "kind": direction,
-                    "description": description,
+                    "kind": row.direction,
+                    "description": row.merchant,
                     "amount_paise": p.amount,
                     "category": category,
                     "occurred_on": p.day.isoformat(),
                     **({"occurred_time": p.clock} if p.clock else {}),
-                    "account_id": account,
+                    "account_id": row.account,
                     "tags": list(grounded_chat_tags(p.raw, p.merchant, category))[:8]
                     if p.kind == "expense"
                     else [],
@@ -851,7 +926,7 @@ async def reconcile(
         )
     checked += ". "
     summary = (
-        checked + f"{recorded} already recorded; {len(items) - possible - unknown} missing; "
+        checked + f"{len(matched)} already recorded; {len(items) - possible - unknown} missing; "
         f"{possible} possible matches; {unknown} need a payment account."
     )
     if validated.matching_totals and not validated.discrepancies:
@@ -878,6 +953,7 @@ async def reconcile(
             [
                 (f"{p['draft']['occurred_on']} " if len(days) > 1 else "")
                 + f"{p['draft']['description']} ({p['comparison']})"
+                + (f" — {p['match_context']}" if "match_context" in p else "")
                 for p in items
             ],
             limit,

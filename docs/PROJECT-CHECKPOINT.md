@@ -1,6 +1,14 @@
 # Artha project checkpoint
 
-Updated: 27 December 2026 (dated payment rows and possible repeat visits)
+Latest handoff: grouped purchase review and dated Activity
+
+Newly prepared purchase lists keep their original review after reload. Open **Review
+purchases together**, select the ready purchases and confirm the displayed count and
+total. Nothing is selected on opening. A fresh check can still hold a possible repeat;
+you can inspect each saved receipt in Activity. There is no all-or-nothing batch write.
+Activity groups rows by the India transaction date. [Release scope, recovery and
+verification](artifacts/qa/purchase-list-review.md). No model hosting or ledger migration
+is required for this change.
 
 **Reviewing a pasted list:** Each row can have its own date, account and optional
 India time. No total or special command is needed. The model reads the list; the
