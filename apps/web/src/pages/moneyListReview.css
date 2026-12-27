@@ -1,0 +1,9 @@
+.money-list-review {max-width:40rem;}
+.money-list-review > p,.money-list-review > .money-actions {margin-block:.8rem;}
+.money-list-items {list-style:none;margin:1rem 0;padding:0;border-block-start:1px solid var(--money-line);}
+.money-list-items li {border-block-end:1px solid var(--money-line);padding:.6rem .25rem;}
+.money-list-items label {display:flex;align-items:center;gap:.75rem;min-height:44px;cursor:pointer;}
+.money-list-items input {flex:none;width:1.2rem;height:1.2rem;accent-color:var(--money-green);}
+.money-list-items small {display:block;color:var(--money-muted);margin-top:.15rem;}
+.money-list-items li {overflow-wrap:anywhere;}
+.money-comparison-details summary {cursor:pointer;color:var(--money-muted);font-size:.9rem;min-height:44px;padding-block:.65rem;}

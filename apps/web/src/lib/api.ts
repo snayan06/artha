@@ -763,10 +763,13 @@ let demoManagedAccounts: ManagedAccount[] = [
   { id: 'demo-hdfc-card', name: 'HDFC Card', kind: 'credit_card', currency: 'INR', openingBalancePaise: -24_000, currentBalancePaise: -24_000, creditLimitPaise: 500_000, statementDay: 5, paymentDueDay: 25, isArchived: false }
 ]
 
-export async function getManagedAccounts(): Promise<ManagedAccount[]> {
+export async function getManagedAccounts(options?: {requirePaymentDetails?:boolean}): Promise<ManagedAccount[]> {
   if (DEMO_MODE) return demoManagedAccounts.map((account) => ({ ...account }))
   const raw = await request<unknown>('/api/v1/accounts?include_archived=true')
   return (Array.isArray(raw) ? raw : []).flatMap((item) => {
+    // A display fallback cannot establish the currency or active status for a write.
+    if (options?.requirePaymentDetails && (!isJsonObject(item) || typeof item.currency!=='string' ||
+        !/^[A-Z]{3}$/.test(item.currency) || typeof item.is_archived!=='boolean')) return []
     const account = mapManagedAccount(item)
     return account ? [account] : []
   })

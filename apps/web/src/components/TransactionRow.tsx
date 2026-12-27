@@ -3,13 +3,14 @@ import { categoryEmoji } from '../lib/categoryEmoji'
 import type { Transaction } from '../types'
 import { formatMoney } from '../lib/money'
 
-export function TransactionRow({ transaction, compact = false, onSelect }: { transaction: Transaction; compact?: boolean; onSelect?: () => void }) {
+const rowDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' })
+
+export function TransactionRow({ transaction, compact = false, showDate = true, onSelect }: { transaction: Transaction; compact?: boolean; showDate?: boolean; onSelect?: () => void }) {
   const isIncome = transaction.kind === 'credit'
   const isTransfer = transaction.kind === 'transfer'
   const isSettlement = transaction.kind === 'settlement'
   const isAdjustment = transaction.kind === 'adjustment'
   const isIncoming = isIncome || ((isSettlement || isAdjustment) && transaction.movementDirection === 'in')
-  const date = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' }).format(new Date(`${transaction.occurredAt}T12:00:00`))
   const content = (
     <>
       <div className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl text-lg ${isIncoming ? 'bg-moss-100 text-moss-800' : 'bg-[#f2f3ef] dark:bg-night-raised'}`} aria-hidden>
@@ -27,7 +28,7 @@ export function TransactionRow({ transaction, compact = false, onSelect }: { tra
             {isTransfer ? <ArrowLeftRight className="h-3 w-3" aria-hidden="true" /> : isIncoming ? <ArrowDownLeft className="h-3 w-3" aria-hidden="true" /> : <ArrowUpRight className="h-3 w-3" aria-hidden="true" />}
             <span className="truncate">{isTransfer ? `${transaction.account} → ${transaction.destinationAccount ?? 'Destination account'}` : `${transaction.category} · ${transaction.account}`}</span>
           </p>
-          <span className="shrink-0">{date}</span>
+          {showDate && <span className="shrink-0">{rowDate.format(new Date(`${transaction.occurredAt}T12:00:00`))}</span>}
         </div>
         {transaction.memberSplits.length > 0 && (
           <div className="mt-2 flex items-center gap-1.5 text-[11px] font-semibold text-moss-700">

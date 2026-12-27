@@ -3,7 +3,7 @@ import { CategoryLabel } from '../components/CategoryLabel'
 import { categoryOptionText } from '../lib/categoryEmoji'
 import { Ellipsis } from 'lucide-react'
 import { formatMoney } from '../lib/money'
-import { indiaDate, isBatchChildId, isRefundDescription } from '../lib/moneyChat'
+import { indiaDate, isBatchChildId, isMatchContext, isRefundDescription } from '../lib/moneyChat'
 import { isValidTransactionDate } from '../lib/date'
 import { AppLink } from '../lib/router'
 import { isCardPurchase, namedPurchaseCard } from '../lib/cardPurchase'
@@ -58,13 +58,16 @@ export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, on
     try { await action() } catch { setError(failure) } finally { locked.current = false; setBusy(false) }
   }
   const possibleMatch = !!stored && typeof stored==='object' && 'comparison' in stored && stored.comparison==='possible'
+  const matchContext = possibleMatch && 'match_context' in stored && isMatchContext(stored.match_context)
+    ? stored.match_context : null
   const options = !addingCard && !possibleMatch && <details className="money-entry-options"><summary aria-label="Entry options" title="Entry options"><Ellipsis size={19} aria-hidden="true"/></summary>
     <button disabled={busy || !connected} onClick={()=>void act(onSkip,'Couldn’t skip this entry. Try again.')}>Skip this entry</button></details>
   return <div className="money-entry" data-expense-note={id}>
     <small className="money-muted">Unsaved draft</small>
     {possibleMatch && <div className="money-warning">
       <strong>{refund?'Same refund or a separate one?':'Same payment or a separate one?'}</strong>
-      <p>There’s a similar entry in your list or ledger. If this was separate, review and save it below.</p>
+      {matchContext && <p>{matchContext}</p>}
+      <p>{matchContext ? 'If this was separate, review and save it below.' : 'There’s a similar entry in your list or ledger. If this was separate, review and save it below.'}</p>
       <button type="button" disabled={busy || !connected} onClick={()=>void act(onSkip,'Couldn’t skip this entry. Try again.')}>Same {refund?'refund':'payment'} — skip this entry</button>
     </div>}
     {valid ? <>

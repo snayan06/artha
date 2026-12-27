@@ -31,6 +31,8 @@ Use lowercase kebab-case and include the milestone or date when useful:
 
 ## Current artifacts
 
+- [Review a purchase list together, resolve possible repeats, and find the receipts by date](qa/purchase-list-review.md)
+
 - [Money Chat practice scenarios: purchases, reports, screenshots and duplicate review](qa/2026-12-08-money-chat-practice.md)
 - [Checking a day’s expense list against the ledger](qa/2026-12-14-expense-list.md)
 

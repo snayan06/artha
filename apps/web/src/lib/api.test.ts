@@ -51,6 +51,19 @@ describe('FastAPI adapter', () => {
     await expect(getAccountPosition()).resolves.toMatchObject({available:5400,owed:750,cardCredit:220})
   })
 
+  it('requires explicit account currency and archive status for a payment review', async () => {
+    vi.stubEnv('VITE_API_URL','https://api.artha.test')
+    vi.stubEnv('VITE_DEMO_MODE','false')
+    const base={kind:'bank',name:'Fixture bank'}
+    const rows=[{...base,id:'missing-currency',is_archived:false},{...base,id:'missing-status',currency:'INR'},
+      {...base,id:'bad-currency',currency:'',is_archived:false},{...base,id:'foreign',currency:'USD',is_archived:false},
+      {...base,id:'active',currency:'INR',is_archived:false}]
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify(rows))))
+    const {getManagedAccounts}=await import('./api')
+    expect((await getManagedAccounts({requirePaymentDetails:true})).map(a=>[a.id,a.currency])).toEqual([['foreign','USD'],['active','INR']])
+    expect((await getManagedAccounts()).map(a=>a.id)).toContain('missing-currency')
+  })
+
   it('accepts the exact unified-intent route contract', async () => {
     vi.stubEnv('VITE_API_URL', 'https://api.artha.test')
     vi.stubEnv('VITE_DEMO_MODE', 'false')
