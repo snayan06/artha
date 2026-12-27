@@ -5,14 +5,14 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import Field
 
 from . import report_scope
-from .money_agent import Planner, Shape
+from .money_agent import IST, Planner, Shape
 from .money_capture_values import date_heading
 from .refund_evidence import posted_refund_label
 from .schemas import CaptureContextResponse
@@ -81,6 +81,42 @@ class Purchase:
     category: str | None
     day: date
     kind: Literal["expense", "refund"]
+    clock: str = ""
+
+
+_CLOCK = re.compile(r"(?:0?[1-9]|1[0-2]):[0-5][0-9]\s*[ap]m|(?:[01]?\d|2[0-3]):[0-5][0-9]", re.I)
+
+
+@dataclass(frozen=True)
+class ColumnRow:
+    amount: str
+    date_text: str
+    day: date
+    labels: list[str]
+    clock: str
+
+
+def column_row(raw: str, today: date) -> ColumnRow | None:
+    """Identify disjoint printed fields; the model still identifies the buying intent and labels."""
+    fields = [s.strip() for s in re.split(r"[—–]|\s+[-|]\s+", raw.strip(" \t•●▪*"))]
+    if not 3 <= len(fields) <= 5 or not all(fields):
+        return None
+    prices = [s for s in fields if MONEY.fullmatch(s) and re.match(r"(?:₹|rs|inr)", s, re.I)]
+    days = [(s, d) for s in fields if (d := date_heading(s, today))]
+    clocks = [s for s in fields if _CLOCK.fullmatch(s)]
+    if len(prices) != 1 or len(days) != 1 or len(clocks) > 1:
+        return None
+    phrase, day = days[0]
+    labels = [s for s in fields if s not in (phrase, prices[0], *clocks)]
+    clock = ""
+    if clocks:
+        components = re.fullmatch(r"(\d+):(\d+)\s*([ap]m)?", clocks[0], re.I)
+        assert components  # validated above
+        hour = int(components[1])
+        if components[3]:
+            hour = hour % 12 + (12 if components[3].lower() == "pm" else 0)
+        clock = f"{hour:02d}:{components[2]}"
+    return ColumnRow(prices[0], phrase, day, labels, clock)
 
 
 def rupees(paise: int) -> str:
@@ -228,6 +264,7 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
     rest = source
     lines = list(re.finditer(r"[^\r\n]+", source))
     lines = [m for m in lines if m[0].strip()]
+    columns = {ln.start(): row for ln in lines if (row := column_row(ln[0], today))}
 
     def consume(quote: str, *, anchors: tuple[str, ...] | None = None) -> tuple[int, str]:
         nonlocal rest
@@ -295,14 +332,33 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
     for phrase in [result.day, *result.additional_days]:
         parsed = date_heading(phrase, today)
         if not parsed:
-            raise ReportIssue("Which date were these purchases made?")
-        headings.append((consume(phrase)[0], parsed))
+            raise ReportIssue(
+                "Which date, including the year, were these purchases made? "
+                "A completed payment cannot have a future date."
+            )
+        if columns:
+            # The date is part of the cited payment. Do not consume it twice.
+            source_day = next(
+                (pos for pos, row in columns.items() if key(row.date_text) == key(phrase)), None
+            )
+            if source_day is None:
+                raise ReportIssue("Which date applies to each payment? Include the year if needed.")
+            headings.append((source_day, parsed))
+        else:
+            headings.append((consume(phrase)[0], parsed))
     headings.sort()
     multiple = len(headings) > 1
 
     def section(position: int) -> tuple[int, date]:
         if not multiple:
             return headings[0]
+        if columns:
+            prior = [r.day for pos, r in columns.items() if pos <= position]
+            if prior:
+                for anchor in headings:
+                    if anchor[1] == prior[-1]:
+                        return anchor
+            raise ReportIssue("Which date applies to this row?")
         for anchor in reversed(headings):
             if anchor[0] <= position:
                 return anchor
@@ -342,10 +398,17 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
                 continue
         position, raw = consume(fact.source, anchors=(fact.purchase, fact.account))
         last_purchase = max(last_purchase, position)
+        col = columns.get(position)
+        if columns and (col is None or not any(h[1] == col.day for h in headings)):
+            raise ReportIssue("I couldn’t verify the full row and date for each payment.")
         start, day = section(position)
         used_sections.add(start)
         label = original_merchant(raw, fact.purchase)
-        price = literal_amount(raw, label)
+        if col and sorted(key(s) for s in col.labels) != sorted(
+            key(s) for s in (label, fact.account) if s
+        ):
+            raise ReportIssue(f"Which description and payment account apply to “{raw[:100]}”?")
+        price = literal_amount(col.amount) if col else literal_amount(raw, label)
         merchant, tender = key(label), tender_key(fact.account)
         anchored = " " + key(raw) + " "
         if (
@@ -381,7 +444,18 @@ def verify(message: str, today: date, result: Understanding) -> VerifiedList:
         else:
             refunds[day] += price
             refunds[None] += price
-        items.append(Purchase(raw, label, fact.account, price, fact.category, day, fact.kind))
+        items.append(
+            Purchase(
+                raw,
+                label,
+                fact.account,
+                price,
+                fact.category,
+                day,
+                fact.kind,
+                col.clock if col else "",
+            )
+        )
     if len(used_sections) != len(headings):
         raise ReportIssue("A date has no verified purchases. Please check the date headings.")
     seen: set[tuple[date | None, str]] = set()
@@ -568,6 +642,10 @@ async def reconcile(
         "Extract direct, non-overlapping verbatim evidence. day = first exact date phrase; "
         "additional_days = all remaining exact date phrases in source order, without the "
         "word Expenses (e.g. day='8 Dec', additional_days=['9 Dec','10 Dec']). "
+        "Dates can instead be printed on EVERY row, before or after the price: list each "
+        "distinct date only once. Cite the whole numbered row, copy the FULL printed account "
+        "including Bank or CC, and keep every repeated purchase even if a time is missing. "
+        "A clock is not a price or a subtotal. No headings or totals are required. "
         "One fact per entry across ALL sections. A list can mix purchases (kind=expense) and "
         "incoming refunds (kind=refund). An entry explicitly tagged '(Refund | bank / UPI)' "
         "means a received refund unless contradicted by its status; an expected/pending refund "
@@ -646,6 +724,7 @@ async def reconcile(
     # ledger entries on those days are not errors or part of the user's totals.
     posted_days = await asyncio.gather(*(read_day(d) for d in days))
     pool: dict[tuple[date, str, int, str], Counter[str]] = defaultdict(Counter)
+    posted_clocks: dict[tuple[date, str, int, str, str], Counter[str]] = defaultdict(Counter)
     for day, posted in zip(days, posted_days, strict=True):
         if len(posted) > 500:
             return answer(
@@ -660,10 +739,16 @@ async def reconcile(
                 r.get("merchant"), r.get("category")
             ):
                 continue
-            pool[(day, str(r["account_id"]), r["amount_paise"], direction)][
-                key(r.get("merchant") or "")
-            ] += 1
-    remaining = []
+            bucket_key = (day, str(r["account_id"]), r["amount_paise"], direction)
+            merchant_key = key(r.get("merchant") or "")
+            pool[bucket_key][merchant_key] += 1
+            if stamp := r.get("occurred_at"):
+                instant = datetime.fromisoformat(stamp)
+                # Date-only legacy entries use 12:00 UTC. This is not clock evidence.
+                if instant.tzinfo is not None and instant.astimezone(UTC).time() != time(12):
+                    posted_clocks[(*bucket_key, merchant_key)][
+                        instant.astimezone(IST).strftime("%H:%M")
+                    ] += 1
     recorded = 0
     income_categories = {
         key(c.name): c.name for c in ctx.categories if c.kind in ("income", "both")
@@ -676,34 +761,62 @@ async def reconcile(
         ),
         None,
     )
+    seen_pasted: dict[tuple[date, str, str, int, str], set[str]] = defaultdict(set)
+    pending = []
     for p in purchases:
         account = resolve(p.tender, ctx)
         credit = p.kind == "refund"
         direction = "income" if credit else "expense"
         description = f"Refund from {p.merchant}" if credit else p.merchant
         category = refund_category if credit else purchase_category(p.raw, p.category, categories)
-        bucket = pool[(p.day, account or "", p.amount, direction)]
-        if account and bucket[key(description)] > 0:
-            bucket[key(description)] -= 1
-            recorded += 1
+        signature = (p.day, account or tender_key(p.tender), key(description), p.amount, direction)
+        prior_clocks = seen_pasted[signature]
+        clock = p.clock
+        repeated = bool(prior_clocks) and (not clock or "" in prior_clocks or clock in prior_clocks)
+        prior_clocks.add(clock)
+        pending.append((p, category, account, direction, description, repeated))
+    # Reserve timed matches before an undated-time row can use the same receipt.
+    # A date-only ledger timestamp does not prove a different printed time is a duplicate.
+    matched: set[int] = set()
+    uncertain_clock: set[int] = set()
+    for i in sorted(range(len(pending)), key=lambda i: not pending[i][0].clock):
+        p, _, account, direction, description, _ = pending[i]
+        bucket_key = (p.day, account or "", p.amount, direction)
+        merchant_key = key(description)
+        if not account or pool[bucket_key][merchant_key] <= 0:
+            continue
+        times = posted_clocks[(*bucket_key, merchant_key)]
+        if p.clock and not times[p.clock]:
+            uncertain_clock.add(i)
         else:
-            remaining.append((p, category, account, direction, description))
+            if p.clock:
+                times[p.clock] -= 1
+            pool[bucket_key][merchant_key] -= 1
+            matched.add(i)
+            recorded += 1
+    remaining = [(row, i in uncertain_clock) for i, row in enumerate(pending) if i not in matched]
     items: list[dict[str, Any]] = []
-    possible = unknown = 0
-    for p, category, account, direction, description in remaining:
+    possible = unknown = repeated_count = 0
+    for (p, category, account, direction, description, repeated), time_uncertain in remaining:
         state = "missing"
         if not account:
             state = "account"
             unknown += 1
-        elif sum(pool[(p.day, account, p.amount, direction)].values()) or any(
-            d == p.day
-            and movement == direction
-            and labels.get(key(description), 0) > 0
-            and (a == account or amount == p.amount)
-            for (d, a, amount, movement), labels in pool.items()
+        elif (
+            repeated
+            or time_uncertain
+            or pool[(p.day, account, p.amount, direction)].total() > 0
+            or any(
+                d == p.day
+                and movement == direction
+                and labels.get(key(description), 0) > 0
+                and (a == account or amount == p.amount)
+                for (d, a, amount, movement), labels in pool.items()
+            )
         ):
             state = "possible"
             possible += 1
+            repeated_count += int(repeated)
         items.append(
             {
                 "text": p.raw,
@@ -714,6 +827,7 @@ async def reconcile(
                     "amount_paise": p.amount,
                     "category": category,
                     "occurred_on": p.day.isoformat(),
+                    **({"occurred_time": p.clock} if p.clock else {}),
                     "account_id": account,
                     "tags": list(grounded_chat_tags(p.raw, p.merchant, category))[:8]
                     if p.kind == "expense"
@@ -742,6 +856,11 @@ async def reconcile(
     )
     if validated.matching_totals and not validated.discrepancies:
         summary += " The totals you supplied match the listed purchases."
+    if repeated_count:
+        summary += (
+            " A payment appears more than once in your list. Skip the repeated row "
+            "if it was one payment, or save it separately if you paid twice."
+        )
 
     def preview(parts: list[str], limit: int) -> str:
         # Keep complete rows and counts; saved chat replies have a 4,000-character limit.

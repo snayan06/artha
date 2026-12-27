@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest'
 import * as api from './api'
 import { confirmDiary, getPrivateReport, indiaDate, runMoneyAgent, type DiaryRow } from './moneyChat'
 import type { TransactionDraft } from '../types'
+import { indiaLedgerDay } from './date'
 
 const turn = '30000000-0000-4000-8000-000000000001'
 describe('saving a reviewed chat expense', () => {
@@ -13,10 +14,13 @@ describe('saving a reviewed chat expense', () => {
       account:'Practice bank',sourceAccountId:'account',category:'Food & Dining',sourceText:row.text,note:'',memberSplits:[],confidence:'review',
       tags:[{name:'Work Meal',normalizedName:'work meal',selected:true,confidence:.5,source:'model_suggested',reviewStatus:'needs_review'}]}
     await confirmDiary(row,draft)
-    await confirmDiary(row,{...draft,tags:[]})
+    await confirmDiary(row,{...draft,tags:[],occurredTimeIST:'00:48'})
     const bodies = call.mock.calls.filter(([url])=>url.endsWith('/confirm')).map(([,init])=>JSON.parse(String(init?.body)))
     expect(bodies[0]).toMatchObject({version:2,draft:{amount_paise:14500,metadata:{version:1,evidence:{},attributes:[]},tags:[{normalized_name:'work meal',review_status:'reviewed'}]}})
     expect(bodies[1].draft.metadata).toBeNull()
+    expect(bodies[0].draft.occurred_at).toBe('2026-12-01T12:00:00Z')
+    expect(bodies[1].draft.occurred_at).toBe('2026-12-01T00:48:00+05:30')
+    expect(indiaLedgerDay(new Date(bodies[1].draft.occurred_at).toISOString())).toBe('2026-12-01')
   })
   it('checks a refund against incoming refunds before posting, but does not compare an ordinary salary with expenses',async()=>{
     const call=vi.spyOn(api,'request').mockResolvedValue({match:{id:'previous',label:'Refund from Fixture rail'}})

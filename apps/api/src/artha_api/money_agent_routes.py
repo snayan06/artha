@@ -417,7 +417,9 @@ def itemized_input(message: str) -> bool:
     """Choose the first model schema, not the user's intent. No money is inferred here."""
     amounts = re.compile(r"(?:₹|\b(?:inr|rs)\.?\s*)\s*\d", re.I)
     lines = [line for line in message.splitlines() if amounts.search(line)]
-    return len(lines) >= 5 and any(":" in line for line in lines)
+    return len(lines) >= 5 or (
+        len(lines) >= 2 and all(re.search(r"[—–]|\s[-|]\s", line) for line in lines)
+    )
 
 
 async def run_turn(
@@ -460,7 +462,7 @@ async def run_turn(
                 "status": "eq.posted",
                 "direction": "in.(expense,income)",
                 "currency": "eq.INR",
-                "select": "merchant,amount_paise,account_id,direction,"
+                "select": "merchant,amount_paise,account_id,direction,occurred_at,"
                 "category:categories!transactions_household_category_fk(name)",
                 "and": f"(occurred_at.gte.{start.isoformat()},occurred_at.lt.{end.isoformat()})",
                 "order": "id.asc",
@@ -489,7 +491,7 @@ async def run_turn(
     if itemized_input(req.message):
         # One model call can both interpret the user's intent and extract the facts.
         # Text layout never grants permission to prepare or save anything.
-        yield "progress", {"text": "Reading the entries and the totals"}
+        yield "progress", {"text": "Checking the entries against your ledger"}
         try:
             result = await reconcile(
                 req.message,

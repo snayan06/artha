@@ -57,14 +57,19 @@ export function MoneyPendingEntry({id, draft, stored, ctx, connected, onEdit, on
     locked.current = true; setBusy(true); setError('')
     try { await action() } catch { setError(failure) } finally { locked.current = false; setBusy(false) }
   }
-  const options = !addingCard && <details className="money-entry-options"><summary aria-label="Entry options" title="Entry options"><Ellipsis size={19} aria-hidden="true"/></summary>
+  const possibleMatch = !!stored && typeof stored==='object' && 'comparison' in stored && stored.comparison==='possible'
+  const options = !addingCard && !possibleMatch && <details className="money-entry-options"><summary aria-label="Entry options" title="Entry options"><Ellipsis size={19} aria-hidden="true"/></summary>
     <button disabled={busy || !connected} onClick={()=>void act(onSkip,'Couldn’t skip this entry. Try again.')}>Skip this entry</button></details>
   return <div className="money-entry" data-expense-note={id}>
     <small className="money-muted">Unsaved draft</small>
-    {stored && typeof stored==='object' && 'comparison' in stored && stored.comparison==='possible' ? <p>{refund?'A refund on this date looks similar. Check the amount and receiving account before saving a separate refund.':'A payment on this date looks similar. Check its name, amount and account before saving this as a separate purchase.'}</p> : null}
+    {possibleMatch && <div className="money-warning">
+      <strong>{refund?'Same refund or a separate one?':'Same payment or a separate one?'}</strong>
+      <p>There’s a similar entry in your list or ledger. If this was separate, review and save it below.</p>
+      <button type="button" disabled={busy || !connected} onClick={()=>void act(onSkip,'Couldn’t skip this entry. Try again.')}>Same {refund?'refund':'payment'} — skip this entry</button>
+    </div>}
     {valid ? <>
       <div className="money-entry-heading"><h2>{draft.merchant}</h2><strong>{formatMoney(draft.amountPaise)}</strong>{options}</div>
-      <p className="money-muted">{draft.kind === 'debit' ? (category ? <CategoryLabel name={category.name}/> : 'Expense') : refund ? 'Refund' : draft.kind === 'credit' ? 'Income' : 'Transfer'} · <time dateTime={draft.occurredAt}>{date}</time></p>
+      <p className="money-muted">{draft.kind === 'debit' ? (category ? <CategoryLabel name={category.name}/> : 'Expense') : refund ? 'Refund' : draft.kind === 'credit' ? 'Income' : 'Transfer'} · <time dateTime={draft.occurredTimeIST ? `${draft.occurredAt}T${draft.occurredTimeIST}:00+05:30` : draft.occurredAt}>{date}{draft.occurredTimeIST && ` · ${draft.occurredTimeIST} IST`}</time></p>
       {simple && tags.length > 0 && <ul className="money-entry-tags" aria-label="Expense tags">{tags.map((tag,i)=><li key={i}>{tag}</li>)}</ul>}
       {simple ? <>
         {!inferredCategory && (categories.length ? <label className="money-entry-field">Category<select name="expense-category" value={categoryChoice} onChange={e=>setCategory(e.target.value)} disabled={busy}>

@@ -4,7 +4,7 @@ import { Button } from '../components/ui'
 import { ApiError } from '../lib/api'
 import { formatMoney } from '../lib/money'
 import { stageName, type MoneyTrace } from '../lib/moneyTrace'
-import { isValidTransactionDate } from '../lib/date'
+import { isLedgerClock, isValidTransactionDate } from '../lib/date'
 import { trackUsage } from '../lib/productUsage'
 import { AppLink, useRouter } from '../lib/router'
 import { addDiary, batchChildId, confirmDiary, getDiary, getMoneyAgentStatus, indiaDate, isAgentBatch, isAnswer, isBatchChildId, isRefundDescription, listDiary, patchDiary, runMoneyAgent } from '../lib/moneyChat'
@@ -44,6 +44,7 @@ function resumeDraft(row: DiaryRow): TransactionDraft {
   if (!['debit','credit','transfer'].includes(v.kind ?? '') || typeof v.merchant !== 'string' || !Number.isSafeInteger(v.amountPaise) ||
       typeof v.category !== 'string' || typeof v.occurredAt !== 'string' || typeof v.account !== 'string') return blank
   return { ...blank, kind: v.kind!, amountPaise: v.amountPaise!, merchant: v.merchant, category: v.category, occurredAt: v.occurredAt,
+    ...(isLedgerClock(v.occurredTimeIST) ? {occurredTimeIST:v.occurredTimeIST} : {}),
     account: v.account, sourceAccountId: typeof v.sourceAccountId === 'string' || typeof v.sourceAccountId === 'number' ? v.sourceAccountId : undefined,
     destinationAccountId: typeof v.destinationAccountId === 'string' || typeof v.destinationAccountId === 'number' ? v.destinationAccountId : undefined,
     destinationAccount: typeof v.destinationAccount === 'string' ? v.destinationAccount : undefined,
@@ -76,6 +77,7 @@ function suggestedDraft(row: DiaryRow, d: AgentDraft['draft'], ctx: CaptureConte
   const from = ctx.accounts.find(a => a.id === d.account_id), to = ctx.accounts.find(a => a.id === d.to_account_id)
   return { ...emptyDraft(row), kind: d.kind === 'expense' ? 'debit' : d.kind === 'income' ? 'credit' : 'transfer',
     amountPaise: d.amount_paise, merchant: d.description, occurredAt: d.occurred_on, account: from?.name ?? '',
+    ...(isLedgerClock(d.occurred_time) ? {occurredTimeIST:d.occurred_time} : {}),
     sourceAccountId: from?.id, destinationAccountId: to?.id, destinationAccount: to?.name,
     category: d.kind === 'transfer' ? 'Transfer' : ctx.categories.find(c => (c.kind==='both' || c.kind===d.kind) && c.name.toLowerCase() === d.category?.toLowerCase())?.name ?? '',
     tags: [...new Set((d.tags ?? []).map(t => t.toLocaleLowerCase().trim()).filter(Boolean))].map(name => ({ name, normalizedName: name, source: 'model_suggested', reviewStatus: 'needs_review', selected: true, confidence: .5 })) }

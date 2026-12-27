@@ -1,5 +1,5 @@
 import { openMoneyStream, request, toApiDraft } from './api'
-import { isValidTransactionDate } from './date'
+import { isLedgerClock, isValidTransactionDate } from './date'
 import type { TransactionDraft } from '../types'
 
 export type DiaryStatus = 'pending' | 'answered' | 'cancelled' | 'confirmed'
@@ -12,7 +12,7 @@ export type Scope = { month: string; category?: string; account_id?: string; sea
 export type EntrySource = { id: string; label: string; amount_paise: number }
 export type PreviousReport = {operation:ReportQuestion; scope:Scope}
 export type AnswerCard = { kind: 'answer' | 'clarify'; title: string; text: string; rows: EntrySource[]; source_count?: number; amount_paise?: number | null; operation?:ReportQuestion; scope?:Scope; scope_label?:string; calculated_at?:string; destination?:'balances'; surface?:'dashboard'|'chat' }
-export type AgentDraft = { kind: 'draft'; title: string; text: string; account_grounded?:boolean; draft: { kind: 'expense' | 'income' | 'transfer'; amount_paise: number; description: string; occurred_on: string; account_id?: string | null; to_account_id?: string | null; category?: string | null; tags?: string[] }}
+export type AgentDraft = { kind: 'draft'; title: string; text: string; account_grounded?:boolean; draft: { kind: 'expense' | 'income' | 'transfer'; amount_paise: number; description: string; occurred_on: string; occurred_time?: string; account_id?: string | null; to_account_id?: string | null; category?: string | null; tags?: string[] }}
 export type AgentBatch = {kind:'batch_draft'; reconciliation?:string; items:Array<{text:string;draft:AgentDraft['draft'];needs_review?:never;comparison?:'missing'|'possible'|'account'}|{text:string;needs_review:true;shared_day?:string|null;draft?:never}>}
 export type AgentResult = AnswerCard | AgentDraft | AgentBatch
 export type ReportQuestion = 'spending' | 'income' | 'merchants' | 'compare' | 'refunds'
@@ -101,6 +101,7 @@ function draftFields(d: unknown): d is AgentDraft['draft'] {
   return ['expense','income','transfer'].includes(String(d.kind)) && safePaise(d.amount_paise) &&
     d.amount_paise > 0 && d.amount_paise <= 9_999_999_999 && typeof d.description === 'string' && !!d.description.trim() && d.description.length <= 160 &&
     typeof d.occurred_on === 'string' && isValidTransactionDate(d.occurred_on) &&
+    (d.occurred_time === undefined || isLedgerClock(d.occurred_time)) &&
     ['account_id','to_account_id','category'].every(k=>d[k] == null || typeof d[k] === 'string' && d[k].length <= 100) &&
     (d.tags == null || (Array.isArray(d.tags) && d.tags.length <= 8 && d.tags.every(t => typeof t === 'string' && t.length <= 32)))
 }

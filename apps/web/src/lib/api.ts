@@ -1,6 +1,7 @@
 import { demoDashboard, demoTransactions } from '../data/demo'
 import type { AccountSetupInput, AssistantEvidenceTransaction, AssistantReply, AssistantRuntimeStatus, AssistantWidget, CaptureAccount, CaptureCategory, CaptureClarification, CaptureContext, CaptureResult, Dashboard, EntityId, HouseholdMember, LedgerAccount, ManagedAccount, MemberBalance, MonthlyPoint, Transaction, TransactionDraft, UnifiedIntent, UserProfile } from '../types'
 import { parseCaptureLocally } from './capture'
+import { indiaLedgerDay, isLedgerClock } from './date'
 
 const API_URL = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '')
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true'
@@ -327,7 +328,7 @@ function mapTransaction(raw: JsonObject, accountNames: Map<string, string> = new
     destinationAccount: stringValue(raw.destination_account_name, accountNames.get(String(entityId(raw.destination_account_id) ?? '')) ?? '') || undefined,
     destinationAccountId: entityId(raw.destination_account_id),
     movementDirection,
-    occurredAt: stringValue(raw.occurred_at ?? raw.occurredAt, new Date().toISOString()).slice(0, 10),
+    occurredAt: indiaLedgerDay(stringValue(raw.occurred_at ?? raw.occurredAt, new Date().toISOString())),
     recordedAt: typeof raw.created_at === 'string' ? raw.created_at : undefined,
     note: typeof (raw.notes ?? raw.note) === 'string' ? String(raw.notes ?? raw.note) : undefined,
     memberSplits,
@@ -460,7 +461,7 @@ function mapDraft(raw: JsonObject, text: string, memberNames: Map<string, string
     sourceAccountId: entityId(raw.source_account_id),
     destinationAccount: stringValue(raw.destination_account_name, '') || undefined,
     destinationAccountId: entityId(raw.destination_account_id),
-    occurredAt: stringValue(raw.occurred_at ?? raw.occurredAt, new Date().toISOString()).slice(0, 10),
+    occurredAt: indiaLedgerDay(stringValue(raw.occurred_at ?? raw.occurredAt, new Date().toISOString())),
     note: stringValue(raw.notes ?? raw.note, ''),
     memberSplits: mapSplits(raw.splits, memberNames),
     confidence: warningList.length === 0 && (confidence === 'high' || (typeof confidence === 'number' && confidence >= 0.8)) ? 'high' : 'review',
@@ -577,7 +578,7 @@ export function toApiDraft(draft: TransactionDraft): JsonObject {
     paid_by_member_id: null,
     personal_share_paise: draft.amountPaise - memberTotalPaise,
     splits: draft.memberSplits.map((split) => ({ member_id: apiEntityId(split.memberId), amount_paise: split.amountPaise })),
-    occurred_at: `${draft.occurredAt}T12:00:00Z`,
+    occurred_at: isLedgerClock(draft.occurredTimeIST) ? `${draft.occurredAt}T${draft.occurredTimeIST}:00+05:30` : `${draft.occurredAt}T12:00:00Z`,
     notes: draft.note || null,
     source_account_id: draft.sourceAccountId,
     destination_account_id: draft.destinationAccountId ?? null,

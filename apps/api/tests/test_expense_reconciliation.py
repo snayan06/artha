@@ -198,7 +198,10 @@ async def test_multiplicity_all_present_one_missing_or_incomplete_day():
     old = entry("tea", 11, CARD)
     proposal = understanding([fact("Tea – ₹11 (Cedar CC)", "Tea", "Cedar CC")] * 2)
     r, _, _ = await run(text, proposal, posted=[old])
-    assert len(r["items"]) == 1 and r["items"][0]["comparison"] == "missing"
+    # One stored receipt covers one occurrence. The second might be an accidental
+    # repeated paste or a second purchase; keep it visible for the owner's choice.
+    assert len(r["items"]) == 1 and r["items"][0]["comparison"] == "possible"
+    assert "1 already recorded; 0 missing; 1 possible" in r["text"]
     r, _, _ = await run(text, proposal, posted=[old, old])
     assert r["kind"] == "answer" and "2 already recorded; 0 missing" in r["text"]
     r, _, _ = await run(text, proposal, posted=[old] * 501)
