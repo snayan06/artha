@@ -1,5 +1,8 @@
 # Artha task list
 
+Monthly analyst, report revisions, HTML email and custom-date export:
+[tracked capabilities and acceptance checks](artifacts/product/financial-intelligence.md).
+
 Start with [`PROJECT-CHECKPOINT.md`](PROJECT-CHECKPOINT.md) for the current
 handoff and release guard.
 

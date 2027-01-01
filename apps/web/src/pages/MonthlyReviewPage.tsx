@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import { CategoryLabel } from '../components/CategoryLabel'
 import { indiaDate } from '../lib/moneyChat'
 import { formatMoney } from '../lib/money'
+import { request } from '../lib/api'
 import { previousMonth, readReview, validMonth, type MonthlyReport, type ReviewEntry } from '../lib/monthlyReview'
-import { AppLink } from '../lib/router'
+import { AppLink, useRouter } from '../lib/router'
 import './monthlyReview.css'
 
 const monthName = new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'Asia/Kolkata'})
@@ -18,6 +19,47 @@ function EntryList({rows}:{rows:ReviewEntry[]}) {
 }
 function Entries({rows}:{rows:ReviewEntry[]}) {
   return <><EntryList rows={rows.slice(0,5)}/>{rows.length>5 && <details><summary>Show {rows.length-5} more</summary><EntryList rows={rows.slice(5)}/></details>}</>
+}
+function ExportReview({month,today}:{month:string;today:string}) {
+  const {navigate}=useRouter()
+  type Finding={key:string;label:string;count:number;amount_paise:number;denominator_paise:number;entries:string[]}
+  type Analysis={mode:'analyst'|'calculated';findings:Finding[]}
+  const [analysis,setAnalysis]=useState<(Analysis & {start:string;end:string})|null>(null)
+  const last=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).toISOString().slice(0,10)
+  const [start,setStart]=useState(month+'-01'),[end,setEnd]=useState(last<today?last:today)
+  const [busy,setBusy]=useState(false),[notice,setNotice]=useState('')
+  const valid=!!start && !!end && start<=end && end<=today && Date.parse(end)-Date.parse(start)<=365*86400000
+  async function generate(){
+    if(!valid || busy)return
+    setBusy(true);setNotice('');setAnalysis(null)
+    try{
+      const data=await request<Analysis>('/api/v1/money-chat/review-insights?'+new URLSearchParams({start,end,allow_gemini:'true'}),{method:'POST',cache:'no-store'})
+      setAnalysis({...data,start,end})
+    }catch{setNotice('Could not verify the figures for these dates. Please try again.')}
+    finally{setBusy(false)}
+  }
+  async function download(){
+    if(!valid || busy)return
+    setBusy(true);setNotice('')
+    try{
+      const report=await request<{html:string;filename:string}>('/api/v1/money-chat/review-export?'+new URLSearchParams({start,end}),{cache:'no-store'})
+      const url=URL.createObjectURL(new Blob([report.html],{type:'text/html;charset=utf-8'}))
+      const a=document.createElement('a');a.href=url;a.download=report.filename;document.body.appendChild(a);a.click();a.remove()
+      window.setTimeout(()=>URL.revokeObjectURL(url),30000);setNotice('Download requested. This file contains your private ledger data.')
+    }catch{setNotice('Could not export this period. Nothing was changed.')}
+    finally{setBusy(false)}
+  }
+  return <details><summary>Explore or export a date range</summary><p>Choose up to 366 days. Generate insights sends calculated totals to Gemini when enabled for your account. Download HTML exports the recorded figures and entries. Neither action sends an email.</p>
+    <div className="review-period"><label>From<input type="date" value={start} max={end||today} onChange={e=>setStart(e.target.value)}/></label>
+    <label>Through<input type="date" value={end} min={start} max={today} onChange={e=>setEnd(e.target.value)}/></label></div>
+    {!valid && <p>Choose a valid range of up to 366 days, ending no later than today.</p>}
+    <button disabled={!valid||busy} onClick={()=>void generate()}>Generate insights</button>{' · '}
+    <button disabled={!valid||busy} onClick={()=>void download()}>Download HTML report</button><p role="status">{busy?'Preparing your report…':notice}</p>
+    {analysis?.start===start && analysis.end===end && <section><h2>What stands out</h2><p>{analysis.mode==='analyst'?'Selected by Gemini from verified figures.':'Calculated summary · no AI commentary.'}</p>
+      {!analysis.findings.length && <p>Not enough evidence for a finding in this period.</p>}
+      {analysis.findings.map(f=><details key={f.key}><summary>{f.label} · {formatMoney(f.amount_paise)}</summary>
+        <p>{f.count} {f.count===1?'purchase':'purchases'} · {formatMoney(f.amount_paise)} of {formatMoney(f.denominator_paise)} recorded personal spending.</p>
+        {f.entries.map((id,i)=><button key={id} onClick={()=>navigate('/transactions',{selectedTransactionId:id})}>View purchase {i+1}</button>)}</details>)}</section>}</details>
 }
 export default function MonthlyReviewPage({initialMonth}:{initialMonth?:string}) {
   const today=indiaDate(), latest=today.slice(0,7)
@@ -47,6 +89,7 @@ export default function MonthlyReviewPage({initialMonth}:{initialMonth?:string})
     <AppLink to="/money/dashboard" className="review-back">← Dashboard</AppLink>
     <header><h1>Monthly money review</h1><div className="review-period"><label>Report month<input aria-label="Report month" type="month" min="1900-01" max={latest} value={month} onChange={e=>choose(e.target.value)}/></label>
       <span>{month===latest?'Month to date through '+dayName.format(dateAtNoon(today)):'Completed month'} · India time</span></div></header>
+    <ExportReview key={month} month={month} today={today}/>
     {!outcome && <p role="status">Reading confirmed entries for {period}…</p>}
     {outcome?.failed && <p role="alert">Could not load your report. <button onClick={()=>{setState(null);setVersion(v=>v+1)}}>Try again</button></p>}
     {report && !rows && <section><h2>No recorded activity for {period}</h2><p>No confirmed entries were found. This doesn’t mean you spent nothing.</p>{month!==latest && <button onClick={()=>choose(latest)}>View this month</button>}</section>}

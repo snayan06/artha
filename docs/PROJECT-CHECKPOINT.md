@@ -1,5 +1,31 @@
 # Artha project checkpoint
 
+Monthly intelligence: [current pilot vs pending release work](artifacts/product/financial-intelligence.md).
+No email, scheduled job, production migration or personal ledger write has been activated.
+The [request walkthrough and tool inventory](system-architecture.md#how-a-money-request-works)
+distinguishes the existing app from the pilot. A monthly email can now be rendered
+as HTML and plain text locally; no delivery provider has been verified for reports.
+
+## Local pilot: Gemini and Google ADK for Money Chat (not deployed)
+
+The personal Gemini stream now runs through a request-scoped ADK agent. Artha's
+existing Gemini transport still requests stateless structured output; ADK session
+events do not contain the original financial text or model output. The receipt and
+caption preview also uses that runtime in Gemini mode. The production allow-list,
+data-policy checks, and explicit confirmation for writes are unchanged.
+
+New outcomes distinguish a failed payment, an unresolved payment, and an uncertain
+Artha save. An uncertain save does not retry a financial write. A new read-only
+monthly tool uses the existing verified report; it refuses to silently broaden a
+filtered view. Gemini chooses the action; the model does not calculate the ledger.
+
+Pilot evidence: real Gemini inference classified a fictional decline correctly and
+the local agent returned no draft and accessed no ledger. Staging still has to prove
+short account replies are routed with their pending task, bank balances can be
+prepared from screenshots, statement PDFs can be compared with source evidence,
+retries reopen the original receipt, and financial entries never cross owners.
+These are not shipped capabilities. Do not infer production readiness from this pilot.
+
 Latest handoff: grouped purchase review and dated Activity
 
 Newly prepared purchase lists keep their original review after reload. Open **Review

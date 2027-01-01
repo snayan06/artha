@@ -82,12 +82,50 @@ def req(message="Why did my spending rise?", **kw):
     return AgentRequest(turn_id=TURN, message=message, scope=SCOPE, **kw)
 
 
+@pytest.mark.parametrize(("text", "action", "title"), [
+    ("My 200 payment failed", "payment_failed", "Payment failed"),
+    ("Bank says the 200 is pending", "payment_pending", "Payment not confirmed"),
+    ("Artha timed out saving my lunch", "save_uncertain", "Check whether the entry was saved"),
+])
+async def test_adk_handles_unsuccessful_turn_without_drafting(text, action, title):
+    from artha_api.money_adk import orchestrate
+
+    reads = Reads()
+    model = Script(Plan(action=action))
+    events = [ev async for ev in orchestrate(lambda: run_turn(req(text), model, reads, AUTH))]
+    assert events[-1][0] == "result" and events[-1][1]["title"] == title
+    assert events[-1][1]["kind"] == "answer" and not reads.calls
+    assert len(model.calls) == 1 and model.calls[0][1]["message"] == text
+
+
 async def test_definition_does_not_open_household_and_clarification_calculates_nothing():
     for plan in (Plan(action="explain", topic="credit"), Plan(action="clarify")):
         reads = Reads()
         turns = [r async for r in run_turn(req("What is credit?"), Script(plan), reads, AUTH)]
         assert turns[-1][0] == "result"
         assert turns[-1][1]["rows"] == [] and not reads.calls
+
+
+async def test_monthly_tool_uses_verified_report_without_widening_filters():
+    from artha_api.monthly_review import MonthlyReview
+
+    months = []
+
+    async def report(month):
+        months.append(month)
+        return MonthlyReview(month=month, purchase_count=0, spend_paise=0, income_paise=0,
+                             refund_paise=0, card_repaid_paise=0, categories=[], other_activity=[])
+
+    async def unused(*args):
+        pytest.fail("Unexpected tool")
+
+    for scope, expected in [(SCOPE, "clarify"), (Scope(month="2026-11"), "answer")]:
+        request = req("Show my monthly review").model_copy(update={"scope": scope})
+        events = [ev async for ev in run_with_tools(
+            request, Script(Plan(action="monthly_review")), today=date(2026, 12, 1),
+            load_context=unused, load_overview=unused, read_month=report)]
+        assert events[-1][1]["kind"] == expected
+    assert months == ["2026-11"] and "not extra spending" in events[-1][1]["text"]
 
 
 async def test_comparison_drilldown_uses_observation_and_preserves_scope():

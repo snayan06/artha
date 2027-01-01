@@ -369,12 +369,17 @@ def _reconcile_caption(
             if value is None or value.amount_paise != facts.amount_paise:
                 raise CaptionMismatch("amount")
         else:
-            day = date_heading(quote, today)
+            yearless_bill = is_bill and not re.search(
+                r"\b(?:[0-9]{4}|today|yesterday|ago)\b", quote, re.I
+            )
+            # Compare a printed month/day independently of the current month.
+            # The leap-year anchor is never returned as the payment year.
+            day = date_heading(quote, date(2000, 12, 31) if yearless_bill else today)
             if not day or (month_day and month_day != (day.month, day.day)):
                 raise CaptionMismatch("date")
             # A matching yearless caption can corroborate the printed day/month; it
             # cannot provide the missing year (unless given as today/yesterday etc).
-            if is_bill and not re.search(r"\b(?:[0-9]{4}|today|yesterday|ago)\b", quote, re.I):
+            if yearless_bill:
                 if evidence_day and (day.month, day.day) != (evidence_day.month, evidence_day.day):
                     raise CaptionMismatch("date")
                 day = None
