@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 
 from .money_agent import Planner, PlannerError
 from .money_cloudflare import WorkersPlanner, credentials
-from .money_gemini import GeminiPlanner, gemini_api_key
+from .money_gemini import PersonalGeminiPlanner, gemini_api_key
 
 LOCAL_MODEL = "qwen3:4b-instruct"
 
@@ -117,4 +117,4 @@ def personal_planner(owner: str) -> Planner | None:
     if mode == "ollama_local":
         return LocalPlanner()
     key = gemini_api_key() if mode == "gemini" else None
-    return GeminiPlanner(key) if key else None
+    return PersonalGeminiPlanner(key) if key else None

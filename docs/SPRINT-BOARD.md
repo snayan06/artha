@@ -1,5 +1,7 @@
 # Artha sprint board
 
+Financial intelligence pilot: [implementation status and remaining release gates](artifacts/product/financial-intelligence.md).
+
 Start with [`PROJECT-CHECKPOINT.md`](PROJECT-CHECKPOINT.md) for the current
 handoff, release guard and exact resume sequence.
 

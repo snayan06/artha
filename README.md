@@ -35,6 +35,11 @@ Artha is a private money diary with two destinations. **Chat** is where you jot 
 
 ## Architecture
 
+**Development pilot, not a production release:** the [financial intelligence design
+and delivery checklist](docs/artifacts/product/financial-intelligence.md) explains the
+Gemini/Google ADK runtime, evidence-based analyst, and custom-date HTML export. It
+distinguishes the working pilot from the scheduled report and email still to come.
+
 ![Artha system map: the signed-in app opens the ledger through FastAPI. Optional model requests are separate from confirmed writes.](docs/artifacts/architecture/diagrams/artha-money-backend.svg)
 
 [Editable system board](docs/artifacts/architecture/diagrams/artha-money-backend.excalidraw) · [Inside the assistant](docs/MONEY-SYSTEM.md#inside-the-money-assistant)

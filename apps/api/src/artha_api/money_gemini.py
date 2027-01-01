@@ -17,6 +17,7 @@ from pydantic import BaseModel, ValidationError
 from .money_agent import PlannerError, PlannerQuotaError, PlannerTimeout
 
 GEMINI_MODEL = "gemini-4-hydrogen"
+PERSONAL_MODEL = "gemini-3.5-flash-lite"
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 MAX_CALLS = 3
 MAX_REPLY_BYTES = 128 * 1024
@@ -212,3 +213,9 @@ class GeminiPlanner:
         except (httpx.HTTPError, ValueError, ValidationError, RecursionError):
             # Do not expose prompts, API keys, provider diagnostics or rejected output.
             raise PlannerError from None
+
+
+class PersonalGeminiPlanner(GeminiPlanner):
+    """Personal ADK traffic is configured separately from legacy fictional examples."""
+
+    model_id = PERSONAL_MODEL

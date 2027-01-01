@@ -39,12 +39,15 @@ from .money_agent import (
     checked_draft,
     draft_values,
     prior_month,
+    resolve_scope,
 )
 from .money_alias_evidence import evidence_message, load_aliases
 from .money_batch import MAX_BATCH_LINES, BatchProposal, source_rows
 from .money_capture_values import date_heading
 from .money_examples import ExampleId, example_result
-from .money_gemini import GEMINI_MODEL, GeminiPlanner, GeminiQuotaError, gemini_api_key
+from .money_gemini import PERSONAL_MODEL, GeminiQuotaError, gemini_api_key
+from .money_gemini import GeminiPlanner as ExamplePlanner
+from .money_gemini import PersonalGeminiPlanner as GeminiPlanner
 from .money_image import NO_CACHE, REQUEST_BODY, ImageSuggestion, failure, interpret, read_image
 from .money_policy import (
     LOCAL_MODEL,
@@ -54,12 +57,32 @@ from .money_policy import (
     private_mode,
 )
 from .money_trace import Stage, TracedPlanner, TurnTrace
+from .monthly_analyst import Findings, analyse
 from .monthly_review import Month, MonthlyReview, read_monthly_review
 from .production_routes import ClientDependency, capture_context, current_household
+from .review_window import ReviewWindow, read_window, render_export
 from .schemas import CaptureContextResponse
 from .supabase_rest import SupabaseRestClient
 
 router = APIRouter(prefix="/api/v1/money-chat", tags=["money-chat"])
+
+
+@router.post("/review-insights", response_model=Findings)
+async def review_insights(start: date, end: date, auth: AuthDependency, client: ClientDependency,
+                          response: Response, allow_gemini: bool = False) -> Findings:
+    response.headers["Cache-Control"] = "private, no-store"
+    window = await read_window(client, start, end)
+    planner = (personal_planner(auth.user_id) if allow_gemini
+               and private_mode(auth.user_id) == "gemini" else None)
+    return await analyse(window, planner)
+
+
+@router.get("/review-export")
+async def review_export(start: date, end: date, client: ClientDependency,
+                        response: Response) -> dict[str, str]:
+    response.headers["Cache-Control"] = "private, no-store"
+    report = await read_window(client, start, end)
+    return {"filename": f"Artha-{start}-{end}.html", "html": render_export(report)}
 
 
 @router.get("/monthly-review", response_model=MonthlyReview)
@@ -124,9 +147,8 @@ async def agent_status(auth: AuthDependency, response: Response) -> dict[str, An
         "examples_available": bool(example_key()),
         "private_reports": True,
         "provider": _provider_label(mode),
-        "model": {"cloudflare": cf.MODEL, "ollama_local": LOCAL_MODEL, "gemini": GEMINI_MODEL}.get(
-            mode or "", ""
-        ),
+        "model": {"cloudflare": cf.MODEL, "ollama_local": LOCAL_MODEL,
+                  "gemini": PERSONAL_MODEL}.get(mode or "", ""),
         "requires_opt_in": not default_on,
         "default_on": default_on,
         "image_preview": mode in {"gemini", "cloudflare"},
@@ -211,6 +233,20 @@ async def _traced_image_preview(
                 planner = GeminiPlanner(key)
             else:
                 raise PlannerError
+            if mode == "gemini":
+                from .money_adk import orchestrate
+
+                async def preview() -> AsyncIterator[tuple[str, dict[str, Any]]]:
+                    result = await trace.measure("image_model",
+                                                 interpret(planner, image, _amount, caption))
+                    yield "result", result.model_dump()
+
+                result_card = None
+                async for _, value in orchestrate(preview):
+                    result_card = ImageSuggestion.model_validate(value)
+                if result_card is None:
+                    raise PlannerError
+                return result_card
             return await trace.measure("image_model", interpret(planner, image, _amount, caption))
         except (PlannerTimeout, TimeoutError):
             raise failure(
@@ -283,7 +319,7 @@ async def sample_assistant(example: ExampleRequest, auth: AuthDependency) -> dic
             raise HTTPException(429, "The example is temporarily unavailable. Try again later.")
         try:
             async with asyncio.timeout(35):
-                card = await example_result(name, GeminiPlanner(key))
+                card = await example_result(name, ExamplePlanner(key))
         except GeminiQuotaError:
             _sample_backoff[name] = monotonic() + 60
             raise HTTPException(
@@ -516,6 +552,8 @@ async def run_turn(
             "account_alias", load_aliases(client, auth, ctx, message)
         ),
         read_day=lambda day: measured("ledger_day", read_day(day)),
+        read_month=lambda month: measured("ledger_report", read_monthly_review(client, month)),
+        read_period=lambda start, end: measured("ledger_report", read_window(client, start, end)),
         diary_declined=declined,
     ):
         yield event
@@ -531,6 +569,8 @@ async def run_with_tools(
     alias_lookup: Callable[[CaptureContextResponse, str], Awaitable[dict[str, UUID]]] | None = None,
     read_day: Callable[[date], Awaitable[list[dict[str, Any]]]] | None = None,
     diary_declined: bool = False,
+    read_month: Callable[[str], Awaitable[MonthlyReview]] | None = None,
+    read_period: Callable[[date, date], Awaitable[ReviewWindow]] | None = None,
 ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
     """The model selects a tool. No tool in this stream can write to the ledger."""
     yield "progress", {"text": "Understanding your question"}
@@ -578,6 +618,54 @@ async def run_with_tools(
             ),
         },
     )
+    if plan.action == "review_period":
+        base, _ = reporting.initial_scope(req)
+        start, end = plan.start_date, plan.end_date
+        # Require source evidence before querying dates suggested by a model.
+        dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", req.message)
+        if (not start or not end or dates != [start.isoformat(), end.isoformat()]
+                or not start <= end <= today or (end-start).days > 365
+                or base.category or base.account_id or base.search or plan.category or plan.search
+                or reporting.subject(req.message) or read_period is None):
+            yield "result", _card("clarify", "Check the report period",
+                                  "For an all-account review, enter the start and end dates "
+                                  "as YYYY-MM-DD, or use the date pickers on Monthly review.")
+            return
+        window = await read_period(start, end)
+        yield "result", _card("answer", f"Recorded activity · {start} to {end}",
+                              f"{window.purchase_count} purchases: {_amount(window.spend_paise)}. "
+                              f"Income: {_amount(window.income_paise)}. "
+                              f"Refunds: {_amount(window.refund_paise)}. "
+                              f"Card bills paid separately: {_amount(window.card_repaid_paise)}.")
+        return
+    if plan.action == "monthly_review":
+        base, _ = reporting.initial_scope(req)
+        scoped = resolve_scope(base, plan, req.message, today)
+        if (scoped is None or scoped.category or scoped.account_id or scoped.search
+                or reporting.subject(req.message) or read_month is None):
+            yield "result", _card("clarify", "Which view do you want?",
+                                   "The monthly review includes all accounts and categories. "
+                                   "Would you like the whole month or a narrower report?")
+            return
+        report = await read_month(scoped.month)
+        yield "result", _card("answer", f"Recorded activity · {report.month}",
+                              f"Purchases: {_amount(report.spend_paise)} "
+                              f"({report.purchase_count}). Income: {_amount(report.income_paise)}. "
+                              f"Refunds: {_amount(report.refund_paise)}. Card bills paid: "
+                              f"{_amount(report.card_repaid_paise)} (not extra spending).")
+        return
+    if plan.action in {"payment_failed", "payment_pending", "save_uncertain"}:
+        messages = {
+            "payment_failed": ("Payment failed", "This is not a completed expense. "
+                               "If money left your account, check whether it was reversed."),
+            "payment_pending": ("Payment not confirmed", "Check the final payment status "
+                                "before recording an expense."),
+            "save_uncertain": ("Check whether the entry was saved", "Open Activity and check "
+                               "for the original receipt before adding this payment again."),
+        }
+        title, body = messages[plan.action]
+        yield "result", _card("answer", title, body)
+        return
     # A batch proposal literally cannot refer to source line ten. If the planner
     # chose that tool, let the report model interpret the *whole* request first;
     # it may compare only, suggest missing items or decline. Layout alone never
@@ -1033,7 +1121,16 @@ async def agent_stream(
             # Only the waiting budget depends on length. The model still decides intent.
             long_request = req.message.count("\n") >= 4 or len(req.message) >= 400
             async with asyncio.timeout(65 if long_request else 35):
-                async for event, data in run_turn(req, TracedPlanner(planner, trace), client, auth):
+                def execute() -> AsyncIterator[tuple[str, dict[str, Any]]]:
+                    return run_turn(req, TracedPlanner(planner, trace), client, auth)
+
+                if isinstance(planner, GeminiPlanner):
+                    from .money_adk import orchestrate
+
+                    events = orchestrate(execute)
+                else:
+                    events = execute()
+                async for event, data in events:
                     if await request.is_disconnected():
                         return
                     if event == "result":

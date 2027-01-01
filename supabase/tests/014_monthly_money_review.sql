@@ -85,6 +85,14 @@ begin
     raise exception 'Invalid monthly report execution permissions';
   end if;
   r := public.monthly_money_review('2025-11-01');
+  if public.money_review_window('2025-11-30','2025-12-01') is distinct from
+    jsonb_build_array(r, public.monthly_money_review('2025-12-01')) then
+    raise exception 'Date window did not return the two owner-scoped month sources';
+  end if;
+  if has_function_privilege('anon','public.money_review_window(date,date)','EXECUTE')
+     or has_function_privilege('service_role','public.money_review_window(date,date)','EXECUTE') then
+    raise exception 'Window must only run for signed-in owners';
+  end if;
   first_entry := r#>'{categories,0,entries,0}'; last_entry := r#>'{categories,0,entries,1}';
   if not (r @> '{"month":"2025-11","purchase_count":2,"spend_paise":6300,"income_paise":15000,
                   "refund_paise":500,"card_repaid_paise":4100,
@@ -121,6 +129,10 @@ begin
   if public.monthly_money_review('2025-11-01') <> '{"month":"2025-11","purchase_count":0,"spend_paise":0,
     "income_paise":0,"refund_paise":0,"card_repaid_paise":0,"categories":[],"other_activity":[]}'::jsonb then
     raise exception 'Other owner saw foreign activity or null arrays';
+  end if;
+  if public.money_review_window('2025-11-01','2025-11-30') is distinct from
+    jsonb_build_array(public.monthly_money_review('2025-11-01')) then
+    raise exception 'Window disclosed another owner ledger';
   end if;
 end;
 $$;

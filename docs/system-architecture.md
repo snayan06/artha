@@ -1,9 +1,52 @@
 # Artha — System architecture and deployment
 
-Status: V1 production runtime
-Date: 9 August 2026
+Scope: the established application and the local monthly intelligence pilot.
+The pilot is not a production release. Provider availability depends on the signed-in owner and server configuration.
+
+## How a money request works
+
+1. The signed-in React app sends a message or a receipt to FastAPI. A dashboard filter or a previous report can supply context. Simple controls and some short replies stay in the browser.
+2. FastAPI checks the owner and approved provider. A model selects from named actions. An itemised list can enter the reconciliation path first, where the model reads the entire list. A receipt uses a separate image path.
+3. Python validates the selection and tool inputs. The tool can read that owner's ledger, ask a question or return a draft. No planner tool can post a transaction. A separate confirmation action saves a reviewed draft.
+4. Money Chat keeps diary records. Selected previous report filters support follow-ups; the pilot's ADK session exists only for one request. There is no automatic model training from chat history.
+
+| Tool family | User-visible result |
+|---|---|
+| Spending, income, refunds, merchants, balances, compare | An answer calculated from recorded entries in the selected scope |
+| Prepare, prepare batch, reconcile expenses | Unsaved draft(s); compare date, amount, account and available merchant evidence |
+| Clarify / payment status | Ask for missing information; in the pilot, distinguish a failed payment, pending payment and uncertain save |
+| Explain | Bounded explanations about credit, repayments, budgets, salaries and transfers |
+| Receipt preview | Try to extract payment details from an image and optional caption; not PDF statement reconciliation |
+| Monthly review and date range (pilot tools) | Owner-scoped figures and purchase references; the separate monthly analyst ranks calculated findings |
+
+Google ADK wraps the Gemini turn in the pilot; the existing Python dispatcher still executes the tools. The analyst is a separate report operation, not a second agent negotiating or transferring money. Cloudflare, Gemini and local Ollama are configuration choices, not an automatic chain of fallbacks.
 
 ## Architecture decision
+
+### Monthly intelligence: local pilot
+
+The current production month view is unchanged. In the pilot, the monthly reporting
+SQL remains the source of truth: a signed-in date-range RPC calls it in one database
+snapshot. FastAPI validates each source month, clips to the requested dates and
+returns integer-paise facts and receipt references. The analyst receives aggregate
+facts, not receipts. The export renderer has no script or model dependency.
+
+```mermaid
+flowchart LR
+    Chat[Money Chat] --> Runtime[ADK turn / Gemini tool selection]
+    Runtime --> Read[Owner-scoped reporting tools]
+    Page[Monthly review] --> Read
+    Read --> DB[(Supabase ledger)]
+    Read --> Facts[Verified totals and evidence]
+    Facts --> Analyst[Monthly analyst: rank fact IDs]
+    Analyst --> Verify[Validate selections]
+    Verify --> Page
+    Facts --> HTML[Private HTML export]
+```
+
+Planned: a scheduled worker publishes immutable report revisions, then a separate
+delivery worker sends one authorised HTML email. Neither worker is deployed or
+represented as running in the diagram above. [Acceptance checklist](artifacts/product/financial-intelligence.md).
 
 Artha is an installable React PWA backed by FastAPI and Supabase Postgres. A
 provider-neutral LLM boundary interprets natural-language capture and assistant
@@ -31,7 +74,7 @@ ledger context, call tools, calculate money or write data.
 | Authentication | Supabase Auth password and magic link | Private identity and short-lived access tokens |
 | Production database | Supabase Postgres with RLS | Ledger truth, relational integrity, atomic RPCs and household isolation |
 | Local database | SQLite + aiosqlite | Keyless local demo and development |
-| Production AI | Provider-neutral LLM boundary; currently Gemini 3.5 Flash-Lite via Google's official SDK | Structured capture interpretation, category suggestions and assistant selection |
+| Model access | Depends on the surface and configured owner policy; inspect the signed-in agent status for Money Chat | Structured capture, category suggestions and tool selection. A configured key alone does not enable private Gemini access. |
 | Hosting | Separate Vercel projects for the PWA and FastAPI | Current production deployment |
 | CI | GitHub Actions | Lint, types, tests and migration checks |
 
