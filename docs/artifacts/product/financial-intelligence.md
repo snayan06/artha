@@ -5,6 +5,14 @@ recorded, what deserves attention, and what could change. The reference HTML is 
 design example, not training data or a data fixture. Never check personal example
 amounts, narratives, screenshots or exports into Git.
 
+**Written review release:** the page opens on findings, comparison, categories,
+card repayments, checklist and ledger. An approved Gemini planner can compose
+evidence-bound sentences about personal purchases. The application validates the
+claims, inserts the real labels and figures, and links the sources. A private,
+signed snapshot supports reuse by the page and monthly HTML. The table below
+records the earlier pilot and remaining scope, notably publication without a visit,
+email, and verified statement coverage.
+
 | Stage | In the development copy | Gate before release |
 |---|---|---|
 | Owner-scoped facts | Read an inclusive date range (up to 366 days) using the existing validated India-month reports in one database snapshot. Separate purchases, repayments, income and refunds. | Run migration and cross-owner SQL acceptance in a disposable database. Support additional owner time zones before claiming them. |

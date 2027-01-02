@@ -1,7 +1,8 @@
 # Artha project checkpoint
 
 Monthly intelligence: [current pilot vs pending release work](artifacts/product/financial-intelligence.md).
-No email, scheduled job, production migration or personal ledger write has been activated.
+Date-range reporting shipped in PR #96. The written review release adds automatic
+on-open analysis and owner-isolated report snapshots. Email and scheduling remain off.
 The [request walkthrough and tool inventory](system-architecture.md#how-a-money-request-works)
 distinguishes the existing app from the pilot. A monthly email can now be rendered
 as HTML and plain text locally; no delivery provider has been verified for reports.
