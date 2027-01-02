@@ -131,8 +131,8 @@ export default function MonthlyReviewPage({initialMonth}:{initialMonth?:string})
     {!outcome && <p role="status">Reading confirmed entries for {periodName(month)}…</p>}
     {outcome?.failed && <p role="alert">Could not load your report. <button onClick={()=>{setState(null);setVersion(v=>v+1)}}>Try again</button></p>}
     {report && !rows && <section><h2>No recorded activity for {periodName(month)}</h2><p>No confirmed entries were found. This doesn’t mean you spent nothing.</p>{month!==latest && <button onClick={()=>choose(latest)}>View this month</button>}</section>}
-    {report && rows && <ReportBody key={month} report={report}/>}
-    <ExportReview key={month} month={month} today={today} hasRows={rows}/>
+    {report && rows && <ReportBody key={'story-'+month} report={report}/>}
+    <ExportReview key={'export-'+month} month={month} today={today} hasRows={rows}/>
     <footer>Based on your confirmed ledger, not bank feeds. Unsaved drafts and expected salary are excluded.</footer>
   </article>
 }
