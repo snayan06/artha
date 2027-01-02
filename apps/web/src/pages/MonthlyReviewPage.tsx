@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CategoryLabel } from '../components/CategoryLabel'
 import { indiaDate } from '../lib/moneyChat'
 import { formatMoney } from '../lib/money'
@@ -43,16 +43,43 @@ function Download({path,label,disabled=false}:{path:string;label:string;disabled
   return <div><button className="review-action" disabled={disabled||busy} onClick={()=>void download()}>{busy?'Preparing report…':label}</button>
     <p role="status">{notice}</p></div>
 }
+type RangeFindings={mode:'analyst'|'calculated';findings:{key:string;label:string;count:number;amount_paise:number;denominator_paise:number;entries:string[]}[]}
+function RangeInsights({start,end}:{start:string;end:string}) {
+  const {navigate}=useRouter()
+  const pending=useRef<AbortController|null>(null)
+  const [result,setResult]=useState<RangeFindings|null>(null),[status,setStatus]=useState<'idle'|'loading'|'failed'>('idle')
+  useEffect(()=>()=>pending.current?.abort(),[])
+  async function generate(){
+    if(pending.current)return
+    const c=new AbortController();pending.current=c;setStatus('loading');setResult(null)
+    try {
+      const data=await request<RangeFindings>('/api/v1/money-chat/review-insights?'+new URLSearchParams({start,end,allow_gemini:'true'}),{method:'POST',cache:'no-store',signal:c.signal})
+      if(!c.signal.aborted){setResult(data);setStatus('idle')}
+    }catch{if(!c.signal.aborted)setStatus('failed')}
+    finally{if(pending.current===c)pending.current=null}
+  }
+  return <div><p>Gemini can select findings from calculated totals if it is enabled for your account.</p>
+    <button className="review-action" disabled={status==='loading'} onClick={()=>void generate()}>Generate insights</button>
+    {status==='loading' && <p role="status">Checking the selected dates…</p>}
+    {status==='failed' && <p role="alert">Could not load insights for these dates. Please try again.</p>}
+    {result && <section aria-label="Custom range insights"><h2>Insights for your date range</h2><p>{start} to {end} · {result.mode==='analyst'?'Selected by Gemini':'Calculated from your ledger'}</p>
+      {!result.findings.length && <p>No findings for these dates.</p>}
+      {result.findings.map(f=><details key={f.key}><summary>{f.label} · {formatMoney(f.amount_paise)}</summary>
+        <p>{f.count} {f.count===1?'purchase':'purchases'} · {formatMoney(f.amount_paise)} of {formatMoney(f.denominator_paise)} recorded personal spending.</p>
+        {f.entries.map((id,i)=><button key={id} className="review-action" onClick={()=>navigate('/transactions',{selectedTransactionId:id})}>View purchase {i+1}</button>)}
+      </details>)}</section>}</div>
+}
 function ExportReview({month,today,hasRows}:{month:string;today:string;hasRows:boolean}) {
   const last=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),0)).toISOString().slice(0,10)
   const [start,setStart]=useState(month+'-01'),[end,setEnd]=useState(last<today?last:today)
   const valid=!!start && !!end && start<=end && end<=today && Date.parse(end)-Date.parse(start)<=365*86400000
   return <section className="review-export"><h2>Keep a copy</h2><p>The HTML file contains private entries. No email is sent.</p>
     {hasRows && <Download path={'/api/v1/money-chat/monthly-story-export?month='+month} label="Download monthly HTML report"/>}
-    <details><summary>Export a custom date range</summary>
+    <details><summary>Explore or export a custom date range</summary>
       <div className="review-period"><label>From<input type="date" value={start} max={end||today} onChange={e=>setStart(e.target.value)}/></label>
       <label>Through<input type="date" value={end} min={start} max={today} onChange={e=>setEnd(e.target.value)}/></label></div>
       {!valid && <p>Choose a valid range of up to 366 days, ending no later than today.</p>}
+      {valid && (start!==month+'-01' || end!==(last<today?last:today)) && <RangeInsights key={start+'/'+end} start={start} end={end}/>}
       <Download path={'/api/v1/money-chat/review-export?'+new URLSearchParams({start,end})} label="Download date range as HTML" disabled={!valid}/>
     </details></section>
 }

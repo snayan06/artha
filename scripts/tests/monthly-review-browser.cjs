@@ -41,6 +41,9 @@ async function check(browser,width,height,theme){
     }else if(ep.endsWith('/monthly-story-export')){
       assert.equal(method,'GET');assert.equal(url.searchParams.get('month'),'2026-11')
       data={filename:'example.html',html:'<h1>Fictional monthly report</h1>'}
+    }else if(ep.endsWith('/review-insights')){
+      assert.equal(method,'POST');assert.equal(url.searchParams.get('start'),'2026-11-10');assert.equal(url.searchParams.get('end'),'2026-11-30');assert.equal(url.searchParams.get('allow_gemini'),'true')
+      data={mode:'calculated',findings:[{key:'f0',label:'Sample travel',count:1,amount_paise:300000,denominator_paise:450000,entries:[uid(1)]}]}
     }else if(ep==='/health')data={status:'ok',version:'1'}
     else if(ep.endsWith('/profile'))data={display_name:'Fixture',household_name:'Fixture',members:[]}
     else if(ep.endsWith('/accounts'))data=[account]
@@ -79,6 +82,16 @@ async function check(browser,width,height,theme){
     const download=p.waitForEvent('download')
     await p.getByRole('button',{name:'Download monthly HTML report'}).click()
     assert.equal((await download).suggestedFilename(),'example.html')
+    const custom=p.getByText('Explore or export a custom date range');await custom.click()
+    assert.equal(await p.getByRole('button',{name:'Generate insights'}).count(),0)
+    await p.getByLabel('From',{exact:true}).fill('2026-11-10')
+    await p.getByRole('button',{name:'Generate insights'}).click()
+    await p.getByText('2026-11-10 to 2026-11-30 · Calculated from your ledger').waitFor()
+    await p.getByText('Sample travel · ₹3,000').click()
+    await p.getByRole('button',{name:'View purchase 1'}).waitFor()
+    await p.getByLabel('From',{exact:true}).fill('2026-11-11')
+    assert.equal(await p.getByRole('region',{name:'Custom range insights'}).count(),0)
+    await custom.click()
     if(process.env.QA_OUTPUT){
       fs.mkdirSync(process.env.QA_OUTPUT,{recursive:true})
       await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}))
