@@ -9,6 +9,20 @@ export type MonthlyReport = {
   month:string; purchase_count:number; spend_paise:number; income_paise:number; refund_paise:number; card_repaid_paise:number
   categories:{label:string;amount_paise:number;entries:ReviewEntry[]}[]; other_activity:ReviewEntry[]
 }
+export type MonthlyStory = {
+  mode:'analyst'|'calculated'; paragraphs:{text:string;entries:string[]}[]
+  previous_spend_paise:number|null; previous_purchase_count:number|null; comparison_available:boolean
+}
+export async function readMonthlyStory(month:string, signal:AbortSignal):Promise<MonthlyStory> {
+  const v=await request<unknown>('/api/v1/money-chat/monthly-story?month='+encodeURIComponent(month),{method:'POST',signal,cache:'no-store'})
+  if (!object(v) || (v.mode!=='analyst' && v.mode!=='calculated') || !Array.isArray(v.paragraphs)
+    || !v.paragraphs.every(p=>object(p) && typeof p.text==='string' && Array.isArray(p.entries) && p.entries.every(id=>typeof id==='string'))
+    || typeof v.comparison_available!=='boolean'
+    || ![v.previous_spend_paise,v.previous_purchase_count].every(n=>nonnegative(n) || (!v.comparison_available && n===null))) {
+    throw new Error('Invalid monthly story')
+  }
+  return v as MonthlyStory
+}
 const object = (v:unknown):v is Record<string,unknown> => typeof v==='object' && v!==null
 const nonnegative = (n:unknown):n is number => typeof n==='number' && Number.isSafeInteger(n) && n>=0
 const kinds = new Set(['expense','income','refund','refund_needs_review','card_repayment','transfer','settlement_in','settlement_out'])

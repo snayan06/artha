@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import date, datetime, time, timedelta
+from os import getenv
 from time import monotonic
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
@@ -58,6 +59,7 @@ from .money_policy import (
 )
 from .money_trace import Stage, TracedPlanner, TurnTrace
 from .monthly_analyst import Findings, analyse
+from .monthly_publication import Publication, export_story, prepare
 from .monthly_review import Month, MonthlyReview, read_monthly_review
 from .production_routes import ClientDependency, capture_context, current_household
 from .review_window import ReviewWindow, read_window, render_export
@@ -65,6 +67,37 @@ from .schemas import CaptureContextResponse
 from .supabase_rest import SupabaseRestClient
 
 router = APIRouter(prefix="/api/v1/money-chat", tags=["money-chat"])
+
+
+def report_provider(owner: str) -> tuple[str | None, Planner | None]:
+    # Opening the report is not consent to share data. Commission monthly analysis
+    # separately from chat and never switch to a different provider implicitly.
+    if owner.lower() not in {
+        uid.strip().lower() for uid in getenv("ARTHA_MONTHLY_ANALYST_OWNERS", "").split(",")
+    }:
+        return None, None
+    if (getenv("ARTHA_MONEY_CHAT_GEMINI_TIER") == "paid_reviewed" and
+            getenv("ARTHA_AI_DATA_POLICY") == "private_approved" and (key := gemini_api_key())):
+        return "gemini", GeminiPlanner(key)
+    return None, None
+
+
+@router.post("/monthly-story", response_model=Publication)
+async def monthly_story(month: Month, auth: AuthDependency, client: ClientDependency,
+                        response: Response) -> Publication:
+    response.headers["Cache-Control"] = "private, no-store"
+    mode, planner = report_provider(auth.user_id)
+    _, story = await prepare(client, auth.user_id, month, mode, planner)
+    return story
+
+
+@router.get("/monthly-story-export")
+async def monthly_story_export(month: Month, auth: AuthDependency, client: ClientDependency,
+                               response: Response) -> dict[str, str]:
+    response.headers["Cache-Control"] = "private, no-store"
+    mode, planner = report_provider(auth.user_id)
+    window, story = await prepare(client, auth.user_id, month, mode, planner)
+    return {"filename":f"Artha-{month}-review.html","html":export_story(window,story)}
 
 
 @router.post("/review-insights", response_model=Findings)

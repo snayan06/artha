@@ -23,7 +23,18 @@ Google ADK wraps the Gemini turn in the pilot; the existing Python dispatcher st
 
 ## Architecture decision
 
-### Monthly intelligence: local pilot
+### Monthly intelligence
+
+Opening a populated month requests its written review. The API reads the owner's
+current entries and previous calendar month's recorded totals. Private Gemini use
+requires a separately approved monthly owner, reviewed paid tier, approved private
+data policy and a working key. The report never falls back to a different provider.
+Gemini receives anonymous aggregates, composes sentences with fact references, and
+Artha checks each relationship before inserting names and amounts. If this fails,
+the page labels the review as calculated. The API verifies a server signature and
+reuses an owner/month/source snapshot for the page and monthly HTML export. Changed
+inputs create a new revision. Very large reports or cache quota exhaustion can
+result in a newly prepared review instead. This is not scheduled email delivery.
 
 The current production month view is unchanged. In the pilot, the monthly reporting
 SQL remains the source of truth: a signed-in date-range RPC calls it in one database

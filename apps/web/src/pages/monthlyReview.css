@@ -1,17 +1,41 @@
-.monthly-review{--rv-border:#dbe4de;--rv-muted:#4d6358;--rv-focus:#edf5ef;--rv-accent:#245b46;max-width:44rem;margin:0 auto;color:inherit;line-height:1.5;overflow-wrap:anywhere}
-.dark .monthly-review{--rv-border:#394d43;--rv-muted:#b6c8be;--rv-focus:#1e342a;--rv-accent:#a2d6b8}
-.monthly-review header,.monthly-review footer{border-color:var(--rv-border);border-style:solid;border-width:0 0 1px;padding-bottom:1.15rem}
-.monthly-review h1{font-size:clamp(1.85rem,5vw,2.6rem);font-weight:700;letter-spacing:-.045em;line-height:1.15;margin:.3rem 0 1.1rem}
-.monthly-review h2{font-size:1.25rem;letter-spacing:-.025em;font-weight:700;margin:1.55rem 0 .55rem}
-.monthly-review h3{font-weight:650;display:flex;gap:1rem;justify-content:space-between;margin:1.1rem 0 .35rem}
-.monthly-review h3 span,.monthly-review dd,.monthly-review strong{font-variant-numeric:tabular-nums}
-.monthly-review .review-back,.monthly-review button,.monthly-review summary{color:var(--rv-accent);text-decoration:underline;text-underline-offset:3px;cursor:pointer;min-height:44px;display:inline-flex;align-items:center}
-.monthly-review .review-period{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.6rem 1rem}
+.monthly-review{--paper:#f7f6f0;--ink:#172f31;--muted:#415c59;--line:#d8ded6;--panel:#fff;--accent:#106b5e;--note:#e6efe9;max-width:64rem;margin:0 auto;padding:clamp(.85rem,3vw,2.2rem);color:var(--ink);background:var(--paper);line-height:1.55;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.dark .monthly-review{--paper:#182521;--ink:#e4efea;--muted:#bad0c6;--line:#3c5649;--panel:#24332e;--accent:#9ad6bc;--note:#30443a}
+.monthly-review header,.monthly-review footer,.monthly-review nav{border-bottom:1px solid var(--line);padding-bottom:1rem}
+.monthly-review h1,.monthly-review h2,.monthly-review .review-amount{font-family:Georgia,serif;font-weight:400;line-height:1.12;letter-spacing:-.035em}
+.monthly-review h1{font-size:clamp(2.1rem,5vw,3.85rem);margin:.2rem 0 1rem}
+.monthly-review h2{font-size:clamp(1.65rem,3.7vw,2.45rem);margin:0 0 .8rem}
+.monthly-review section{margin:clamp(1.6rem,5vw,3rem) 0;scroll-margin-top:1rem}
+.monthly-review p{margin:.45rem 0;max-width:76ch}
+.monthly-review a,.monthly-review button,.monthly-review summary{color:var(--accent);cursor:pointer;font-weight:600;text-underline-offset:3px}
+.monthly-review a,.monthly-review button{display:inline-flex;align-items:center;min-height:44px}
+.monthly-review button:hover,.monthly-review a:hover,.monthly-review summary:hover{text-decoration:underline}
+.monthly-review summary{min-height:44px;align-content:center}
+.monthly-review button:disabled{opacity:.55;cursor:not-allowed}
+.monthly-review nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:.2rem 0;font-size:.9rem}
+.monthly-review nav a{justify-content:center}
+.monthly-review .review-period{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.55rem 1rem}
 .monthly-review label{display:grid;gap:.2rem;font-weight:600}
-.monthly-review input{min-height:44px;background:transparent;color:inherit;border:1px solid var(--rv-border);border-radius:.55rem;padding:.4rem .65rem}
-.monthly-review .review-period span,.monthly-review .review-muted,.monthly-review footer,.review-rows small{color:var(--rv-muted);font-size:.875rem}
-.monthly-review .review-focus{margin:1.2rem 0;padding:1rem 1.1rem;border-inline-start:3px solid var(--rv-accent);border-radius:.25rem;background:var(--rv-focus)}
-.monthly-review .review-amount{font-size:clamp(2rem,5.5vw,2.7rem);font-weight:650;letter-spacing:-.04em;line-height:1.25}
-.monthly-review dl>div,.review-rows li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:.75rem;padding:.6rem 0;border-bottom:1px solid var(--rv-border)}
-.monthly-review dd,.review-rows strong{font-weight:650;text-align:right}.review-rows{list-style:none;padding:0;margin:0}.review-rows small{display:block;font-weight:400}
-.monthly-review .review-muted{margin-top:.5rem}.monthly-review footer{margin-top:1.8rem;padding-top:1rem;border-width:1px 0 0}
+.monthly-review input:not([type=checkbox]){min-height:44px;max-width:100%;min-width:0;background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:.55rem;padding:.4rem .65rem}
+.monthly-review .review-period span,.monthly-review .review-muted,.monthly-review footer,.monthly-review .review-rows small{color:var(--muted);font-size:.875rem}
+.monthly-review .review-cap{color:var(--accent);font-size:.75rem;letter-spacing:.1em;text-transform:uppercase;font-weight:700}
+.monthly-review .review-focus,.monthly-review .review-box{padding:clamp(1rem,3vw,1.75rem);border-radius:1rem}
+.monthly-review .review-box{border:1px solid var(--line);background:var(--panel)}
+.monthly-review .review-focus{background:#123d3b;color:#f5fcf7;display:grid;gap:1rem}
+.monthly-review .review-focus .review-cap,.monthly-review .review-focus p{color:#c0dbd2}
+.monthly-review .review-focus .review-amount{color:#c6f2bd;font-size:clamp(2.4rem,6vw,3.8rem)}
+.monthly-review dl>div,.monthly-review .review-rows li,.monthly-review .review-category summary{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);align-items:baseline;gap:.65rem;padding:.55rem 0;border-bottom:1px solid var(--line)}
+.monthly-review .review-focus dl>div{border-color:#39605e}
+.monthly-review dd,.monthly-review .review-rows strong,.monthly-review .review-category strong{font-weight:650;text-align:right}
+.monthly-review .review-rows{list-style:none;padding:0;margin:0}
+.monthly-review .review-rows small{display:block;font-weight:400}
+.monthly-review .review-source{text-align:left;text-decoration:underline}
+.monthly-review .review-paragraph + .review-paragraph{border-top:1px solid var(--line);padding-top:.55rem;margin-top:.55rem}
+.monthly-review .review-note{background:var(--note);border-radius:.65rem;padding:1rem;max-width:none}
+.monthly-review .review-category summary{grid-template-columns:1fr auto;align-items:center}
+.monthly-review .review-category summary>span:first-child::before{content:'▸ ';color:var(--muted)}
+.monthly-review .review-category[open] summary>span:first-child::before{content:'▾ '}
+.monthly-review .review-checks label{display:flex;gap:.7rem;align-items:baseline;min-height:44px;padding:.55rem 0;font-weight:500}
+.monthly-review .review-checks input{flex:none;accent-color:var(--accent)}
+.monthly-review .review-action{border:1px solid var(--line);background:var(--panel);border-radius:.55rem;padding:.45rem .85rem;margin:.4rem 0}
+.monthly-review footer{border-width:1px 0 0;border-style:solid;border-color:var(--line);padding:1rem 0 0}
+@media(min-width:700px){.monthly-review nav{display:flex;gap:1.7rem}.monthly-review .review-focus{grid-template-columns:1.1fr 1fr;gap:2rem;align-items:center}}

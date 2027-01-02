@@ -2,7 +2,7 @@
 // VITE_API_URL=http://127.0.0.1:5272 VITE_SUPABASE_URL=http://127.0.0.1:5272 VITE_SUPABASE_ANON_KEY=fictional-test-key npm --prefix apps/web run dev -- --host 127.0.0.1 --port 5271 --strictPort
 // node scripts/tests/monthly-review-browser.cjs
 // Optional: PLAYWRIGHT_MODULE, QA_OUTPUT (synthetic screenshots).
-const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const {webkit}=require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path')
 const web='http://127.0.0.1:5271', api='http://127.0.0.1:5272'
 const uid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0')
@@ -35,6 +35,12 @@ async function check(browser,width,height,theme){
       assert.equal(method,'GET');const m=url.searchParams.get('month');reviewGets.push(m)
       data=m==='2026-11'?sample:blank(m)
       if(m==='2026-09' && invalidOnce){invalidOnce=false;data={...data,month:'1900-01'}}
+    }else if(ep.endsWith('/monthly-story')){
+      assert.equal(method,'POST');assert.equal(url.searchParams.get('month'),'2026-11')
+      data={mode:'analyst',paragraphs:[{text:'Travel accounted for more than half of recorded personal spending.',entries:[uid(1)]}],previous_spend_paise:2000,previous_purchase_count:1,comparison_available:false}
+    }else if(ep.endsWith('/monthly-story-export')){
+      assert.equal(method,'GET');assert.equal(url.searchParams.get('month'),'2026-11')
+      data={filename:'example.html',html:'<h1>Fictional monthly report</h1>'}
     }else if(ep==='/health')data={status:'ok',version:'1'}
     else if(ep.endsWith('/profile'))data={display_name:'Fixture',household_name:'Fixture',members:[]}
     else if(ep.endsWith('/accounts'))data=[account]
@@ -49,23 +55,30 @@ async function check(browser,width,height,theme){
   try{
     await p.goto(web+'/money/dashboard')
     await p.getByRole('button',{name:/open monthly money review/i}).click()
-    await p.getByRole('heading',{name:'Monthly money review'}).waitFor()
+    await p.getByRole('heading',{name:'December 2026 in review'}).waitFor()
     const month=p.getByRole('textbox',{name:'Report month'}).or(p.getByLabel('Report month')).first()
     assert.equal(await month.inputValue(),'2026-12')
     await p.getByRole('heading',{name:/No recorded activity for December 2026/}).waitFor()
     assert.equal(new URL(p.url()).searchParams.get('month'),'2026-12')
-    await month.fill('2026-11');await p.getByRole('heading',{name:'Purchases by category'}).waitFor()
+    await month.fill('2026-11');await p.getByRole('heading',{name:'Where the money went'}).waitFor()
     assert.equal(new URL(p.url()).searchParams.get('month'),'2026-11')
     assert.equal(await p.getByRole('region',{name:'Recorded spending'}).getByText('₹4,500',{exact:true}).count(),1)
     for(const [label,amount]of [['Income received','₹40,000'],['Refunds received','₹150'],['Card bills paid','₹2,000']]){
       assert.equal(await p.locator('dl > div').filter({has:p.getByText(label,{exact:true})}).locator('dd').textContent(),amount)
     }
-    await p.getByText(/not counted as received/).first().waitFor()
-    await p.getByText('your share of ₹6,000',{exact:true}).waitFor()
-    await p.getByText('Everyday bank → Everyday card',{exact:false}).waitFor()
-    const detail=p.locator('summary').filter({hasText:'Show 1 more'});await detail.click()
-    await p.getByRole('listitem').filter({hasText:'Market visit 6'}).waitFor()
+    await p.getByText('Travel accounted for more than half of recorded personal spending.').waitFor()
+    await p.getByText(/not enough comparable data/).waitFor()
+    const detail=p.getByText('Supporting entries (1)');await detail.click()
+    await p.getByRole('button',{name:/Open entry: Houseboat/}).waitFor()
     await detail.click()
+    const ledger=p.locator('#review-ledger')
+    await ledger.locator('summary').click()
+    for(const source of [/not counted as received/,/your share of ₹6,000/,/Everyday bank → Everyday card/,/Market visit 6/]) await ledger.getByText(source).waitFor()
+    await ledger.locator('summary').click()
+    const check=p.getByRole('checkbox').first();await check.check();assert.equal(await check.isChecked(),true)
+    const download=p.waitForEvent('download')
+    await p.getByRole('button',{name:'Download monthly HTML report'}).click()
+    assert.equal((await download).suggestedFilename(),'example.html')
     if(process.env.QA_OUTPUT){
       fs.mkdirSync(process.env.QA_OUTPUT,{recursive:true})
       await p.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}))
@@ -73,14 +86,14 @@ async function check(browser,width,height,theme){
     }
     assert.equal(await p.locator('vite-error-overlay').count(),0);assert.equal(await p.title(),'Artha')
     assert.ok(!(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth)))
-    await p.reload();await p.getByRole('listitem').filter({hasText:'Houseboat stay'}).waitFor()
+    await p.reload();await p.getByText('Supporting entries (1)').waitFor()
     await month.fill('2026-09');await p.getByRole('alert').waitFor()
     assert.equal(await p.getByRole('listitem').filter({hasText:'Houseboat stay'}).count(),0)
     await p.getByRole('button',{name:'Try again'}).click()
     await p.getByRole('heading',{name:/No recorded activity for September/}).waitFor()
     await p.getByRole('button',{name:'View this month'}).click()
     await p.getByText(/Month to date through/).waitFor()
-    await p.goto(web+'/money/review');await p.getByRole('heading',{name:'Purchases by category'}).waitFor()
+    await p.goto(web+'/money/review');await p.getByRole('heading',{name:'Where the money went'}).waitFor()
     assert.equal(await month.inputValue(),'2026-11')
     assert.ok(reviewGets.includes('2026-12') && reviewGets.includes('2026-11'))
     assert.deepEqual(unexpected,[]);assert.deepEqual(errs,[])
@@ -90,4 +103,4 @@ async function check(browser,width,height,theme){
     throw error
   } finally{await ctx.close()}
 }
-;(async()=>{const b=await chromium.launch({headless:true,channel:'chrome'});try{await check(b,390,844,'light');await check(b,1440,900,'dark')}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
+;(async()=>{const b=await webkit.launch({headless:true});try{await check(b,390,844,'light');await check(b,1440,900,'dark')}finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})
